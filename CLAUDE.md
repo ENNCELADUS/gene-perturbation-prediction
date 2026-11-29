@@ -17,10 +17,10 @@ part by the 2026-10-09 blueprint) are the executable protocols. Expression space
 Name every model, head, arm, variant, run and stage by what it is ("shared MLP head", "the seed-0 joint backbone"), never by a
 bare internal label (`A0`, `V1`, `Tier 3`). Where code uses a label, give it once in parentheses at first use.
 
-## Current state (2026-11-26)
+## Current state (2026-11-27)
 
-- **Best SL model**: the gene-knowledge, cell-set model with stage one on GeneEffect itself (SL protocol §19, [record](results/sl_line_term_seed0/summary.html), `hpc/run.sh sl-embedding`). Recall in the top 10%: 0.553 / 0.496 (val / test), above every published baseline (best: Kebabci on predicted GeneEffect, 0.355 / 0.395; [model status](model-status.html)). Its score changes with the line: own input minus another line's input +0.045 [+0.007, +0.083] / +0.012 [−0.007, +0.030]. One seed.
-- **Open problem**: no model orders one pair between two unseen lines beyond chance (0.5 = a score without the line). The cross-line ranking loss and the wide-row changes fit the 44 training lines and do not carry to held-out lines (SL protocol §20–§21, [record](results/sl_cross_line_seed0/summary.html), [record](results/sl_context_rows_seed0/summary.html)); only the Kebabci classifier on the line's measured GeneEffect does (0.645 [0.612, 0.673]). Ceiling: a second Harle 2025 replicate, 0.602 / 0.709.
+- **Best SL model**: the contextual gene-embedding model (code and protocols: the gene-knowledge, cell-set model) with stage one on GeneEffect itself (SL protocol §19, [record](results/sl_line_term_seed0/summary.html), `hpc/run.sh sl-embedding`). Recall in the top 10%: 0.553 / 0.496 (val / test), above every published baseline run so far (best: PromptCASL, 0.486 / 0.447; [model status](model-status.html), [report](results/sl_published_baselines_seed0/host/results.md); candidates not run yet in the [baseline review](docs/notes/2026-11-26-sl-baseline-literature-review.md): `SLformer`, `BioPathNet`, `Struct2SL`). Its score changes with the line: own input minus another line's input +0.045 [+0.007, +0.083] / +0.012 [−0.007, +0.030]. One seed.
+- **Open problem**: none of our models orders one pair between two unseen lines beyond chance (0.5 = a score without the line). The cross-line ranking loss and the wide-row changes fit the 44 training lines and do not carry to held-out lines (SL protocol §20–§21, [record](results/sl_cross_line_seed0/summary.html), [record](results/sl_context_rows_seed0/summary.html)); the published MVGCN-iSL does (0.547 / 0.593 [0.545, 0.635]; 0.496 on the training lines' mean input), and so does the Kebabci classifier on the line's measured GeneEffect (0.645 [0.612, 0.673]). Ceiling: a second Harle 2025 replicate, 0.602 / 0.709.
 - **Benchmark** ([card](docs/data/sl-benchmark.html)): labels in `data/sl_studies/benchmark_v2` (H20); 77 lines, 44/17/16. Headline = recall in the top 10% of genetic two-class screens (ceiling 1), averaged over screens, studies, then lines. The harness also reports cross-line ordering, recall at 10% false positives, AUROC and the chance-corrected AUPRC.
 - **Stage one**: no reader beats the linear model refitted on the frame (per-line residual Spearman 0.226 / 0.227; protocol §16, §18).
 - One config is one experiment at seed 0: train, select `best.pt` on **validation**, score it once on test. Since 2026-11-26 the phase of stage two, and a design's version on `model-status.html`, is the most line-specific candidate (validation own minus another line's input) within one standard error of the best validation recall (SL protocol §8); the eleven harness runs were trained again under it (`_seed0_select`, harness `benchmark_context_rows_seed0_select`, `results/sl_selection_seed0/`): every run keeps the same phase; the cross-line version is now the line term trained with the model (test recall 0.524, ordering 0.553 [0.510, 0.596], 0.468 on validation); the ordering of one config moves by up to 0.08 between trainings.
@@ -38,15 +38,10 @@ uv run python -m pytest tests/experiments/joint/test_all.py -q  # one file; -k f
 .venv/bin/ruff format <files you touched>                 # never `ruff format .` — rewrites unrelated files
 ```
 
-- **Local Mac has no GPU, no model weights, no raw data.** Preparation, training and evaluation run on the H20 container
-  (`hpc-execution` skill), without a scheduler. Tests use synthetic fixtures and skip silently when gitignored data or
-  `accelerate` is missing — an "it imports" check proves nothing about an asset-dependent path. The vendored PIE's
-  tests skip unless `PYTHONPATH=third_party/pie/src` is set.
-- A global `rtk` hook rewrites Bash output: `ruff check .` prints `[]`, foreground pytest shows fake collection errors. Use
-  `.venv/bin/ruff` and redirect pytest to a file. `rtk proxy <cmd>` when exact output matters.
+- **Local Mac has no GPU, no model weights, no raw data.** Preparation, training and evaluation run on the H20 container (`hpc-execution` skill), without a scheduler. Tests use synthetic fixtures and skip silently when gitignored data or `accelerate` is missing — an "it imports" check proves nothing about an asset-dependent path. Set `PYTHONPATH=third_party/pie/src` for vendored PIE tests.
+- A global `rtk` hook rewrites Bash output: `ruff check .` prints `[]`, foreground pytest shows fake collection errors. Use `.venv/bin/ruff` and redirect pytest to a file. `rtk proxy <cmd>` when exact output matters.
 - **Baseline the suite before changing code** (full run to a file) so a failure you cause is distinguishable from one you inherit.
-- `tests/conftest.py` is load-bearing: it sets `PYTORCH_ENABLE_MPS_FALLBACK` and `OMP_NUM_THREADS` before torch loads.
-  Running a test file as a script segfaults. `-m` markers do nothing.
+- `tests/conftest.py` is load-bearing (`PYTORCH_ENABLE_MPS_FALLBACK`, `OMP_NUM_THREADS` before torch loads). Running a test file as a script segfaults; `-m` markers do nothing.
 
 ## Project rules
 

@@ -56,6 +56,7 @@ figure img { display: block; width: 100%; height: auto; border: 1px solid var(--
 table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 720px; table-layout: fixed;
   font-variant-numeric: tabular-nums; font-size: 0.875rem; line-height: 1.4; }
 th, td { padding: 7px 10px; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; overflow-wrap: break-word; }
+thead th small { display: block; font-size: 0.72rem; font-weight: 400; color: var(--muted); }
 thead th { font-size: 0.78rem; font-weight: 600; color: var(--muted); vertical-align: bottom; text-wrap: balance; }
 thead tr:first-child th { border-top: 1.5px solid var(--fg); }
 thead tr:last-child th, thead th[rowspan] { border-bottom: 1px solid var(--fg); }
@@ -75,6 +76,11 @@ tbody tr:hover td { background: color-mix(in srgb, var(--accent) 8%, var(--bg));
 tbody tr.ours:hover td { background: color-mix(in srgb, var(--accent) 14%, var(--ours)); }
 td b { color: var(--accent); }
 ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+math[display="block"] { font-size: 1.1rem; overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
+.terms { display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 4px; }
+.terms h3 { font-size: 1rem; margin: 0; }
+@media (min-width: 760px) { .defs { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; } }
+@media (max-width: 759px) { .defs { display: grid; gap: 16px; } }
 </style>
 </head>
 <body>
@@ -82,53 +88,70 @@ ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 
 <header>
 <h1>SL benchmark: our models against the baselines</h1>
-<p class="lead">The gene-knowledge model ranks SL pairs in an unseen cell line above every published baseline. It does not order one gene pair between two unseen lines: the line-specific SL prediction in unseen lines is not reached.</p>
+<p class="lead">The contextual gene-embedding model ranks SL pairs in an unseen cell line above every published baseline, and its score reads the line (recall: own − mean input +0.066 to +0.178). It does not yet order one gene pair between two unseen lines: the ordering is 0.529 to 0.553 and moves between runs.</p>
 <dl class="keys">
-<div><dt>Recall in the top 10%, test lines</dt><dd class="v">0.524</dd><dd>Best published baseline: 0.395 (Kebabci 2026).</dd></div>
-<div><dt>Cross-line ordering, test lines</dt><dd class="v">0.529 <small>to</small> 0.553</dd><dd>A score that is the same in every line gives 0.5.</dd></div>
-<div><dt>Ceiling of cross-line ordering</dt><dd class="v">0.709</dd><dd>A second replicate inside Harle 2025, test lines.</dd></div>
+<div><dt>Recall in the top 10%, test lines</dt><dd class="v">0.524</dd><dd>Best published baseline: 0.447 (PromptCASL).</dd></div>
+<div><dt>Cross-line ordering, 5 test studies</dt><dd class="v">0.529 <small>to</small> 0.553</dd><dd>Mean over the studies. A score that is the same in every line gives 0.5.</dd></div>
+<div><dt>Replicate ceiling, Harle 2025 only</dt><dd class="v">0.709</dd><dd>Cross-line ordering in one of the 5 test studies. Inside it, our models give 0.462 to 0.615.</dd></div>
 </dl>
-<p class="muted">Status of <time datetime="2026-11-26">2026-11-26</time>. Cell lines: 44 training, 17 validation, 16 test. One seed for each model.</p>
+<p class="muted">Status of <time datetime="2026-11-27">2026-11-27</time>. Cell lines: 44 training, 17 validation, 16 test. One seed for each model.</p>
 </header>
 
 <section>
 <h2>Model designs</h2>
 <figure>
-<a href="docs/Two-Stage%20Synthetic-Lethal%20Prediction%20Pipeline.svg"><img src="docs/Two-Stage%20Synthetic-Lethal%20Prediction%20Pipeline.svg" alt="Two-stage pipeline: a linear expression model predicts GeneEffect from the line's basal profile; a logistic regression scores each gene pair from the predicted GeneEffect change when one gene's expression is set low."></a>
-<figcaption><strong>Figure 1.</strong> The two-stage model on predicted GeneEffect (the logistic-regression row of Table 1).</figcaption>
+<a href="docs/Gene-Knowledge%20Cell-Set%20Model%20Workflow.svg"><img src="docs/Gene-Knowledge%20Cell-Set%20Model%20Workflow.svg" alt="The contextual gene-embedding model without cell tokens: a gene vector from three frozen gene sources is multiplied by the line's mean token to give the gene-in-line embedding, which gives GeneEffect by a sum in stage one. In stage two the SL score is the pair head's score plus a line term, the line head's output minus its mean over the training lines. A cross-line loss ranks one pair between two training lines."></a>
+<figcaption><strong>Figure 1.</strong> The contextual gene-embedding model (code: the gene-knowledge, cell-set model) without cell tokens and with the cross-line loss, the best version in Table 1 (<a href="results/sl_cross_line_seed0/summary.html">run record</a>). <strong>a</strong>, the line's mean token makes each gene embedding line-specific; stage one trains on GeneEffect. <strong>b</strong>, the SL score is the pair head's score plus a line term from the pair features and the two genes' expression in the line, centred on the training lines. <strong>c</strong>, the cross-line loss ranks one pair between two training lines of one study. The Tx1-3B cell-token version is not shown (<a href="results/sl_line_term_seed0/summary.html">run record</a>).</figcaption>
 </figure>
-<figure>
-<a href="docs/Gene-Knowledge%20Cell-Set%20Model%20Workflow.svg"><img src="docs/Gene-Knowledge%20Cell-Set%20Model%20Workflow.svg" alt="The gene-knowledge, cell-set model: a gene encoder and a line encoder feed a gene-specific reading over the line's cells; its gene-in-line embedding gives GeneEffect by a sum in stage one and the SL score by a pair head in stage two."></a>
-<figcaption><strong>Figure 2.</strong> The gene-knowledge model. A pair head reads the gene-in-line embeddings of the two genes; stage one trains on GeneEffect. Added modules: Tx1-3B cell tokens and a line term on gene-in-line features (<a href="results/sl_line_term_seed0/summary.html">run record</a>); a ranking loss between two training lines for the same pair (<a href="results/sl_cross_line_seed0/summary.html">run record</a>).</figcaption>
-</figure>
-<p class="muted">Select a figure to open it at full size.</p>
+</section>
+
+<section id="terms">
+<h2>Cell-line terms: cross-line loss and cross-line ordering</h2>
+<p>One study tested genes <i>A</i> and <i>B</i> in two lines: line <i>c</i><sup>+</sup> called the pair SL, line <i>c</i><sup>−</sup> did not. <i>s</i><sup>+</sup> and <i>s</i><sup>−</sup> are the model's SL scores of the pair in the two lines. Within-line metrics ask which pairs are SL in a line; these two terms ask in which line a pair is SL.</p>
+<div class="defs">
+<div class="terms">
+<h3>Cross-line loss (training)</h3>
+<math display="block"><msub><mi>ℒ</mi><mtext>cross</mtext></msub><mo>=</mo><munder><mi>𝔼</mi><mrow><mo stretchy="false">(</mo><msup><mi>c</mi><mo>+</mo></msup><mo>,</mo><msup><mi>c</mi><mo>−</mo></msup><mo>,</mo><mi>A</mi><mo>,</mo><mi>B</mi><mo stretchy="false">)</mo></mrow></munder><mi>log</mi><mo>⁡</mo><mrow><mo>(</mo><mn>1</mn><mo>+</mo><msup><mi>e</mi><mrow><msup><mi>s</mi><mo>−</mo></msup><mo>−</mo><msup><mi>s</mi><mo>+</mo></msup></mrow></msup><mo>)</mo></mrow></math>
+<math display="block"><mi>ℒ</mi><mo>=</mo><msub><mi>ℒ</mi><mtext>BCE</mtext></msub><mo>+</mo><mn>0.5</mn><mo>⋅</mo><msub><mi>ℒ</mi><mtext>cross</mtext></msub><mo>+</mo><msub><mi>ℒ</mi><mtext>GeneEffect</mtext></msub></math>
+<p>Push a pair's score up in the line that called it SL and down in the line that did not. Examples come from training lines only; each study is drawn with equal chance. A score that is the same in both lines gives log 2; the loss falls below log 2 only when <i>s</i><sup>+</sup> &gt; <i>s</i><sup>−</sup>.</p>
+</div>
+<div class="terms">
+<h3>Cross-line ordering (evaluation)</h3>
+<math display="block"><mi>O</mi><mo>=</mo><mfrac><mn>1</mn><mrow><mo>|</mo><mi>S</mi><mo>|</mo></mrow></mfrac><munder><mo>∑</mo><mrow><mi>k</mi><mo>∈</mo><mi>S</mi></mrow></munder><mfrac><mn>1</mn><mrow><mo>|</mo><msub><mi>E</mi><mi>k</mi></msub><mo>|</mo></mrow></mfrac><munder><mo>∑</mo><msub><mi>E</mi><mi>k</mi></msub></munder><mrow><mo>[</mo><mn>𝟙</mn><mo stretchy="false">(</mo><msup><mi>s</mi><mo>+</mo></msup><mo>&gt;</mo><msup><mi>s</mi><mo>−</mo></msup><mo stretchy="false">)</mo><mo>+</mo><mfrac><mn>1</mn><mn>2</mn></mfrac><mn>𝟙</mn><mo stretchy="false">(</mo><msup><mi>s</mi><mo>+</mo></msup><mo>=</mo><msup><mi>s</mi><mo>−</mo></msup><mo stretchy="false">)</mo><mo>]</mo></mrow></math>
+<p>The share of examples in which the score is higher in the SL line, averaged over the studies <i>S</i> (<i>E</i><sub><i>k</i></sub>: the examples of study <i>k</i>). 0.5: the score does not separate the lines (also a score that ignores the line); 1: always right. On test, both lines are unseen: 5 studies, 1,280 examples.</p>
+</div>
+</div>
 </section>
 
 <section>
 <h2>Stage two: SL ranking</h2>
-<p class="cap" id="t1"><strong>Table 1.</strong> SL benchmark, all pairs, test lines (16); higher is better, best in bold. Recall: own − mean input is the recall in the top 10% on the line's own input minus that of the same weights on the training lines' mean input. — : not computed; *: the run's own report, no interval. Ours: of each design's versions, the most line-specific on validation within one standard error of the best validation recall (SL protocol §8). Source: harness run of 2026-11-26 (<a href="results/sl_selection_seed0/host/benchmark_results.md">report</a>).</p>
+<p class="cap" id="t1"><strong>Table 1.</strong> SL benchmark, test lines (16); higher is better, best in bold. Within-line metrics: mean over the lines. Cross-line ordering: mean over the 5 studies that tested one pair in two test lines (1,280 examples). Own − mean input: recall in the top 10% on the line's own input minus that on the training lines' mean input, same weights. †: one score per pair in every line, 0.5 by construction; *: the run's own report, no interval; —: no line input. Ours: per design, the most line-specific version on validation within one standard error of the best validation recall (SL protocol §8).</p>
 <div class="wrap" role="region" aria-labelledby="t1" tabindex="0">
 <table>
 <colgroup><col style="width:21%"><col style="width:19%"><col span="6" style="width:10%"></colgroup>
-<thead><tr><th rowspan="2" class="name">Model</th><th rowspan="2">What it reads</th><th colspan="4" class="grp sep">Within-line ranking</th><th colspan="2" class="grp sep">Cell-line specificity</th></tr>
-<tr><th class="n sep">Recall in the top 10%&nbsp;↑</th><th class="n">Recall at 10% false positives&nbsp;↑</th><th class="n">AUROC&nbsp;↑</th><th class="n">Chance-corrected AUPRC&nbsp;↑</th><th class="n sep">Cross-line ordering&nbsp;↑</th><th class="n">Recall: own − mean input&nbsp;↑</th></tr></thead>
+<thead><tr><th rowspan="2" class="name">Model</th><th rowspan="2">What it reads</th><th colspan="4" class="grp sep">Within-line ranking <small>(mean over 16 test lines)</small></th><th colspan="2" class="grp sep">Cell-line specificity</th></tr>
+<tr><th class="n sep">Recall in the top 10%&nbsp;↑</th><th class="n">Recall at 10% false positives&nbsp;↑</th><th class="n">AUROC&nbsp;↑</th><th class="n">Chance-corrected AUPRC&nbsp;↑</th><th class="n sep">Cross-line ordering&nbsp;↑ <small>(mean over 5 studies)</small></th><th class="n">Recall: own − mean input&nbsp;↑ <small>(mean over 16 lines)</small></th></tr></thead>
 <tbody>
-<tr class="group"><th colspan="8" scope="rowgroup"><span>Gene-knowledge model (ours)</span></th></tr>
+<tr class="group"><th colspan="8" scope="rowgroup"><span>Contextual gene-embedding model (ours)</span></th></tr>
 <tr class="ours"><td class="name">No cell tokens</td><td class="what">Gene knowledge; line expression</td><td class="n sep">0.505</td><td class="n">0.540</td><td class="n">0.789</td><td class="n">0.305</td><td class="n sep">0.529</td><td class="n">+0.107</td></tr>
 <tr class="ours"><td class="name">Tx1-3B cell tokens + line term</td><td class="what">Gene knowledge; Tx1-3B cell tokens; PIE change</td><td class="n sep">0.502</td><td class="n">0.546</td><td class="n">0.784</td><td class="n"><b>0.312</b></td><td class="n sep">0.535</td><td class="n">+0.066*</td></tr>
-<tr class="ours"><td class="name">No cell tokens + cross-line loss</td><td class="what">Gene knowledge; line expression; cross-line loss; line term trained with the model</td><td class="n sep"><b>0.524</b></td><td class="n"><b>0.558</b></td><td class="n"><b>0.798</b></td><td class="n">0.306</td><td class="n sep"><b>0.553</b></td><td class="n"><b>+0.178</b></td></tr>
+<tr class="ours"><td class="name">No cell tokens + cross-line loss</td><td class="what">Gene knowledge; line expression; cross-line loss; line term trained with the model</td><td class="n sep"><b>0.524</b></td><td class="n"><b>0.558</b></td><td class="n"><b>0.798</b></td><td class="n">0.306</td><td class="n sep">0.553</td><td class="n"><b>+0.178</b></td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="8" scope="rowgroup"><span>Earlier model of this project (ours)</span></th></tr>
-<tr class="ours"><td class="name">Logistic regression on predicted GeneEffect</td><td class="what">Predicted GeneEffect; expression</td><td class="n sep">0.361</td><td class="n">0.365</td><td class="n">0.716</td><td class="n">0.156</td><td class="n sep">0.498</td><td class="n">—</td></tr>
+<tr class="ours"><td class="name">Logistic regression on predicted GeneEffect</td><td class="what">Predicted GeneEffect; expression</td><td class="n sep">0.361</td><td class="n">0.365</td><td class="n">0.716</td><td class="n">0.156</td><td class="n sep">0.498</td><td class="n">+0.007</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="8" scope="rowgroup"><span>Published baselines</span></th></tr>
-<tr><td class="name">Kebabci 2026 paralog classifier</td><td class="what">Paralogs; predicted GeneEffect</td><td class="n sep">0.395</td><td class="n">0.383</td><td class="n">0.664</td><td class="n">0.240</td><td class="n sep">0.491</td><td class="n">—</td></tr>
-<tr><td class="name">KG4SL</td><td class="what">Knowledge graph</td><td class="n sep">0.338</td><td class="n">0.323</td><td class="n">0.653</td><td class="n">0.104</td><td class="n sep">0.500</td><td class="n">0</td></tr>
-<tr><td class="name">De Kegel 2021 paralog classifier</td><td class="what">Paralogs</td><td class="n sep">0.293</td><td class="n">0.304</td><td class="n">0.665</td><td class="n">0.122</td><td class="n sep">0.500</td><td class="n">0</td></tr>
-<tr><td class="name">PARIS</td><td class="what">Dependency pairs</td><td class="n sep">0.213</td><td class="n">0.212</td><td class="n">0.572</td><td class="n">0.060</td><td class="n sep">0.500</td><td class="n">0</td></tr>
-<tr><td class="name">Cilantro-SL</td><td class="what">Geneformer embeddings</td><td class="n sep">0.134</td><td class="n">0.116</td><td class="n">0.510</td><td class="n">0.012</td><td class="n sep">0.501</td><td class="n">—</td></tr>
+<tr><td class="name">PromptCASL</td><td class="what">Line omics; pathways; BiomedBERT prompt</td><td class="n sep">0.447</td><td class="n">0.471</td><td class="n">0.778</td><td class="n">0.238</td><td class="n sep">0.572</td><td class="n">−0.019</td></tr>
+<tr><td class="name">MuSL</td><td class="what">Single-cell expression of the two genes</td><td class="n sep">0.430</td><td class="n">0.454</td><td class="n">0.770</td><td class="n">0.206</td><td class="n sep">0.535</td><td class="n">+0.011</td></tr>
+<tr><td class="name">Kebabci 2026 paralog classifier</td><td class="what">Paralogs; predicted GeneEffect</td><td class="n sep">0.395</td><td class="n">0.383</td><td class="n">0.664</td><td class="n">0.240</td><td class="n sep">0.491</td><td class="n">−0.001</td></tr>
+<tr><td class="name">SLMGAE</td><td class="what">Gene graphs</td><td class="n sep">0.354</td><td class="n">0.374</td><td class="n">0.672</td><td class="n">0.143</td><td class="n sep">0.5†</td><td class="n">0</td></tr>
+<tr><td class="name">KG4SL</td><td class="what">Knowledge graph</td><td class="n sep">0.309</td><td class="n">0.337</td><td class="n">0.648</td><td class="n">0.107</td><td class="n sep">0.5†</td><td class="n">0</td></tr>
+<tr><td class="name">MVGCN-iSL</td><td class="what">Line omics; predicted GeneEffect; gene graphs</td><td class="n sep">0.306</td><td class="n">0.307</td><td class="n">0.705</td><td class="n">0.082</td><td class="n sep"><b>0.593</b></td><td class="n">+0.063</td></tr>
+<tr><td class="name">ESM4SL</td><td class="what">Protein sequences (ESM-2)</td><td class="n sep">0.276</td><td class="n">0.277</td><td class="n">0.663</td><td class="n">0.072</td><td class="n sep">0.5†</td><td class="n">0</td></tr>
+<tr><td class="name">MiT4SL</td><td class="what">Knowledge graph; line-specific graph</td><td class="n sep">0.151</td><td class="n">0.138</td><td class="n">0.560</td><td class="n">0.022</td><td class="n sep">0.402</td><td class="n">+0.000</td></tr>
+<tr><td class="name">Cilantro-SL</td><td class="what">Geneformer embeddings</td><td class="n sep">0.134</td><td class="n">0.116</td><td class="n">0.510</td><td class="n">0.012</td><td class="n sep">0.501</td><td class="n">+0.000</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="8" scope="rowgroup"><span>Control</span></th></tr>
@@ -137,24 +160,25 @@ ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 </table>
 </div>
 <ul>
-<li><strong>Above every published baseline</strong> on within-line ranking: recall 0.524 against 0.395 for Kebabci (+0.129 <span class="ci">[+0.068, +0.191]</span>).</li>
-<li><strong>No added module raises recall</strong> (cross-line loss minus no added module +0.019 <span class="ci">[−0.005, +0.042]</span>; intervals include zero).</li>
-<li><strong>The score reads the line's input</strong> (own minus mean input +0.107 <span class="ci">[+0.036, +0.175]</span> without cell tokens), <strong>but does not order a pair between two unseen lines</strong> (ordering near 0.5; Figure 3).</li>
+<li><strong>Above every published baseline in recall:</strong> 0.524 against 0.447 for PromptCASL (+0.077 <span class="ci">[+0.024, +0.141]</span>) and 0.430 for MuSL (+0.094 <span class="ci">[+0.049, +0.145]</span>).</li>
+<li><strong>MVGCN-iSL and PromptCASL order a pair between two unseen lines better than ours:</strong> 0.593 <span class="ci">[0.545, 0.635]</span> and 0.572 <span class="ci">[0.526, 0.620]</span> against 0.553 <span class="ci">[0.510, 0.596]</span>. On the mean input MVGCN-iSL falls to 0.496, so its order comes from the line. The recall of PromptCASL and MuSL does not (own − mean input −0.019 <span class="ci">[−0.047, +0.007]</span> and +0.011 <span class="ci">[−0.004, +0.024]</span>).</li>
+<li><strong>No added module raises recall:</strong> cross-line loss minus no added module +0.019 <span class="ci">[−0.005, +0.042]</span>.</li>
+<li><strong>Our score reads the line's input</strong> (+0.107 <span class="ci">[+0.036, +0.175]</span> without cell tokens) <strong>but orders a pair between two unseen lines near 0.5</strong> (Figure 2).</li>
 </ul>
 </section>
 
 <section>
 <h2>Where the result holds: seen and unseen lines and pairs</h2>
 <p>A pair is seen when the same study labelled it in a training line; else it is new. Every test line is unseen.</p>
-<p class="cap" id="t2"><strong>Table 2.</strong> Recall in the top 10% by row set, mean over lines; higher is better, best in bold. Seen lines: the training lines, in sample. Unseen lines: the test lines (16). — : no score for every training row. Source: harness run of 2026-11-26 (<a href="results/sl_selection_seed0/host/benchmark_results.md">report</a>), the rows of Table 1.</p>
+<p class="cap" id="t2"><strong>Table 2.</strong> Recall in the top 10% by row set, mean over lines; higher is better, best in bold. Seen lines: the training lines, in sample. Unseen lines: the 16 test lines. —: no score on the training rows. Source: <a href="results/sl_selection_seed0/host/benchmark_results.md">2026-11-26 run</a>.</p>
 <div class="wrap" role="region" aria-labelledby="t2" tabindex="0">
 <table>
 <colgroup><col style="width:32%"><col span="4" style="width:17%"></colgroup>
 <thead><tr><th class="name">Model</th><th class="n sep">Seen lines, seen pairs (training)&nbsp;↑</th><th class="n">Unseen lines, seen pairs&nbsp;↑</th><th class="n">Unseen lines, new pairs&nbsp;↑</th><th class="n">Unseen lines, seen pairs that no training line called SL&nbsp;↑</th></tr></thead>
 <tbody>
-<tr class="group"><th colspan="5" scope="rowgroup"><span>Gene-knowledge model (ours)</span></th></tr>
-<tr class="ours"><td class="name">No cell tokens</td><td class="n sep">0.922</td><td class="n">0.529</td><td class="n">0.434</td><td class="n">0.332</td></tr>
-<tr class="ours"><td class="name">Tx1-3B cell tokens + line term</td><td class="n sep">0.837</td><td class="n">0.508</td><td class="n"><b>0.534</b></td><td class="n">0.303</td></tr>
+<tr class="group"><th colspan="5" scope="rowgroup"><span>Contextual gene-embedding model (ours)</span></th></tr>
+<tr class="ours"><td class="name">No cell tokens</td><td class="n sep">0.923</td><td class="n">0.529</td><td class="n">0.434</td><td class="n">0.332</td></tr>
+<tr class="ours"><td class="name">Tx1-3B cell tokens + line term</td><td class="n sep">0.838</td><td class="n">0.508</td><td class="n"><b>0.534</b></td><td class="n">0.303</td></tr>
 <tr class="ours"><td class="name">No cell tokens + cross-line loss</td><td class="n sep"><b>0.970</b></td><td class="n"><b>0.548</b></td><td class="n">0.454</td><td class="n"><b>0.403</b></td></tr>
 </tbody>
 <tbody>
@@ -175,24 +199,24 @@ ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 </table>
 </div>
 <ul>
-<li><strong>New pairs:</strong> with cell tokens, recall on new pairs is at that on seen pairs (0.534 against 0.508). Without cell tokens it is lower (0.434 and 0.454 against 0.529 and 0.548).</li>
-<li><strong>Pairs that no training line called SL:</strong> the cross-line loss model is above the published baselines (0.403 against 0.303 for Kebabci); the other two are at Kebabci (0.303 and 0.332; the gene-mean control, which reads no line, gives 0.261).</li>
+<li><strong>New pairs:</strong> with cell tokens, recall on new pairs is not lower than on seen pairs (0.534 against 0.508). Without cell tokens it is lower (0.434 and 0.454 against 0.529 and 0.548).</li>
+<li><strong>Pairs that no training line called SL:</strong> the cross-line loss model is above the published baselines (0.403 against 0.303 for Kebabci). The other two are near Kebabci (0.303 and 0.332); the gene-mean control, which reads no line, gives 0.261.</li>
 </ul>
 </section>
 
 <section>
 <h2>Does the score follow the line?</h2>
-<p><strong>Cross-line ordering:</strong> one study tested one gene pair in two lines, and the pair is SL in one line only. How often is the score higher in the SL line? A score that is the same in every line gives 0.5. On the test lines, both lines are unseen.</p>
+<p>Cross-line ordering, defined <a href="#terms">above</a>, on the training lines and on the unseen test lines.</p>
 <figure>
-<a href="results/sl_selection_seed0/figures/ordering_status.svg"><img src="results/sl_selection_seed0/figures/ordering_status.svg" alt="Interval chart of the cross-line ordering of each model. Our three gene-knowledge models are at 0.75 to 0.99 on the training lines and near 0.5 on the test lines. The published baselines and the random score are at or near 0.5."></a>
-<figcaption><strong>Figure 3.</strong> Cross-line ordering of the rows of Table 1, mean over studies, with a 95% interval from resampling gene pairs. Grey square: training lines, in sample (28,209 examples in 14 studies; none for a model without a score on its training rows). Blue circle: test lines (1,280 examples in 5 studies). One seed.</figcaption>
+<a href="results/sl_selection_seed0/figures/ordering_status.svg"><img src="results/sl_selection_seed0/figures/ordering_status.svg" alt="Interval chart of the cross-line ordering of each model. Our three contextual gene-embedding models are at 0.75 to 0.99 on the training lines and near 0.5 on the test lines. The published baselines and the random score are at or near 0.5."></a>
+<figcaption><strong>Figure 2.</strong> Cross-line ordering of the Table 1 rows, mean over studies, with a 95% interval from resampling gene pairs. Grey square: training lines, in sample (28,209 examples in 14 studies; none for a model without training-row scores). Blue circle: test lines (1,280 examples in 5 studies).</figcaption>
 </figure>
 <ul>
-<li><strong>Our models fit the order on the training lines, not on unseen lines:</strong> 0.748 to 0.989 on the training lines, 0.529 to 0.553 on the test lines; only the cross-line loss model's test interval is above 0.5 (0.553 <span class="ci">[0.510, 0.596]</span>), and it is 0.468 on validation. A random score gives 0.517 <span class="ci">[0.470, 0.563]</span> on test.</li>
-<li><strong>The ordering is not stable between runs:</strong> the same configs trained again on GPUs (seed 0) move it by up to 0.08 (the corrected wide row: 0.595 on test before, 0.519 now).</li>
-<li><strong>A score can follow the line when it reads the line's measured GeneEffect</strong> (a reference that is not in Table 1; <a href="results/sl_cross_line_seed0/host/benchmark_results_v2.md">report</a>, Table 6): the Kebabci classifier on measured GeneEffect gives 0.645 <span class="ci">[0.612, 0.673]</span> on test. The same classifier on stage one's predicted GeneEffect gives 0.491 <span class="ci">[0.453, 0.528]</span>.</li>
-<li><strong>More training lines, a wide mean token and pair-in-line features do not change this</strong> (2026-11-26, <a href="results/sl_context_rows_seed0/summary.html">run record</a>): recall 0.493 to 0.498 on test. The cross-line loss model on corrected caches is above 0.5 on test (0.595 <span class="ci">[0.551, 0.635]</span>), but the same weights on a wrong input reach 0.423 to 0.615, so this is not line signal yet.</li>
-<li><strong>The ceiling is about 0.7:</strong> inside Harle 2025, a second replicate orders the test lines at 0.709.</li>
+<li><strong>Our models fit the order on the training lines, not on unseen lines:</strong> 0.748 to 0.989 on the training lines, 0.529 to 0.553 on the test lines. Only the cross-line loss model's test interval is above 0.5 (0.553 <span class="ci">[0.510, 0.596]</span>), and that model gives 0.468 on validation. A random score gives 0.517 <span class="ci">[0.470, 0.563]</span> on test.</li>
+<li><strong>The ordering moves between runs:</strong> the same configs trained again (seed 0) move it by up to 0.08 (the corrected wide row: 0.595 on test before, 0.519 now).</li>
+<li><strong>Measured GeneEffect carries the line:</strong> the Kebabci classifier orders the test lines at 0.645 <span class="ci">[0.612, 0.673]</span> on measured GeneEffect and at 0.491 <span class="ci">[0.453, 0.528]</span> on stage one's prediction (same 5 studies; not in Table 1; <a href="results/sl_selection_seed0/host/benchmark_results.md">report</a>, Table 6).</li>
+<li><strong>More training lines, a wide mean token and pair-in-line features do not change this</strong> (<a href="results/sl_context_rows_seed0/summary.html">run record</a>): test recall 0.493 to 0.498. The cross-line loss model on corrected caches gives 0.595 <span class="ci">[0.551, 0.635]</span>, but the same weights on a wrong input give 0.423 to 0.615, so this is not line signal yet.</li>
+<li><strong>The ceiling is about 0.7 in Harle 2025, the one test study with replicates:</strong> a second replicate orders the test lines at 0.709; our models give 0.462 to 0.615. The other four studies have no replicate, so the 5-study mean of Table 1 has no ceiling.</li>
 </ul>
 </section>
 
