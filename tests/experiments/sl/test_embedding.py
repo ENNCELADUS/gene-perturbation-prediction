@@ -1041,4 +1041,4 @@ def test_each_input_arm_is_the_base_with_one_more_input():
         Path("configs/sl/benchmark_line_context.yaml")
     )
     assert set(harness["extra_scores"]) <= set(benchmark_baselines.NAMES)
-    assert len(harness["extra_scores"]) == 16 and harness["bulk_training_lines"]
+    assert len(harness["extra_scores"]) == 18 and harness["bulk_training_lines"]

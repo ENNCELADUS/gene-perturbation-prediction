@@ -33,10 +33,15 @@ extra_scores:
   depmap_mutation_scale: outputs/sl/embedding/depmap_mutation_scale_seed0/scores/embedding.parquet
   depmap_copy_number_add: outputs/sl/embedding/depmap_copy_number_add_seed0/scores/embedding.parquet
   depmap_copy_number_scale: outputs/sl/embedding/depmap_copy_number_scale_seed0/scores/embedding.parquet
+  # the two best published baselines (configs/sl/benchmark_published.yaml), for the difference from the base
+  promptcasl: outputs/sl/promptcasl/seed0/scores.parquet
+  musl: outputs/sl/musl/seed0/scores.parquet
 top_k: 20
 bootstrap: 1000
 paired_differences:
   - [head_linear_seed1, head_linear]
+  - [head_linear, promptcasl]
+  - [head_linear, musl]
   - [context_text_token, head_linear]
   - [context_text_film, head_linear]
   - [context_text_attention, head_linear]
