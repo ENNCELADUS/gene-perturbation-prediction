@@ -3,9 +3,9 @@
 # seed 1 gives the spread between trainings), the Cellosaurus text and the lineage with each of the five merge layers,
 # DepMap's mutations and copy number of each gene with the two gene merges, and the seven context sources with the
 # merge layer that the first rows chose (run id benchmark_line_context_seed0: the first rows alone; _seed0_all: every
-# row). Paired differences, on validation and on test: each arm against the base; each merge layer against the added token; the text against the lineage with the
+# row and the seed-1 check, run id benchmark_line_context_seed0_final). Paired differences, on validation and on test: each arm against the base; each merge layer against the added token; the text against the lineage with the
 # same layer; the scale against the add.
-# `hpc/run.sh sl-baselines configs/sl/benchmark_line_context.yaml --run-id benchmark_line_context_seed0_all` (CPU).
+# `hpc/run.sh sl-baselines configs/sl/benchmark_line_context.yaml --run-id benchmark_line_context_seed0_final` (CPU).
 kind: sl_benchmark_baselines
 seed: 0
 output_root: outputs/sl
@@ -42,6 +42,8 @@ extra_scores:
   histone_gate: outputs/sl/embedding/histone_gate_seed0/scores/embedding.parquet
   protein_abundance_add: outputs/sl/embedding/protein_abundance_add_seed0/scores/embedding.parquet
   promoter_methylation_add: outputs/sl/embedding/promoter_methylation_add_seed0/scores/embedding.parquet
+  # the one arm above the base on test, trained again with seed 1 beside the seed-1 base
+  protein_abundance_add_seed1: outputs/sl/embedding/protein_abundance_add_seed1/scores/embedding.parquet
   # the two best published baselines (configs/sl/benchmark_published.yaml), for the difference from the base
   promptcasl: outputs/sl/promptcasl/seed0/scores.parquet
   musl: outputs/sl/musl/seed0/scores.parquet
@@ -87,6 +89,9 @@ paired_differences:
   - [histone_gate, head_linear]
   - [protein_abundance_add, head_linear]
   - [promoter_methylation_add, head_linear]
+  - [protein_abundance_add_seed1, head_linear_seed1]
+  - [protein_abundance_add_seed1, protein_abundance_add]
+  - [protein_abundance_add, promptcasl]
 scorer_means: {}
 cross_line_ordering: []
 # true: a held-out pair is seen when a bulk-RNA training line holds it too (SL protocol §22)
