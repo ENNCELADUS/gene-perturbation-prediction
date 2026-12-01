@@ -103,7 +103,7 @@ ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 
 <section>
 <h2>Stage two: SL ranking</h2>
-<p class="cap" id="t1"><strong>Table 1.</strong> SL benchmark on the two test sets; higher is better, best in bold. All test lines: the 16 test lines. Without measured GeneEffect: the 5 test lines that DepMap has no GeneEffect for (SK-MEL-5, MeWo, HEK-293, MP41, 293T); they are a part of the first set. Each metric is the mean over the lines of the set. Ours: one version for each design, chosen on validation (SL protocol §8).</p>
+<p class="cap" id="t1"><strong>Table 1.</strong> SL benchmark on the two test sets; higher is better, best in bold. All test lines: the 16 test lines. Without measured GeneEffect: the 5 test lines that DepMap has no GeneEffect for (SK-MEL-5, MeWo, HEK-293, MP41, 293T); they are a part of the first set. Each metric is the mean over the lines of the set. SLIdR: the line joins the lines of its lineage in the test (the published form reads only the lineage and gives 0.115 and 0.095 in recall). Ours: one version for each design, chosen on validation (SL protocol §8).</p>
 <div class="wrap" role="region" aria-labelledby="t1" tabindex="0">
 <table class="wide">
 <colgroup><col style="width:17%"><col style="width:15%"><col span="8" style="width:8.5%"></colgroup>
@@ -130,6 +130,7 @@ ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 <tr><td class="name">ESM4SL</td><td class="what">Protein sequences (ESM-2)</td><td class="n sep">0.276</td><td class="n">0.277</td><td class="n">0.663</td><td class="n">0.072</td><td class="n sep">0.246</td><td class="n">0.261</td><td class="n">0.656</td><td class="n">0.069</td></tr>
 <tr><td class="name">MiT4SL</td><td class="what">Knowledge graph; line-specific graph</td><td class="n sep">0.151</td><td class="n">0.138</td><td class="n">0.560</td><td class="n">0.022</td><td class="n sep">0.150</td><td class="n">0.157</td><td class="n">0.556</td><td class="n">0.033</td></tr>
 <tr><td class="name">Cilantro-SL</td><td class="what">Geneformer embeddings</td><td class="n sep">0.134</td><td class="n">0.116</td><td class="n">0.510</td><td class="n">0.012</td><td class="n sep">0.117</td><td class="n">0.118</td><td class="n">0.512</td><td class="n">0.016</td></tr>
+<tr><td class="name">SLIdR, line in its lineage's test</td><td class="what">GeneEffect and mutations of the lineage; the line's predicted GeneEffect where it has no measured one</td><td class="n sep">0.111</td><td class="n">0.093</td><td class="n">0.495</td><td class="n">0.000</td><td class="n sep">0.088</td><td class="n">0.087</td><td class="n">0.498</td><td class="n">0.001</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="10" scope="rowgroup"><span>Control</span></th></tr>
