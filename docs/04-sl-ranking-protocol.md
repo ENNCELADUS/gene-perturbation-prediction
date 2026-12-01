@@ -1146,6 +1146,19 @@ between two unseen lines?
   bulk-RNA training lines 0.416 / 0.496 (0.601 / 0.512); a random score 0.083 / 0.097 (0.110 / 0.136). PromptCASL,
   from the harness run of the published baselines: 0.369 / 0.406 (0.535 / 0.466). Five lines on each side; three of
   the ten are non-cancer lines and two are HeLa lines.
+- **SLIdR with the line in its lineage's test** (`configs/sl/slidr_own_line.yaml`, `own_line` in
+  `src/experiments/sl/slidr.py`; not in the R code). The published form reads only the lineage of a held-out line
+  (§8 of `third_party/slidr/PROVENANCE.md`). In this form a held-out line joins the training-side lines of its
+  lineage for its own tests: with its measured GeneEffect, else stage one's predicted GeneEffect (10 of the 33
+  held-out lines), and with its DepMap mutation calls, else the silenced flag of the wide-expression cache (3
+  lines: MCF 10A, HeLa S3, 293T). Run `own_line_seed0` and harness run `benchmark_slidr_own_line_seed0` (2026-12-01,
+  H20 port 30757, code `4434bf1`, CPU, 5 minutes; record `results/sl_slidr_own_line_seed0/`). Recall in the top 10%,
+  recall at 10% false positives, AUROC, chance-corrected AUPRC: all test lines 0.111, 0.093, 0.495, 0.000 (published
+  form 0.115, 0.097, 0.498, 0.001; random 0.124, 0.105, 0.519, 0.008); test lines without measured GeneEffect 0.088,
+  0.087, 0.498, 0.001 (published form 0.095, 0.094, 0.504, 0.001; random 0.097, 0.092, 0.526, 0.012). This form
+  minus the published form, recall: −0.001 [−0.005, +0.001] validation, −0.004 [−0.008, −0.001] test. Both forms are
+  at the random level: one line among the 16 to 116 lines of a lineage does not move the test, and the test covers
+  19% of the scored rows.
 - **The line-context input study.** The model reads no text about the line. The design compares its inputs with
   PIE's, lists the data of the line that it does not read (context text, lineage, DNA signatures, protein
   abundance, promoter methylation, RPPA, metabolites, miRNA, histone marks; mutations and copy number have one
