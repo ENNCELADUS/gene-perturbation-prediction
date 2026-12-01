@@ -1,10 +1,11 @@
-# The line-context input study, first rows (SL protocol §23; docs/specs/2026-12-01-line-context-inputs-design.md): the
+# The line-context input study (SL protocol §23; docs/specs/2026-12-01-line-context-inputs-design.md): the
 # base model (the linear pair head chosen by the head study, configs/sl/head_linear.yaml; a second training with
 # seed 1 gives the spread between trainings), the Cellosaurus text and the lineage with each of the five merge layers,
-# and DepMap's mutations and copy number of each gene with the two gene merges. Paired differences, on validation and
-# on test: each arm against the base; each merge layer against the added token; the text against the lineage with the
+# DepMap's mutations and copy number of each gene with the two gene merges, and the seven context sources with the
+# merge layer that the first rows chose (run id benchmark_line_context_seed0: the first rows alone; _seed0_all: every
+# row). Paired differences, on validation and on test: each arm against the base; each merge layer against the added token; the text against the lineage with the
 # same layer; the scale against the add.
-# `hpc/run.sh sl-baselines configs/sl/benchmark_line_context.yaml --run-id benchmark_line_context_seed0` (CPU).
+# `hpc/run.sh sl-baselines configs/sl/benchmark_line_context.yaml --run-id benchmark_line_context_seed0_all` (CPU).
 kind: sl_benchmark_baselines
 seed: 0
 output_root: outputs/sl
@@ -33,6 +34,14 @@ extra_scores:
   depmap_mutation_scale: outputs/sl/embedding/depmap_mutation_scale_seed0/scores/embedding.parquet
   depmap_copy_number_add: outputs/sl/embedding/depmap_copy_number_add_seed0/scores/embedding.parquet
   depmap_copy_number_scale: outputs/sl/embedding/depmap_copy_number_scale_seed0/scores/embedding.parquet
+  # the seven context sources (docs/data/depmap-context.md): a line input as a gated sum, a gene input added
+  dna_signatures_gate: outputs/sl/embedding/dna_signatures_gate_seed0/scores/embedding.parquet
+  rppa_gate: outputs/sl/embedding/rppa_gate_seed0/scores/embedding.parquet
+  metabolites_gate: outputs/sl/embedding/metabolites_gate_seed0/scores/embedding.parquet
+  mirna_gate: outputs/sl/embedding/mirna_gate_seed0/scores/embedding.parquet
+  histone_gate: outputs/sl/embedding/histone_gate_seed0/scores/embedding.parquet
+  protein_abundance_add: outputs/sl/embedding/protein_abundance_add_seed0/scores/embedding.parquet
+  promoter_methylation_add: outputs/sl/embedding/promoter_methylation_add_seed0/scores/embedding.parquet
   # the two best published baselines (configs/sl/benchmark_published.yaml), for the difference from the base
   promptcasl: outputs/sl/promptcasl/seed0/scores.parquet
   musl: outputs/sl/musl/seed0/scores.parquet
@@ -71,6 +80,13 @@ paired_differences:
   - [context_text_head_film, lineage_head_film]
   - [depmap_mutation_scale, depmap_mutation_add]
   - [depmap_copy_number_scale, depmap_copy_number_add]
+  - [dna_signatures_gate, head_linear]
+  - [rppa_gate, head_linear]
+  - [metabolites_gate, head_linear]
+  - [mirna_gate, head_linear]
+  - [histone_gate, head_linear]
+  - [protein_abundance_add, head_linear]
+  - [promoter_methylation_add, head_linear]
 scorer_means: {}
 cross_line_ordering: []
 # true: a held-out pair is seen when a bulk-RNA training line holds it too (SL protocol §22)

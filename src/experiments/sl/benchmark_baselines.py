@@ -265,10 +265,22 @@ NAMES = {
                 )
             ),
             *(
+                (f"{table}_gate", f"with the {name} as a gated sum")
+                for table, name in (
+                    ("dna_signatures", "global DNA signatures"),
+                    ("rppa", "protein array (RPPA)"),
+                    ("metabolites", "metabolite levels"),
+                    ("mirna", "miRNA levels"),
+                    ("histone", "histone marks"),
+                )
+            ),
+            *(
                 (f"{cache}_{merge}", f"with {name}, {layer}")
                 for cache, name in (
                     ("depmap_mutation", "mutations of each gene"),
                     ("depmap_copy_number", "copy number of each gene"),
+                    ("protein_abundance", "the protein level of each gene"),
+                    ("promoter_methylation", "the promoter methylation of each gene"),
                 )
                 for merge, layer in (
                     ("add", "added to the line state"),

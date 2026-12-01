@@ -1041,4 +1041,17 @@ def test_each_input_arm_is_the_base_with_one_more_input():
         Path("configs/sl/benchmark_line_context.yaml")
     )
     assert set(harness["extra_scores"]) <= set(benchmark_baselines.NAMES)
-    assert len(harness["extra_scores"]) == 18 and harness["bulk_training_lines"]
+    assert len(harness["extra_scores"]) == 25 and harness["bulk_training_lines"]
+    # the seven context sources: a line input as a gated sum, a gene input added
+    tables = {"dna_signatures": None, "rppa": 32, "metabolites": 32, "mirna": 32,
+              "histone": 32}  # fmt: skip
+    for name, components in tables.items():
+        arm = embedding.load_config(Path(f"configs/sl/{name}_gate.yaml"))
+        assert arm["model"]["line_inputs"][name]["components"] == components
+        assert arm["model"]["line_inputs"][name]["merge"] == "gate"
+        assert arm | {"model": base["model"]} == base
+    for name in ("protein_abundance", "promoter_methylation"):
+        arm = embedding.load_config(Path(f"configs/sl/{name}_add.yaml"))
+        spec = {"cache": f"data/sl_gene_in_line/v2/{name}", "merge": "add"}
+        assert arm["model"]["gene_inputs"] == {name: spec}
+        assert arm | {"model": base["model"]} == base
