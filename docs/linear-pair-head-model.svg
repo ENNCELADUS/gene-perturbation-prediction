@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">
+  <title id="title">The default model: contextual gene embeddings and a linear pair head</title>
+  <desc id="desc">Frozen gene sources give a gene vector. The line's mean expression gives a mean token and each cell's Tx1-3B embedding gives a cell token; each gene weights the cells in its own way to give the line state it reads. The gene vector times the line state is the gene-in-line embedding. Stage one sums it to GeneEffect. Stage two gives the SL score of a pair as a linear function of the sum and the product of the two gene-in-line embeddings.</desc>
+  <style>
+    .box { fill: #f4f5f7; stroke: #5b6470; stroke-width: 1.2; }
+    .core { fill: #e3ecfa; stroke: #2f5fb3; stroke-width: 1.4; }
+    .out { fill: #e6f3ea; stroke: #2e7d4f; stroke-width: 1.4; }
+    .t { fill: #1c2128; }
+    .m { fill: #5b6470; font-size: 12px; }
+    .h { fill: #1c2128; font-weight: 600; font-size: 12px; letter-spacing: 0.04em; }
+    .a { stroke: #5b6470; stroke-width: 1.4; fill: none; marker-end: url(#arrow); }
+    .head { fill: #5b6470; }
+    @media (prefers-color-scheme: dark) {
+      .box { fill: #22272e; stroke: #8b949e; }
+      .core { fill: #1b2b47; stroke: #6ea0f0; }
+      .out { fill: #17301f; stroke: #5fbf86; }
+      .t, .h { fill: #e6edf3; }
+      .m { fill: #9aa4af; }
+      .a { stroke: #8b949e; }
+      .head { fill: #8b949e; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0 L10 5 L0 10 z"/>
+    </marker>
+  </defs>
+
+  <text class="h" x="20" y="24">INPUTS</text>
+  <text class="h" x="330" y="24">GENE IN THE LINE</text>
+  <text class="h" x="660" y="24">OUTPUTS</text>
+
+  <rect class="box" x="20" y="44" width="230" height="62" rx="6"/>
+  <text class="t" x="34" y="68">Gene: text, protein, STRING</text>
+  <text class="m" x="34" y="88">frozen sources → gene vector u</text>
+
+  <rect class="box" x="20" y="150" width="230" height="62" rx="6"/>
+  <text class="t" x="34" y="174">Line: mean expression</text>
+  <text class="m" x="34" y="194">→ mean token</text>
+
+  <rect class="box" x="20" y="240" width="230" height="62" rx="6"/>
+  <text class="t" x="34" y="264">Line: each cell, Tx1-3B</text>
+  <text class="m" x="34" y="284">→ one token for each cell</text>
+
+  <rect class="core" x="330" y="182" width="240" height="88" rx="6"/>
+  <text class="t" x="344" y="208">Line state the gene reads</text>
+  <text class="m" x="344" y="228">mean token + the cells, weighted</text>
+  <text class="m" x="344" y="246">by the gene (attention over cells)</text>
+
+  <rect class="core" x="330" y="44" width="240" height="88" rx="6"/>
+  <text class="t" x="344" y="70">Gene-in-line embedding V</text>
+  <text class="m" x="344" y="90">gene vector × line state</text>
+  <text class="m" x="344" y="108">one for each gene in each line</text>
+
+  <rect class="out" x="660" y="44" width="280" height="88" rx="6"/>
+  <text class="t" x="674" y="70">Stage one: GeneEffect</text>
+  <text class="m" x="674" y="90">sum of V; trained on 928 lines</text>
+  <text class="m" x="674" y="108">that have no SL label</text>
+
+  <rect class="out" x="660" y="182" width="280" height="110" rx="6"/>
+  <text class="t" x="674" y="208">Stage two: SL score of the pair A, B</text>
+  <text class="m" x="674" y="228">linear head on the sum V(A) + V(B)</text>
+  <text class="m" x="674" y="246">and the product V(A) × V(B)</text>
+  <text class="m" x="674" y="270">trained on 80 lines with SL labels</text>
+
+  <path class="a" d="M250 75 H322"/>
+  <path class="a" d="M250 181 C290 181 290 212 322 212"/>
+  <path class="a" d="M250 271 C290 271 290 240 322 240"/>
+  <path class="a" d="M290 75 C300 140 300 200 322 226" stroke-dasharray="4 3"/>
+  <path class="a" d="M450 182 V140"/>
+  <path class="a" d="M570 88 H652"/>
+  <path class="a" d="M570 110 C610 110 610 237 652 237"/>
+
+  <text class="m" x="20" y="340">Dashed arrow: the gene vector sets the weights of the cells. No line term and no added input of the line: neither raised recall in unseen lines.</text>
+  <text class="m" x="20" y="360">Validation recall selects the epoch and the phase (frozen stage one, or the whole model trained further with the GeneEffect loss).</text>
+</svg>

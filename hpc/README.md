@@ -594,6 +594,31 @@ setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 configs/sl/head_*.yaml
 hpc/run.sh sl-baselines configs/sl/benchmark_head_study.yaml --run-id benchmark_head_study_seed0
 ```
 
+The head study chose the linear head (`configs/sl/head_linear.yaml`), the default model since. The input arms are
+that config with one more input: the text and the lineage with five merge layers, mutations and copy number with
+two, then the seven context sources ([card](../docs/data/depmap-context.md)). Their caches first (CPU, except the
+text encoder, which uses a GPU when there is one; `BAAI/bge-m3` comes through `HF_ENDPOINT=https://hf-mirror.com`
+into `HF_HOME=/2023533015/.cache/huggingface`), then the trainings, three for each GPU, and the harness:
+
+```bash
+HF_HOME=/2023533015/.cache/huggingface HF_HUB_OFFLINE=1 hpc/run.sh sl-gene-in-line configs/sl/gene_in_line.yaml \
+  --steps line_cellosaurus_text
+for STEP in line_dna_signatures line_rppa line_metabolites line_mirna line_histone protein_abundance \
+    promoter_methylation; do
+  OMP_NUM_THREADS=16 hpc/run.sh sl-gene-in-line configs/sl/gene_in_line.yaml --steps $STEP
+done
+setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3,0,1,2,3,0,1,2,3 configs/sl/context_text_*.yaml \
+  configs/sl/lineage_*.yaml configs/sl/depmap_mutation_*.yaml configs/sl/depmap_copy_number_*.yaml \
+  configs/sl/*_gate.yaml configs/sl/protein_abundance_add.yaml configs/sl/promoter_methylation_add.yaml \
+  > outputs/launches/line_context_queue.log 2>&1 < /dev/null &
+hpc/run.sh sl-embedding-queue --gpus 0,1 --seed 1 configs/sl/head_linear.yaml configs/sl/protein_abundance_add.yaml
+hpc/run.sh sl-baselines configs/sl/benchmark_line_context.yaml --run-id benchmark_line_context_seed0_final
+```
+
+The text of each line is built on the Mac without a key (`... -m src.data.builders.cellosaurus_context --out DIR
+--split SPLIT --texts-only`, as the Cellosaurus text above) and copied to
+`data/geneeffect_joint/v2/ladder/context_descriptions.json` with a SHA-256 check.
+
 Each run's log is `outputs/sl/embedding/logs/<run id>.log`. A training under one seed gives the same numbers again on
 this host (the default trained two times on 2026-12-01: every metric equal), so the spread between trainings is read
 from a second seed: `hpc/run.sh sl-embedding-queue --gpus 0 --seed 1 CONFIG`.

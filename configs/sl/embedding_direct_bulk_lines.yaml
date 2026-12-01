@@ -1,8 +1,9 @@
-# The default SL model since 2026-12-01: configs/sl/embedding_direct.yaml (SL protocol §19) with the bulk-RNA training
+# The default SL model of SL protocol §22 (2026-12-01), replaced the same day by configs/sl/head_linear.yaml (§23: a
+# linear pair head, no line term): configs/sl/embedding_direct.yaml (SL protocol §19) with the bulk-RNA training
 # lines (SL protocol §21, §22). The split file's bulk-only lines with a labelled row join stage two's training lines
 # (44 to 80 lines with a two-class genetic screen); such a line reads its DepMap bulk RNA as the mean token's input and
-# has no cells. It is the base row of the line-context input study
-# (docs/specs/2026-12-01-line-context-inputs-design.md §4). The other-line control reads four lines, as in §20.
+# has no cells. It is the reference arm of the head study
+# (docs/specs/2026-12-01-line-context-inputs-design.md §10). The other-line control reads four lines, as in §20.
 # `hpc/run.sh sl-embedding configs/sl/embedding_direct_bulk_lines.yaml --run-id embedding_direct_bulk_lines_seed0` (one GPU).
 kind: sl_embedding
 seed: 0

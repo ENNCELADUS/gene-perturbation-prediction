@@ -1123,14 +1123,14 @@ between two unseen lines?
 
 ## 22. Default training lines, lines without GeneEffect and the line-context input study (2026-12-01)
 
-[Design](specs/2026-12-01-line-context-inputs-design.md). No run of this section has finished.
+[Design](specs/2026-12-01-line-context-inputs-design.md). The runs are in §23.
 
 - **Default training lines.** By the user's decision of 2026-12-01, the bulk-RNA training lines of §21 are training
   lines of stage two in every new config (`bulk_training_lines: true`; 80 lines with a two-class genetic screen).
   The default model is `configs/sl/embedding_direct_bulk_lines.yaml`: the model of §19 with these lines and four
-  other-line controls. The configs of the finished runs keep their value. Open, in the design (§6): the harness
-  still counts a pair as seen from the split's 44 training lines, and the published baselines trained on those
-  lines' labels.
+  other-line controls. The configs of the finished runs keep their value. Since §23 the harness counts a pair as
+  seen from the 80 lines too (`bulk_training_lines` of a harness config), and the default model is the linear
+  pair head of §23 (`configs/sl/head_linear.yaml`).
 - **Two test sets** (2026-12-01, by the user's decision). The first is every test line (16). The second is the test
   lines without measured GeneEffect (5: SK-MEL-5, MeWo, HEK-293, MP41, 293T), a part of the first. The main table
   of `model-status.html` and Table 7 of the harness report give the four ranking metrics (recall in the top 10%,
@@ -1163,3 +1163,105 @@ between two unseen lines?
   finished row, §20) and fixes the rows: the default model, trained two times for the noise of one training, then
   one input for each row, with two controls scored from the finished weights (the new input absent, the new input
   of another line). A row is read on the four ranking metrics of the two test sets.
+
+## 23. A simpler pair head, and inputs of the line with merge layers (2026-12-01)
+
+[Design](specs/2026-12-01-line-context-inputs-design.md) §8 to §10; data cards
+[gene-in-line features](data/gene-in-line-features.md) and [context sources](data/depmap-context.md). H20 port
+30757 (port 30838 refused the login key), four GPUs, code `1207643`, seed 0. Host reports:
+`results/sl_line_context_seed0/host/` (harness runs `benchmark_head_study_seed0` and
+`benchmark_line_context_seed0_final`). Selection and success follow §8: validation recall chooses, test recall on the
+two test sets is the result, the 16 test lines decide.
+
+- **Code.** The model has five forms of the pair head (`model.head`), line inputs with five merge layers
+  (`model.line_inputs`) and gene inputs at the line state (`model.gene_inputs`); every new layer starts at zero.
+  `hpc/run.sh sl-embedding-queue` runs one config for each listed GPU. A training under one seed gives the same
+  numbers again on this host (the default of §22 trained two times: every metric equal), so the spread between
+  trainings is read from seed 1 of the base.
+- **The head study.** Twelve trainings on the inputs of §22 (80 training lines): the default of §22 (pair head of
+  four transforms and the line term), and five single heads without a line term, each without and with the line's
+  own expression of each gene at the gene-level entry.
+
+  **Table 23.1.** Recall in the top 10% of the head study, mean over lines (17 validation lines, 16 test lines, the 5
+  test lines without measured GeneEffect). Higher is better; best of a column in bold.
+
+  | Pair head | Own expression | Validation | Test, 16 lines | Test, 5 lines without GeneEffect |
+  | --- | --- | ---: | ---: | ---: |
+  | Linear on the sum and the product | no | 0.545 | 0.531 | 0.478 |
+  | Linear on the sum and the product | yes | 0.560 | 0.539 | 0.490 |
+  | Factorization | no | 0.532 | **0.541** | **0.494** |
+  | Factorization | yes | 0.543 | 0.511 | 0.468 |
+  | Small MLP | no | 0.549 | 0.532 | 0.444 |
+  | Small MLP | yes | 0.532 | 0.498 | 0.418 |
+  | Set head | no | 0.540 | 0.518 | 0.458 |
+  | Set head | yes | **0.563** | 0.530 | 0.481 |
+  | Four transforms (sum, absolute difference, product, cell term) | no | 0.543 | 0.518 | 0.452 |
+  | Four transforms | yes | 0.547 | 0.498 | 0.411 |
+  | Four transforms and the line term (default of §22) | in the line term | 0.548 | 0.513 | 0.452 |
+
+  The set head with own expression has the highest validation recall. Its difference from the linear head without
+  own expression is +0.018 [−0.005, +0.044] on validation (paired bootstrap over the 17 lines), so the rule of §8
+  takes the simplest arm: **the linear head, `w · [V_A + V_B ; V_A ⊙ V_B ; combinatorial]`, no line term, no own
+  expression** (`configs/sl/head_linear.yaml`). It is the default model and the base of the input rows. On test it
+  is not below the default of §22 (the default minus the linear head: −0.018 [−0.059, +0.010]). Its second
+  training, seed 1: 0.560 / 0.540 / 0.482; seed 1 minus seed 0 +0.015 [−0.013, +0.045] validation and +0.009
+  [−0.010, +0.028] test.
+- **Against the published baselines.** The linear head minus PromptCASL: +0.059 [+0.024, +0.100] validation, +0.084
+  [+0.026, +0.150] on the 16 test lines, +0.072 [+0.009, +0.154] on the 5 test lines without GeneEffect; minus MuSL
+  +0.102 [+0.045, +0.159] on the 16 test lines. MuSL reads each line's single cells and cannot fit on a bulk-only
+  line; the other published baselines fit on the `train` and `bulk_labelled` lines of the split file (76 of the
+  model's 80 training lines with a two-class genetic screen; the four others are bulk-RNA lines without
+  GeneEffect). No baseline was trained again.
+- **Inputs of the line.** Each arm is the base with one input. The Cellosaurus text is embedded with the open
+  encoder `BAAI/bge-m3` and read as 64 components: the 1,108-line source of `text-embedding-3-large` vectors is no
+  longer on the H20 or the Mac, and the OpenAI account has no credits to build it again. The text and its control,
+  the lineage, ran with all five merge layers. On validation the gated sum is the one layer above the added token
+  with an interval clear of zero (+0.034 [+0.007, +0.061], text), so the five context tables use it; the gene
+  inputs use `add` (scale minus add on validation: mutations +0.012 [−0.013, +0.036], copy number +0.007 [−0.032,
+  +0.051]).
+
+  **Table 23.2.** Recall in the top 10% of each input arm and its difference from the base on the 16 test lines
+  (paired bootstrap over lines, 95% interval). Higher is better; best of a column in bold.
+
+  | Input | Merge layer | Validation | Test, 16 lines | Test, 5 lines without GeneEffect | Test, arm − base |
+  | --- | --- | ---: | ---: | ---: | ---: |
+  | Base: linear head, no added input | — | 0.545 | 0.531 | 0.478 | — |
+  | Cellosaurus text | added token | 0.531 | 0.499 | 0.456 | −0.033 [−0.060, −0.009] |
+  | Cellosaurus text | FiLM on the line state | 0.546 | 0.506 | 0.476 | −0.025 [−0.068, +0.006] |
+  | Cellosaurus text | token in the cell attention | 0.538 | 0.533 | 0.459 | +0.002 [−0.020, +0.024] |
+  | Cellosaurus text | gated sum | **0.565** | 0.517 | 0.487 | −0.015 [−0.045, +0.009] |
+  | Cellosaurus text | FiLM on the pair head | 0.553 | 0.518 | 0.478 | −0.013 [−0.038, +0.011] |
+  | Lineage | added token | 0.533 | 0.518 | 0.492 | −0.014 [−0.045, +0.010] |
+  | Lineage | FiLM on the line state | 0.546 | 0.494 | 0.442 | −0.037 [−0.079, +0.001] |
+  | Lineage | token in the cell attention | 0.530 | 0.491 | **0.496** | −0.041 [−0.094, +0.001] |
+  | Lineage | gated sum | 0.538 | 0.506 | 0.469 | −0.025 [−0.054, +0.004] |
+  | Lineage | FiLM on the pair head | 0.555 | 0.533 | 0.481 | +0.002 [−0.026, +0.026] |
+  | Mutations of each gene | add | 0.541 | 0.514 | 0.462 | −0.017 [−0.043, +0.006] |
+  | Mutations of each gene | scale | 0.553 | 0.508 | 0.430 | −0.023 [−0.064, +0.013] |
+  | Copy number of each gene | add | 0.546 | 0.522 | 0.447 | −0.009 [−0.041, +0.019] |
+  | Copy number of each gene | scale | 0.553 | 0.523 | 0.467 | −0.008 [−0.036, +0.018] |
+  | Global DNA signatures | gated sum | 0.539 | 0.504 | 0.469 | −0.027 [−0.056, −0.001] |
+  | RPPA | gated sum | 0.544 | 0.538 | 0.482 | +0.007 [−0.013, +0.029] |
+  | Metabolites | gated sum | 0.534 | 0.506 | 0.440 | −0.025 [−0.066, +0.014] |
+  | miRNA | gated sum | 0.523 | 0.490 | 0.460 | −0.041 [−0.080, −0.007] |
+  | Histone marks | gated sum | 0.538 | 0.533 | 0.478 | +0.002 [−0.012, +0.015] |
+  | Protein abundance of each gene | add | 0.545 | **0.553** | 0.481 | +0.022 [+0.001, +0.048] |
+  | Promoter methylation of each gene | add | 0.553 | 0.518 | 0.479 | −0.013 [−0.053, +0.024] |
+
+- **Reading.** No input makes the model better than the base in unseen lines. Protein abundance is the one arm
+  above the base on the 16 test lines, and the gain does not repeat: with seed 1 the arm scores 0.507 / 0.518 /
+  0.442, below the seed-1 base (−0.053 [−0.084, −0.024] validation, −0.022 [−0.042, +0.000] test), and the arm's
+  two seeds differ by more than its gain (−0.035 [−0.066, −0.004] on test). The text as an added token and two
+  context tables (DNA signatures, miRNA) are below the base. A merge layer changes validation recall of the text by
+  up to +0.034 and gives no gain on test. No combined row was trained: no two inputs are above the base.
+- **Stage one behind it.** A line input does raise the GeneEffect reading and that gain does not reach SL:
+  per-line residual Spearman on the SL lines with GeneEffect (12 validation / 11 test lines) is 0.049 / 0.046 for
+  the base, 0.182 / 0.121 with the text as a gated sum, 0.173 / 0.090 with the lineage as an added token and
+  0.207 / 0.153 with copy number as a scale. Whole-line Pearson stays at 0.89 to 0.92.
+- **Coverage.** Held-out lines with the source (17 validation / 16 test): text 17 / 16, lineage 16 / 14, mutations
+  and copy number as in the [card](data/gene-in-line-features.md), DNA signatures 15 / 14, RPPA 10 / 12,
+  metabolites 11 / 13, miRNA 11 / 13, histone marks 9 / 13, protein abundance 11 / 12, promoter methylation 9 / 12.
+  A line without a source reads zeros and a presence flag of 0.
+- **Not done.** The text with PIE's own encoder (`text-embedding-3-large`; it needs OpenAI credits), the newest
+  releases of two files (26Q1 global signatures, DepMap's harmonized protein table; they need a browser download),
+  and the second H20 container (port 30838 refused the login key, so every run used the four GPUs of port 30757).

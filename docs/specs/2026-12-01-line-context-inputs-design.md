@@ -1,7 +1,9 @@
 # Line-context inputs: comparison with PIE, and the study that ranks them
 
-Date: 2026-12-01. Status: the code is written and the runs are in progress (SL protocol §23). §8 to §10 hold the
-user's decisions of 2026-12-01 that change §4: the success measure, the merge layers and the head study. Builds on the gene-knowledge, cell-set model of
+Date: 2026-12-01. Status: run on 2026-12-01; the record is SL protocol §23. Result: the linear pair head is the
+default model, and no input of the line makes it better in unseen lines. §8 to §10 hold the user's decisions of
+2026-12-01 that change §4: the success measure, the merge layers and the head study. The text ran with the open
+encoder `BAAI/bge-m3` (the `text-embedding-3-large` source of §1 is gone and the OpenAI account has no credits). Builds on the gene-knowledge, cell-set model of
 [SL protocol §18–§21](../04-sl-ranking-protocol.md) and on the
 [design of 2026-11-24](2026-11-24-context-specific-sl-architecture-design.md), which deferred the global line state
 (its §7). The default training lines of §6 are in force now (SL protocol §22).
@@ -204,8 +206,9 @@ value: each is the record of its run.
   pair that only a bulk-RNA line holds is a new pair there (`results.md` of a run gives the count); the harness
   must read the 80 lines (done: `bulk_training_lines` of a harness config). By their code, KG4SL, PromptCASL,
   SLMGAE, ESM4SL, MVGCN-iSL, MiT4SL, Cilantro-SL and the Kebabci classifier fit on the split file's `train` and
-  `bulk_labelled` lines, so they already read the bulk-RNA lines with GeneEffect; MuSL fits on `train` alone. A
-  baseline is trained again only if its prepare record shows fewer fit lines than the model has (SL protocol §23).
+  `bulk_labelled` lines, so they already read the bulk-RNA lines with GeneEffect (76 of the 80 lines; MVGCN-iSL's
+  record: 86 fit lines with a labelled row). MuSL fits on `train` alone because it reads a line's single cells. No
+  baseline was trained again (SL protocol §23).
 
 ## 7. Not in the study
 
@@ -274,4 +277,5 @@ a score for an anchor without a gene vector (`model.head`, `HEADS`).
 Each of the five single-head arms runs without and with the line's own expression of each gene at the gene-level
 entry (`model.gene_inputs.expression`), the value the line term read: twelve trainings
 (`configs/sl/head_*.yaml`, harness `configs/sl/benchmark_head_study.yaml`). The head chosen by §8, with its
-own-expression setting, is the base of every later arm and is trained a second time for the noise of one training.
+own-expression setting, is the base of every later arm. A training under one seed gives the same numbers again on
+the H20, so the spread between trainings is read from a second training with seed 1.

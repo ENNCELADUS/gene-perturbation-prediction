@@ -86,18 +86,22 @@ ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 <h1>SL benchmark: our models against the baselines</h1>
 <p class="lead">The contextual gene-embedding model ranks SL pairs in an unseen cell line above every published baseline. It does so on all test lines and on the test lines that have no measured GeneEffect.</p>
 <dl class="keys">
-<div><dt>Recall in the top 10%, all test lines (16)</dt><dd class="v">0.524</dd><dd>Best published baseline: 0.447 (PromptCASL).</dd></div>
-<div><dt>Recall in the top 10%, test lines without measured GeneEffect (5)</dt><dd class="v">0.445</dd><dd>Best published baseline: 0.406 (PromptCASL).</dd></div>
-<div><dt>AUROC, all test lines (16)</dt><dd class="v">0.798</dd><dd>Best published baseline: 0.778 (PromptCASL).</dd></div>
+<div><dt>Recall in the top 10%, all test lines (16)</dt><dd class="v">0.531</dd><dd>Best published baseline: 0.447 (PromptCASL).</dd></div>
+<div><dt>Recall in the top 10%, test lines without measured GeneEffect (5)</dt><dd class="v">0.478</dd><dd>Best published baseline: 0.406 (PromptCASL).</dd></div>
+<div><dt>AUROC, all test lines (16)</dt><dd class="v">0.800</dd><dd>Best published baseline: 0.778 (PromptCASL).</dd></div>
 </dl>
-<p class="muted">Status of <time datetime="2026-12-01">2026-12-01</time>. Cell lines: 44 training, 17 validation, 16 test; without measured GeneEffect: 6, 5 and 5 of them. One seed for each model.</p>
+<p class="muted">Status of <time datetime="2026-12-01">2026-12-01</time>. Cell lines: 44 training, 17 validation, 16 test; without measured GeneEffect: 6, 5 and 5 of them. The linear-head version also trains on the 36 bulk-RNA lines with SL labels. One seed for each model.</p>
 </header>
 
 <section>
 <h2>Model designs</h2>
 <figure>
+<a href="docs/linear-pair-head-model.svg"><img src="docs/linear-pair-head-model.svg" alt="The default model. Frozen gene sources give a gene vector. The line's mean expression gives a mean token and each cell's Tx1-3B embedding gives a cell token; each gene weights the cells in its own way. The gene vector times the line state is the gene-in-line embedding. Stage one sums it to GeneEffect. Stage two scores a pair with a linear head on the sum and the product of the two embeddings."></a>
+<figcaption><strong>Figure 1.</strong> The default model since 2026-12-01, the first row of Table 1: the contextual gene-embedding model with Tx1-3B cell tokens and a linear pair head (<a href="docs/04-sl-ranking-protocol.md">SL protocol §23</a>). A head study on 80 training lines found no pair head better than the linear one, and no added input of the line raised recall in unseen lines.</figcaption>
+</figure>
+<figure>
 <a href="docs/Gene-Knowledge%20Cell-Set%20Model%20Workflow.svg"><img src="docs/Gene-Knowledge%20Cell-Set%20Model%20Workflow.svg" alt="The contextual gene-embedding model without cell tokens: a gene vector from three frozen gene sources is multiplied by the line's mean token to give the gene-in-line embedding, which gives GeneEffect by a sum in stage one. In stage two the SL score is the pair head's score plus a line term, the line head's output minus its mean over the training lines. A cross-line loss ranks one pair between two training lines."></a>
-<figcaption><strong>Figure 1.</strong> The contextual gene-embedding model (code: the gene-knowledge, cell-set model) without cell tokens and with the cross-line loss, the version with the best recall on all test lines in Table 1 (<a href="results/sl_cross_line_seed0/summary.html">run record</a>). <strong>a</strong>, the line's mean token makes each gene embedding line-specific; stage one trains on GeneEffect. <strong>b</strong>, the SL score is the pair head's score plus a line term from the pair features and the two genes' expression in the line, centred on the training lines. <strong>c</strong>, the cross-line loss ranks one pair between two training lines of one study. The Tx1-3B cell-token version is not shown (<a href="results/sl_line_term_seed0/summary.html">run record</a>).</figcaption>
+<figcaption><strong>Figure 2.</strong> The contextual gene-embedding model (code: the gene-knowledge, cell-set model) without cell tokens and with the cross-line loss, the third row of Table 1 (Figure 1 shows the default since 2026-12-01) (<a href="results/sl_cross_line_seed0/summary.html">run record</a>). <strong>a</strong>, the line's mean token makes each gene embedding line-specific; stage one trains on GeneEffect. <strong>b</strong>, the SL score is the pair head's score plus a line term from the pair features and the two genes' expression in the line, centred on the training lines. <strong>c</strong>, the cross-line loss ranks one pair between two training lines of one study. The Tx1-3B cell-token version is not shown (<a href="results/sl_line_term_seed0/summary.html">run record</a>).</figcaption>
 </figure>
 </section>
 
@@ -111,9 +115,10 @@ ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 <tr><th class="n sep">Recall in the top 10%&nbsp;↑</th><th class="n">Recall at 10% false positives&nbsp;↑</th><th class="n">AUROC&nbsp;↑</th><th class="n">Chance-corrected AUPRC&nbsp;↑</th><th class="n sep">Recall in the top 10%&nbsp;↑</th><th class="n">Recall at 10% false positives&nbsp;↑</th><th class="n">AUROC&nbsp;↑</th><th class="n">Chance-corrected AUPRC&nbsp;↑</th></tr></thead>
 <tbody>
 <tr class="group"><th colspan="10" scope="rowgroup"><span>Contextual gene-embedding model (ours)</span></th></tr>
+<tr class="ours"><td class="name">Tx1-3B cell tokens, linear pair head (default)</td><td class="what">Gene knowledge; Tx1-3B cell tokens; 80 training lines; no line term</td><td class="n sep"><b>0.531</b></td><td class="n"><b>0.559</b></td><td class="n"><b>0.800</b></td><td class="n">0.308</td><td class="n sep"><b>0.478</b></td><td class="n"><b>0.543</b></td><td class="n">0.802</td><td class="n"><b>0.307</b></td></tr>
 <tr class="ours"><td class="name">No cell tokens</td><td class="what">Gene knowledge; line expression</td><td class="n sep">0.505</td><td class="n">0.540</td><td class="n">0.789</td><td class="n">0.305</td><td class="n sep">0.405</td><td class="n">0.483</td><td class="n">0.778</td><td class="n">0.276</td></tr>
-<tr class="ours"><td class="name">Tx1-3B cell tokens + line term</td><td class="what">Gene knowledge; Tx1-3B cell tokens; PIE change</td><td class="n sep">0.502</td><td class="n">0.546</td><td class="n">0.784</td><td class="n"><b>0.312</b></td><td class="n sep"><b>0.445</b></td><td class="n"><b>0.533</b></td><td class="n">0.779</td><td class="n"><b>0.284</b></td></tr>
-<tr class="ours"><td class="name">No cell tokens + cross-line loss</td><td class="what">Gene knowledge; line expression; cross-line loss; line term trained with the model</td><td class="n sep"><b>0.524</b></td><td class="n"><b>0.558</b></td><td class="n"><b>0.798</b></td><td class="n">0.306</td><td class="n sep">0.440</td><td class="n">0.522</td><td class="n"><b>0.804</b></td><td class="n">0.242</td></tr>
+<tr class="ours"><td class="name">Tx1-3B cell tokens + line term</td><td class="what">Gene knowledge; Tx1-3B cell tokens; PIE change</td><td class="n sep">0.502</td><td class="n">0.546</td><td class="n">0.784</td><td class="n"><b>0.312</b></td><td class="n sep">0.445</td><td class="n">0.533</td><td class="n">0.779</td><td class="n">0.284</td></tr>
+<tr class="ours"><td class="name">No cell tokens + cross-line loss</td><td class="what">Gene knowledge; line expression; cross-line loss; line term trained with the model</td><td class="n sep">0.524</td><td class="n">0.558</td><td class="n">0.798</td><td class="n">0.306</td><td class="n sep">0.440</td><td class="n">0.522</td><td class="n"><b>0.804</b></td><td class="n">0.242</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="10" scope="rowgroup"><span>Earlier model of this project (ours)</span></th></tr>
@@ -139,10 +144,10 @@ ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 </table>
 </div>
 <ul>
-<li><strong>Above every published baseline in recall on all test lines:</strong> 0.524 against 0.447 for PromptCASL (+0.077 <span class="ci">[+0.024, +0.141]</span>) and 0.430 for MuSL (+0.094 <span class="ci">[+0.049, +0.145]</span>).</li>
-<li><strong>The same order in the test lines without measured GeneEffect:</strong> our three versions give a recall of 0.405 to 0.445 and an AUROC of 0.778 to 0.804; PromptCASL, the best baseline, gives 0.406 and 0.775. Five lines: no interval is given.</li>
-<li><strong>Recall is lower in the second set for every row:</strong> the random score also falls (0.097 against 0.124), and AUROC stays the same (0.778 to 0.804 against 0.784 to 0.798 for our three versions). No row reads a test line's measured GeneEffect, so each model reads the two sets in the same way.</li>
-<li><strong>No added module raises recall:</strong> cross-line loss minus no added module +0.019 <span class="ci">[−0.005, +0.042]</span> on all test lines.</li>
+<li><strong>Above every published baseline in recall on all test lines:</strong> 0.531 against 0.447 for PromptCASL (+0.084 <span class="ci">[+0.026, +0.150]</span>) and 0.430 for MuSL (+0.102 <span class="ci">[+0.045, +0.159]</span>).</li>
+<li><strong>The same order in the test lines without measured GeneEffect:</strong> 0.478 against 0.406 for PromptCASL (+0.072 <span class="ci">[+0.009, +0.154]</span>; five lines). No row reads a test line's measured GeneEffect, so each model reads the two sets in the same way.</li>
+<li><strong>A simpler pair head ranks as well:</strong> the default is a linear head on the sum and the product of the two gene embeddings, with no line term. The earlier pair head with its line term, on the same 80 training lines, minus the linear head: −0.018 <span class="ci">[−0.059, +0.010]</span>. A second training of the linear head (seed 1) gives 0.540.</li>
+<li><strong>No added input of the line raises recall:</strong> Cellosaurus text and lineage (five merge layers each), mutations, copy number, DNA signatures, RPPA, metabolites, miRNA, histone marks, protein abundance and promoter methylation give −0.041 to +0.022 against the linear head. The one arm above it, protein abundance (+0.022 <span class="ci">[+0.001, +0.048]</span>), falls below it with seed 1 (<a href="docs/04-sl-ranking-protocol.md">SL protocol §23</a>).</li>
 </ul>
 </section>
 
