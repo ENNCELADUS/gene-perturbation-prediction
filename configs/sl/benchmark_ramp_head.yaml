@@ -33,3 +33,5 @@ paired_differences:
 scorer_means: {}
 # scorers whose cross-line ordering is reported (held-out sides and training lines)
 cross_line_ordering: []
+# false: a held-out pair is seen from the 44 single-cell training lines alone (the runs up to 2026-12-01)
+bulk_training_lines: false

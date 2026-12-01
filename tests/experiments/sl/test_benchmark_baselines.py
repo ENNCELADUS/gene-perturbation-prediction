@@ -163,13 +163,16 @@ def write_harness(
     tmp_path,
     tail="paired_differences: [[cilantro_sl, kg4sl]]\n" + NO_CROSS_LINE,
     twins=(),
+    bulk_training_lines=False,
 ):
     """The synthetic harness inputs and config (``tail`` ends the config); returns the
-    config path. ``twins`` adds lines without GeneEffect to the held-out sides."""
+    config path. ``twins`` adds lines without GeneEffect to the held-out sides. The
+    bulk-only line B0 of the split file holds the rows of T0."""
     extra = [line for line, _ in twins]
     split = {"schema_version": "cell-line-geneeffect-split-v1", "train": ["T0", "T1"],
              "val": ["V0", *extra[:1]], "test": ["E0", *extra[1:]],
-             "unlabeled_train": []}  # fmt: skip
+             "unlabeled_train": [], "bulk_labelled": ["B0"], "bulk_unlabelled": [],
+             "excluded": {}}  # fmt: skip
     (tmp_path / "split.json").write_text(json.dumps(split))
     effect = pd.DataFrame(
         np.array([[-1.0, -0.2, 0.0, 0.1], [-0.8, -0.4, 0.0, 0.1],
@@ -188,7 +191,10 @@ def write_harness(
          "OncotreePrimaryDisease": ["Lung", "Lung", "Lung", "Non-Cancerous",
                                     *["Lung"] * len(extra)]}
     ).to_csv(tmp_path / "Model.csv", index=False)  # fmt: skip
-    labels(twins).to_parquet(tmp_path / "labels.parquet")
+    frame = labels(twins)
+    pd.concat(
+        [frame, frame[frame["model_id"] == "T0"].assign(model_id="B0")]
+    ).to_parquet(tmp_path / "labels.parquet")
     # a line-blind score per pair from another harness: G0-G2 first; it does not
     # cover G2-G3 (E0's fourth row)
     pd.DataFrame(
@@ -208,7 +214,9 @@ def write_harness(
         f"gene_effect: {tmp_path}/ge.csv\nmodel: {tmp_path}/Model.csv\n"
         f"stage_one: null\nextra_scores:\n  kg4sl: {tmp_path}/kg4sl.parquet\n"
         f"  cilantro_sl: {tmp_path}/cilantro.parquet\n"
-        "top_k: 2\nbootstrap: 10\n" + tail
+        "top_k: 2\nbootstrap: 10\n"
+        + tail
+        + f"bulk_training_lines: {str(bulk_training_lines).lower()}\n"
     )
     return tmp_path / "config.yaml"
 
@@ -488,3 +496,21 @@ def test_published_baseline_config_names_known_scorers():
     assert {"slmgae", "esm4sl", "mvgcn_isl", "musl", "promptcasl"} <= scorers
     assert not {"paris", "slidr", "dekegel_paralog"} & scorers
     assert ["mvgcn_isl", "mvgcn_isl_mean_input"] in config["paired_differences"]
+
+
+def test_the_bulk_only_lines_are_training_lines_when_the_config_says_so(tmp_path):
+    """SL protocol §22: with ``bulk_training_lines`` the rows of a bulk-only line of
+    the split file are training rows; without it they are outside the split."""
+
+    def rows(flag: bool) -> dict:
+        path = tmp_path / str(flag)
+        path.mkdir()
+        out = run(load_config(write_harness(path, bulk_training_lines=flag)), "r0")
+        return json.loads((out / "metrics.json").read_text())["rows"]
+
+    without, with_bulk = rows(False), rows(True)
+    assert without["rows_line_not_in_split"] > 0
+    assert with_bulk["rows_line_not_in_split"] == 0
+    extra = with_bulk["training"] - without["training"]
+    assert extra == without["rows_line_not_in_split"]
+    assert with_bulk["held"] == without["held"]

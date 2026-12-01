@@ -26,12 +26,13 @@ Usage: hpc/run.sh all CONFIG [--run-id ID] [--gpus 0,1,2,3]
        hpc/run.sh sl-baselines CONFIG --run-id ID   (baselines on the multi-study SL benchmark, CPU, .venv-pie)
        hpc/run.sh sl-conditional CONFIG --run-id ID   (the SL backbone: held-out reader, conditional score, head, CPU)
        hpc/run.sh sl-embedding CONFIG --run-id ID [--device cuda]   (the gene-knowledge, cell-set SL model: GeneEffect pretraining, then the pair head, one GPU)
+       hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 [--shard I/N] [--suffix _seed0] CONFIG...   (sl-embedding runs, one per listed GPU, run id <config stem><suffix>)
        hpc/run.sh sl-line-specificity CONFIG --run-id ID [--workers N]   (line-specific signal in the SL labels, CPU, one process per study pair)
        hpc/run.sh sl-target-options CONFIG --run-id ID [--workers N]   (options for a less noisy SL target, by the repeat of the line-specific part, CPU)
        hpc/run.sh sl-codetection JOINT_CONFIG LABELS SL_SPLIT   (co-detection of each SL pair in the screened lines' cells, CPU)
        hpc/run.sh sl-pie-pass CONFIG --steps tables|pass|measured|rescore|own_task [--shard I/N] [--device cuda]   (PIE's profile changes for the PIE editor, GPU, .venv-pie)
        hpc/run.sh sl-pie-editor CONFIG --run-id ID   (the SL backbone with the PIE editor, CPU)
-       hpc/run.sh sl-gene-in-line CONFIG --steps tx1_gene|pie_change|wide_expression|cell_spread|paralog_buffer|complex_buffer|partner_low|depmap_mutation|depmap_copy_number [--shard I/N]   (the gene-in-line caches of the SL line term, one step for each call: Tx1-3B on a GPU, the other steps on CPU)
+       hpc/run.sh sl-gene-in-line CONFIG --steps tx1_gene|pie_change|wide_expression|cell_spread|paralog_buffer|complex_buffer|partner_low|depmap_mutation|depmap_copy_number|line_context_text|line_lineage [--shard I/N]   (the gene-in-line caches and the line-input tables of the SL model, one step for each call: Tx1-3B on a GPU, the other steps on CPU)
        hpc/run.sh cell-states CONFIG --steps fit,project,inputs|report   (cell-state telemetry, CPU; fit runs STATES_PYTHON, scVI on a GPU)
        hpc/run.sh pie-precompute CONFIG --steps states|assemble_states --set NAME[,NAME]|ALL [--shard I/N]   (frozen PIE on state inputs, GPU)
 PYTHON_BIN overrides the H20 .venv-tx1/bin/python environment; pie-reproduce,
@@ -90,7 +91,7 @@ if [[ $# == 0 || $1 == --help || $1 == -h ]]; then
 fi
 command=$1
 shift
-case "$command" in all|revision|test|linear-model|linear-model-selected|linear-model-export|linear-model-production|linear-model-stack|linear-model-noise|pie-reproduce|ladder-inputs|pie-precompute|gene-sources|stage-one|stage-one-queue|stage-one-report|stage-one-linear-model|sl-paris|sl-slidr|sl-stage-two|sl-baselines|sl-conditional|sl-embedding|sl-codetection|sl-line-specificity|sl-target-options|sl-pie-pass|sl-pie-editor|sl-gene-in-line|cell-states) ;; *) usage >&2; exit 2 ;; esac
+case "$command" in all|revision|test|linear-model|linear-model-selected|linear-model-export|linear-model-production|linear-model-stack|linear-model-noise|pie-reproduce|ladder-inputs|pie-precompute|gene-sources|stage-one|stage-one-queue|stage-one-report|stage-one-linear-model|sl-paris|sl-slidr|sl-stage-two|sl-baselines|sl-conditional|sl-embedding|sl-embedding-queue|sl-codetection|sl-line-specificity|sl-target-options|sl-pie-pass|sl-pie-editor|sl-gene-in-line|cell-states) ;; *) usage >&2; exit 2 ;; esac
 if [[ $# == 0 ]]; then usage >&2; exit 2; fi
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
@@ -140,6 +141,7 @@ case "$command" in
   sl-baselines) exec "$repo_root/.venv-pie/bin/python" -m src.experiments.sl.benchmark_baselines "$@" ;;
   sl-conditional) exec "$python_bin" -m src.experiments.sl.conditional "$@" ;;
   sl-embedding) exec "$python_bin" -m src.experiments.sl.embedding "$@" ;;
+  sl-embedding-queue) exec "$python_bin" -m src.experiments.sl.embedding_queue "$@" ;;
   sl-line-specificity) exec "$python_bin" -m src.experiments.sl.line_specificity "$@" ;;
   sl-target-options) exec "$python_bin" -m src.experiments.sl.target_options "$@" ;;
   sl-codetection) exec "$python_bin" -m src.experiments.prepare "$1" --codetection "${@:2}" ;;

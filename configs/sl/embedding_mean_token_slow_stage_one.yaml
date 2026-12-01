@@ -24,7 +24,7 @@ gene_sources:
 # no cell tokens
 cell_embeddings: null
 top_k: 20
-model: {hidden: 256, head_hidden: 64}
+model: {hidden: 256, head_hidden: 64, head: full, gene_inputs: {}, line_inputs: {}}
 # not read without cells
 cells: {per_step: 256, dropout: 0.25}
 stage_one:

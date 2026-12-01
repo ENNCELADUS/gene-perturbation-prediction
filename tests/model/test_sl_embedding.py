@@ -7,7 +7,16 @@ from __future__ import annotations
 import pytest
 import torch
 
-from src.model.sl_embedding import PAIR_WIDTH, WIDTH, GeneLineModel, pair_in_line
+from src.model.sl_embedding import (
+    GENE_MERGES,
+    HEADS,
+    LINE_MERGES,
+    PAIR_WIDTH,
+    WIDTH,
+    GeneLineModel,
+    Line,
+    pair_in_line,
+)
 
 GENES, EXPRESSION, CELL = 12, 6, 8
 
@@ -16,7 +25,12 @@ NO_PAIR = torch.zeros(4, 0)  # the line head of ``model()`` reads no pair-in-lin
 
 
 def model(
-    seed: int = 0, line_input: str = "model", pair_width: int = 0
+    seed: int = 0,
+    line_input: str = "model",
+    pair_width: int = 0,
+    head: str = "full",
+    gene_inputs: dict | None = None,
+    line_inputs: dict | None = None,
 ) -> GeneLineModel:
     torch.manual_seed(seed)
     present = torch.ones(GENES, dtype=torch.bool)
@@ -27,6 +41,9 @@ def model(
         cell_dim=CELL,
         hidden=16,
         head_hidden=16,
+        head=head,
+        gene_inputs=gene_inputs or {},
+        line_inputs=line_inputs or {},
         gene_in_line={"own": 3},
         line_input=line_input,
         pair_in_line=pair_width,
@@ -51,11 +68,10 @@ def test_untrained_model_predicts_the_gene_mean():
     fresh = GeneLineModel(
         {"text": (torch.randn(GENES, 5), torch.ones(GENES, dtype=torch.bool))},
         expression_dim=EXPRESSION, cell_dim=CELL, hidden=16, head_hidden=16,
+        head="full", gene_inputs={}, line_inputs={},
         gene_in_line={}, line_input="model", pair_in_line=0,
     )  # fmt: skip
-    expression, cells, mask = inputs()
-    mean, tokens = fresh.tokens(expression, cells)
-    z = fresh.dependency(fresh.gene_vectors()[:-1], mean, tokens, mask)
+    z = fresh.dependency(fresh.gene_vectors()[:-1], fresh.tokens(*inputs()))
     assert z.shape == (3, GENES) and torch.all(z == 0)
 
 
@@ -65,6 +81,7 @@ def test_gene_vectors_end_with_a_zero_row_and_backbone_leaves_the_head_out():
     assert u.shape == (GENES + 1, WIDTH) and torch.all(u[-1] == 0)
     head = {id(p) for p in built.head.parameters()}
     assert head and not head & {id(p) for p in built.backbone()}
+    assert head == {id(p) for p in built.head_parameters()}
     assert len(built.backbone()) + len(head) + len(built.line_parameters()) == len(
         list(built.parameters())
     )
@@ -74,13 +91,14 @@ def test_cell_order_and_cell_count_do_not_change_the_embedding():
     built = model()
     expression, cells, mask = inputs()
     u = built.gene_vectors()[:-1]
-    mean, tokens = built.tokens(expression, cells)
-    base = built.embed(u, mean, tokens, mask)
+    mean, tokens, mask, *_ = built.tokens(expression, cells, mask)
+    base = built.embed(u, Line(mean, tokens, mask))
     order = torch.randperm(cells.shape[1])
-    assert torch.allclose(base, built.embed(u, mean, tokens[:, order], mask), atol=1e-5)
+    shuffled = built.embed(u, Line(mean, tokens[:, order], mask))
+    assert torch.allclose(base, shuffled, atol=1e-5)
     twice = torch.cat([tokens, tokens], dim=1)
     both = torch.cat([mask, mask], dim=1)
-    assert torch.allclose(base, built.embed(u, mean, twice, both), atol=1e-5)
+    assert torch.allclose(base, built.embed(u, Line(mean, twice, both)), atol=1e-5)
 
 
 def test_a_line_without_cells_reads_its_mean_token():
@@ -88,9 +106,9 @@ def test_a_line_without_cells_reads_its_mean_token():
     expression, cells, mask = inputs()
     mask[1] = False  # the second line has no cell
     u = built.gene_vectors()[:-1]
-    mean, tokens = built.tokens(expression, cells)
-    mixed = built.embed(u, mean, tokens, mask)
-    alone = built.embed(u, mean, None, None)
+    line = built.tokens(expression, cells, mask)
+    mixed = built.embed(u, line)
+    alone = built.embed(u, Line(line.mean))
     assert torch.allclose(mixed[1], alone[1], atol=1e-6)
     assert not torch.allclose(mixed[0], alone[0], atol=1e-3)
     assert torch.isfinite(mixed).all()
@@ -102,16 +120,17 @@ def test_pair_score_is_the_same_for_both_orders_and_ignores_padding():
     u = built.gene_vectors()
     a, b = torch.tensor([0, 2, -1, 5]), torch.tensor([1, 4, 3, 5])
     flag = torch.tensor([True, True, False, True])
-    mean, tokens = built.tokens(expression, cells)
-    forward = built.pair(u[a], u[b], flag, mean[0], tokens[0], mask[0])
-    backward = built.pair(u[b], u[a], flag, mean[0], tokens[0], mask[0])
+    line = built.tokens(expression, cells, mask).one(0)
+    forward = built.pair(u[a], u[b], flag, line)
+    backward = built.pair(u[b], u[a], flag, line)
     assert torch.allclose(forward, backward, atol=1e-5)
-    padded = torch.cat([tokens[0], torch.randn(3, WIDTH)])
-    padded_mask = torch.cat([mask[0], torch.zeros(3, dtype=torch.bool)])
-    assert torch.allclose(
-        forward, built.pair(u[a], u[b], flag, mean[0], padded, padded_mask), atol=1e-5
+    padded = Line(
+        line.mean,
+        torch.cat([line.cells, torch.randn(3, WIDTH)]),
+        torch.cat([line.mask, torch.zeros(3, dtype=torch.bool)]),
     )
-    without = built.pair(u[a], u[b], flag, mean[0], None, None)
+    assert torch.allclose(forward, built.pair(u[a], u[b], flag, padded), atol=1e-5)
+    without = built.pair(u[a], u[b], flag, Line(line.mean))
     assert torch.isfinite(without).all() and not torch.allclose(forward, without)
 
 
@@ -130,7 +149,7 @@ def test_pair_score_stays_finite_when_two_genes_read_different_cells():
     alpha_b = built.weights(u_b, cells[None], mask[None])[0]
     assert float((alpha_a * alpha_b).sum().detach()) == 0.0  # it underflows
     score = built.pair(
-        u_a, u_b, torch.ones(1, dtype=torch.bool), torch.zeros(WIDTH), cells, mask
+        u_a, u_b, torch.ones(1, dtype=torch.bool), Line(torch.zeros(WIDTH), cells, mask)
     )
     assert torch.isfinite(score).all()
 
@@ -141,35 +160,26 @@ def test_line_term_starts_at_zero_and_is_the_same_for_both_orders():
     u = built.gene_vectors()
     a, b = torch.tensor([0, 2, -1, 5]), torch.tensor([1, 4, 3, 5])
     flag = torch.tensor([True, True, False, True])
-    mean, tokens = built.tokens(expression, cells)
+    line = built.tokens(expression, cells, mask).one(0)
     own = torch.randn(GENES + 1, 3)
-    line = (mean[0], tokens[0], mask[0])
     start = built.line_term(
-        u[a], u[b], flag, {"own": own[a]}, {"own": own[b]}, NO_PAIR, *line
+        u[a], u[b], flag, {"own": own[a]}, {"own": own[b]}, NO_PAIR, line
     )
     assert start.shape == (4,) and torch.all(start == 0)
     torch.nn.init.normal_(built.line_head[-1].weight, std=0.5)
     forward = built.line_term(
-        u[a], u[b], flag, {"own": own[a]}, {"own": own[b]}, NO_PAIR, *line
+        u[a], u[b], flag, {"own": own[a]}, {"own": own[b]}, NO_PAIR, line
     )
     backward = built.line_term(
-        u[b], u[a], flag, {"own": own[b]}, {"own": own[a]}, NO_PAIR, *line
+        u[b], u[a], flag, {"own": own[b]}, {"own": own[a]}, NO_PAIR, line
     )
     assert forward.abs().sum() > 0 and torch.allclose(forward, backward, atol=1e-5)
     other = built.line_term(
-        u[a], u[b], flag, {"own": own[b]}, {"own": own[b]}, NO_PAIR, *line
+        u[a], u[b], flag, {"own": own[b]}, {"own": own[b]}, NO_PAIR, line
     )
     assert not torch.allclose(forward, other)  # the gene-in-line features are read
     no_cells = built.line_term(
-        u[a],
-        u[b],
-        flag,
-        {"own": own[a]},
-        {"own": own[b]},
-        NO_PAIR,
-        mean[0],
-        None,
-        None,
+        u[a], u[b], flag, {"own": own[a]}, {"own": own[b]}, NO_PAIR, Line(line.mean)
     )
     assert torch.isfinite(no_cells).all()
     with_line = {id(p) for p in built.line_parameters()}
@@ -184,31 +194,25 @@ def test_the_genes_input_reads_no_line_token_and_no_gene_deviation():
     a, b = torch.tensor([0, 2, -1, 5]), torch.tensor([1, 4, 3, 6])
     flag = torch.tensor([True, True, False, True])
     own = torch.randn(GENES + 1, 3)
-    mean, tokens = built.tokens(expression, cells)
+    line = built.tokens(expression, cells, mask).one(0)
 
     def term(mean: torch.Tensor, own: torch.Tensor) -> torch.Tensor:
         u = built.line_vectors()
         return built.line_term(
-            u[a],
-            u[b],
-            flag,
-            {"own": own[a]},
-            {"own": own[b]},
-            NO_PAIR,
-            mean,
-            tokens[0],
-            mask[0],
-        )
+            u[a], u[b], flag, {"own": own[a]}, {"own": own[b]}, NO_PAIR,
+            line._replace(mean=mean),
+        )  # fmt: skip
 
-    base = term(mean[0], own)
+    mean = line.mean
+    base = term(mean, own)
     assert base.abs().sum() > 0
-    assert torch.allclose(base, term(mean[0] + 3.0, own))  # another mean token
+    assert torch.allclose(base, term(mean + 3.0, own))  # another mean token
     with torch.no_grad():
         built.deviation.add_(1.0)
-    assert torch.allclose(base, term(mean[0], own))  # another gene deviation
+    assert torch.allclose(base, term(mean, own))  # another gene deviation
     moved = own.clone()
     moved[0] += 2.0
-    assert not torch.allclose(base, term(mean[0], moved))  # a gene-in-line feature
+    assert not torch.allclose(base, term(mean, moved))  # a gene-in-line feature
 
 
 def test_the_genes_input_is_the_same_for_both_orders_and_reads_a_zero_anchor():
@@ -220,15 +224,120 @@ def test_the_genes_input_is_the_same_for_both_orders_and_reads_a_zero_anchor():
     flag = torch.tensor([True, True, False, True])
     own = torch.randn(GENES + 1, 3)
     own[-1] = 0.0
-    mean = torch.randn(WIDTH)
+    line = Line(torch.randn(WIDTH))
     forward = built.line_term(
-        u[a], u[b], flag, {"own": own[a]}, {"own": own[b]}, NO_PAIR, mean, None, None
+        u[a], u[b], flag, {"own": own[a]}, {"own": own[b]}, NO_PAIR, line
     )
     backward = built.line_term(
-        u[b], u[a], flag, {"own": own[b]}, {"own": own[a]}, NO_PAIR, mean, None, None
+        u[b], u[a], flag, {"own": own[b]}, {"own": own[a]}, NO_PAIR, line
     )
     assert torch.isfinite(forward).all()
     assert torch.allclose(forward, backward, atol=1e-5)
+
+
+@pytest.mark.parametrize("head", HEADS)
+def test_every_head_form_is_the_same_for_both_orders_and_reads_a_zero_anchor(head):
+    built = model(head=head, line_inputs={"text": (4, "head_film")})
+    expression, cells, mask = inputs(lines=1)
+    u = built.gene_vectors()
+    a, b = torch.tensor([0, 2, -1, 5]), torch.tensor([1, 4, 3, 5])
+    flag = torch.tensor([True, True, False, True])
+    text = {"text": torch.randn(1, 4)}
+    line = built.tokens(expression, cells, mask, text).one(0)
+    forward = built.pair(u[a], u[b], flag, line)
+    assert forward.shape == (4,) and torch.isfinite(forward).all()
+    assert torch.allclose(forward, built.pair(u[b], u[a], flag, line), atol=1e-5)
+    assert forward.std() > 0  # the head reads the pair
+    # the untrained FiLM of the head is the head; a trained one is not, and it is
+    # still the same for both orders
+    plain = built.pair(u[a], u[b], flag, line._replace(head=None))
+    assert torch.equal(forward, plain)
+    torch.nn.init.normal_(built.line_token["text"][-1].weight, std=0.5)
+    line = built.tokens(expression, cells, mask, text).one(0)
+    filmed = built.pair(u[a], u[b], flag, line)
+    assert not torch.allclose(filmed, plain)
+    assert torch.allclose(filmed, built.pair(u[b], u[a], flag, line), atol=1e-5)
+    # the FiLM of the head trains with the head, not with stage one
+    film = {id(p) for p in built.line_token.parameters()}
+    assert film <= {id(p) for p in built.head_parameters()}
+    assert not film & {id(p) for p in built.backbone()}
+
+
+@pytest.mark.parametrize("merge", LINE_MERGES)
+def test_an_untrained_line_input_leaves_the_model_as_it_is(merge):
+    built = model(line_inputs={"text": (4, merge)})
+    expression, cells, mask = inputs()
+    u = built.gene_vectors()
+    text = {"text": torch.randn(3, 4)}
+    # the line without the input
+    base = Line(built.mean_token(expression), built.cell_token(cells), mask)
+    line = built.tokens(expression, cells, mask, text)
+    a, b, flag = torch.tensor([0, 2]), torch.tensor([1, 4]), torch.tensor([True, True])
+
+    def outputs(block: Line) -> tuple[torch.Tensor, torch.Tensor]:
+        return built.embed(u[:-1], block), built.pair(u[a], u[b], flag, block.one(1))
+
+    if merge == "attention":
+        # the zero token takes its share of the softmax: one cell in eight
+        assert line.cells.shape[1] == cells.shape[1] + 1 and line.mask[:, -1].all()
+        assert torch.allclose(outputs(line)[0], outputs(base)[0], atol=0.5)
+        no_cells = built.tokens(expression, None, None, text)
+        assert torch.equal(
+            built.embed(u[:-1], no_cells), built.embed(u[:-1], Line(base.mean))
+        )
+    else:
+        for got, want in zip(outputs(line), outputs(base)):
+            assert torch.equal(got, want)
+    # trained, the input changes the output, and another line's input another way
+    for parameter in built.line_token["text"][-1].parameters():
+        torch.nn.init.normal_(parameter, std=0.5)
+    line = built.tokens(expression, cells, mask, text)
+    moved = built.tokens(expression, cells, mask, {"text": text["text"].roll(1, 0)})
+    part = 1 if merge == "head_film" else 0  # the head's FiLM is not in V
+    assert not torch.allclose(outputs(line)[part], outputs(base)[part])
+    assert not torch.allclose(outputs(line)[part], outputs(moved)[part])
+    assert all(torch.isfinite(t).all() for t in outputs(line))
+
+
+@pytest.mark.parametrize("merge", GENE_MERGES)
+def test_a_gene_input_enters_the_line_state_of_its_gene(merge):
+    built = model(gene_inputs={"copy": (3, merge)})
+    expression, cells, mask = inputs()
+    u = built.gene_vectors()
+    table = torch.randn(3, GENES + 1, 3)
+    table[:, -1] = 0.0
+    line = built.tokens(expression, cells, mask)._replace(genes={"copy": table})
+    index = torch.arange(GENES)
+    base = built.embed(u[:-1], line._replace(genes=None), {"copy": torch.zeros(3)})
+    assert torch.equal(built.embed(u[:-1], line, line.of(index)), base)  # untrained
+    torch.nn.init.normal_(built.gene_input["copy"].weight, std=0.5)
+    got = built.embed(u[:-1], line, line.of(index))
+    assert not torch.allclose(got, base)
+    # only the gene whose input moves changes
+    table[:, 4] += 1.0
+    moved = built.embed(u[:-1], line, line.of(index))
+    changed = (moved - got).abs().sum(dim=(0, 2)) > 0
+    assert changed.tolist() == [g == 4 for g in range(GENES)]
+    # the pair reads the two genes' inputs and a zero anchor stays zero
+    a, b = torch.tensor([0, -1]), torch.tensor([4, 4])
+    flag = torch.tensor([True, False])
+    one = line.one(0)
+    forward = built.pair(u[a], u[b], flag, one, one.of(a), one.of(b))
+    backward = built.pair(u[b], u[a], flag, one, one.of(b), one.of(a))
+    assert torch.isfinite(forward).all()
+    assert torch.allclose(forward, backward, atol=1e-5)
+    assert torch.all(built.gene_pair(u[a], u[b], one, one.of(a), one.of(b))[0][1] == 0)
+    with pytest.raises(TypeError):
+        built.embed(u[:-1], line)  # a model with a gene input does not run without it
+
+
+def test_unknown_forms_are_refused():
+    with pytest.raises(ValueError, match="head"):
+        model(head="deep")
+    with pytest.raises(ValueError, match="merge"):
+        model(line_inputs={"text": (4, "concat")})
+    with pytest.raises(ValueError, match="merge"):
+        model(gene_inputs={"copy": (3, "token")})
 
 
 def test_an_unknown_line_input_is_refused():
@@ -292,7 +401,7 @@ def test_the_line_head_reads_the_pair_in_line_features():
     def term(pair: torch.Tensor) -> torch.Tensor:
         return built.line_term(
             u[a], u[b], flag, {"own": own[a]}, {"own": own[b]}, pair,
-            torch.zeros(WIDTH), None, None,
+            Line(torch.zeros(WIDTH)),
         )  # fmt: skip
 
     assert not torch.allclose(term(pair), term(pair + 1.0))

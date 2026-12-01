@@ -22,7 +22,8 @@ from src.experiments.sl.benchmark_baselines import HEADLINE
 CONFIG = {
     "seed": 0,
     "top_k": 20,
-    "model": {"hidden": 16, "head_hidden": 16},
+    "model": {"hidden": 16, "head_hidden": 16, "head": "full", "gene_inputs": {},
+              "line_inputs": {}},
     "cells": {"per_step": 6, "dropout": 0.2},
     "stage_one": {"max_epochs": 12, "patience": 3, "learning_rate": 1.0e-2,
                   "weight_decay": 0.0, "lines_per_step": 16, "genes_per_step": 30},
@@ -145,8 +146,6 @@ def test_the_model_learns_geneeffect_and_ranks_held_out_pairs():
     phases = result["phases"]
     assert [p["phase"] for p in phases] == ["frozen", "trained further"]
     assert result["chosen"] == embedding.choose_phase(phases)
-    assert all(p["val_recall_se"] >= 0 and np.isfinite(p["val_own_minus_other_line"])
-               for p in phases)  # fmt: skip
     assert np.isfinite(result["scores"]).all()
     assert result["line_term"] is None
     # the controls: with the fit lines' mean input a pair has one score in every line
@@ -160,8 +159,14 @@ def test_the_model_learns_geneeffect_and_ranks_held_out_pairs():
     }
     assert spread["mean_input"] < 1e-4 < spread["own"]
     assert not np.allclose(controls["other_line"], result["scores"])
-    metrics = embedding.sl_metrics(data.rows, result["scores"], 20)
+    # the second test set: the test lines without measured GeneEffect
+    measured = [m for m in data.lines if m not in ("test0", "test1")]
+    metrics = embedding.sl_metrics(data.rows, result["scores"], 20, measured)
     assert {s: metrics[s]["lines"] for s in SIDES} == SIDES
+    assert metrics["test_without_geneeffect"]["lines"] == 2
+    assert "test_without_geneeffect" not in embedding.sl_metrics(
+        data.rows, result["scores"], 20
+    )
     # a random score has a recall in the top 10% near 0.1 and an AUROC near 0.5
     assert metrics["val"]["recall_top10"] > 0.3
     assert metrics["test"]["recall_top10"] > 0.3 and metrics["test"]["auroc"] > 0.7
@@ -191,6 +196,7 @@ def test_the_model_learns_geneeffect_and_ranks_held_out_pairs():
     }  # fmt: skip
     report = embedding.results_markdown(report_metrics)
     assert "**Table 1.**" in report and "trained further" in report
+    assert "Test, lines without GeneEffect" in report
     assert "No line term" in report
     with_line_term = embedding.results_markdown(
         report_metrics
@@ -200,6 +206,100 @@ def test_the_model_learns_geneeffect_and_ranks_held_out_pairs():
     )  # fmt: skip
     assert "The model with the line term" in with_line_term
     assert "| line term |" in with_line_term
+
+
+INPUT_CONFIG = CONFIG | {
+    "model": CONFIG["model"]
+    | {"head": "factorization",
+       "gene_inputs": {"expression": {"cache": None, "merge": "add"}},
+       "line_inputs": {"state": {"table": "-", "components": None, "merge": "film"}}}
+}  # fmt: skip
+
+
+def test_the_model_trains_with_a_line_input_and_a_gene_input():
+    data, *_ = world()
+    generator = torch.Generator().manual_seed(1)
+    lines, genes = len(data.lines), len(data.genes)
+    table = torch.zeros(lines, genes + 1, 2)
+    table[:, :-1, 0] = torch.randn(lines, genes, generator=generator)
+    table[:, :-1, 1] = 1.0
+    state = torch.cat(
+        [torch.randn(lines, 3, generator=generator), torch.ones(lines, 1)], 1
+    )
+    data = dataclasses.replace(
+        data,
+        gene_inputs={"expression": table.to(torch.float16)},
+        line_inputs={"state": state},
+    )
+    torch.manual_seed(0)
+    model = embedding.build_model(INPUT_CONFIG, data)
+    assert model.head_form == "factorization"
+    assert model.gene_merge == {"expression": "add"}
+    assert model.line_merge == {"state": "film"}
+    result = embedding.train(model, data, INPUT_CONFIG)
+    assert np.isfinite(result["scores"]).all()
+    # both inputs trained (stage one reads them)
+    assert model.gene_input["expression"].weight.abs().sum() > 0
+    assert model.line_token["state"][-1].weight.abs().sum() > 0
+    # the mean input holds no line and no gene input: one score for a pair
+    controls = result["controls"]
+    pair = ["design", "gene_a", "gene_b"]
+    spread = data.rows.assign(score=controls["mean_input"]).groupby(pair)["score"]
+    assert spread.agg(np.ptp).max() < 1e-4
+    assert not np.allclose(controls["other_line"], result["scores"])
+    held = [m for m in data.lines if m.startswith("val")]
+    assert np.isfinite(embedding.geneeffect_table(model, data, held, INPUT_CONFIG)).all(
+        axis=None
+    )
+
+
+def test_a_line_input_is_scaled_and_reduced_on_the_fit_lines(tmp_path: Path):
+    frame = pd.DataFrame(
+        {"value": [0.0, 2.0, 4.0, 10.0, 6.0], "flag": [0.0, 1.0, 0.0, 1.0, 1.0],
+         "constant": [5.0, 5.0, 5.0, 9.0, 9.0],
+         "holes": [1.0, np.nan, 3.0, np.nan, 5.0]},
+        index=["L1", "L2", "L3", "L4", "L5"],
+    )  # fmt: skip
+    path = tmp_path / "input.parquet"
+    frame.to_parquet(path)
+    fit, lines = ["L1", "L2", "L3", "LX"], ["L4", "L1", "L9"]
+    got = embedding.read_line_input(path, lines, fit, None)
+    # value, flag, holes, the presence flag: `constant` is constant in the fit lines
+    assert got.shape == (3, 4) and got.dtype == np.float32
+    sd = np.std([0.0, 2.0, 4.0])
+    assert np.allclose(got[0], [(10 - 2) / sd, 1.0, 0.0, 1.0])  # a hole is the fit mean
+    assert np.allclose(got[1], [(0 - 2) / sd, 0.0, -1.0, 1.0])  # a flag is not scaled
+    assert np.all(got[2] == 0)  # a line outside the table
+    reduced = embedding.read_line_input(path, fit[:3], fit, 2)
+    assert reduced.shape == (3, 3)
+    assert np.allclose(reduced[:, :2].std(axis=0), 1.0)
+    with pytest.raises(ValueError, match="components"):
+        embedding.read_line_input(path, lines, fit, 4)
+    with pytest.raises(ValueError, match="fit lines"):
+        embedding.read_line_input(path, lines, ["L1", "LX"], None)
+
+
+def test_the_config_names_a_known_head_and_known_merge_layers(tmp_path: Path):
+    base = embedding.read_yaml(Path("configs/sl/embedding_direct_bulk_lines.yaml"))
+
+    def load(**model) -> dict:
+        path = tmp_path / "config.yaml"
+        path.write_text(json.dumps(base | {"model": base["model"] | model}))
+        return embedding.load_config(path)
+
+    text = {"table": "t.parquet", "components": 64, "merge": "film"}
+    loaded = load(head="set", line_inputs={"context_text": text})
+    assert loaded["model"]["head"] == "set"
+    with pytest.raises(ValueError, match="model.head"):
+        load(head="deep")
+    with pytest.raises(ValueError, match="merge"):
+        load(line_inputs={"context_text": text | {"merge": "concat"}})
+    with pytest.raises(ValueError, match="merge"):
+        load(gene_inputs={"depmap_mutation": {"cache": "c", "merge": "token"}})
+    with pytest.raises(ValueError, match="expression"):
+        load(gene_inputs={"expression": {"cache": "c", "merge": "add"}})
+    with pytest.raises(ValueError, match="missing"):
+        load(gene_inputs={"depmap_mutation": {"cache": "c"}})
 
 
 def test_line_term_is_a_deviation_from_the_training_lines():
@@ -264,12 +364,12 @@ def test_line_term_scores_follow_the_definition_row_by_row():
             tokens = embedding.one_line(model, data, line, None, None)
             return model.line_term(
                 u[[a]], u[[b]], c, features(line, a), features(line, b),
-                torch.zeros(1, 0), *tokens,
+                torch.zeros(1, 0), tokens,
             )[0]  # fmt: skip
 
         def score(line: int, a: int, b: int, c: torch.Tensor) -> torch.Tensor:
             tokens = embedding.one_line(model, data, line, None, None)
-            return model.pair(u[[a]], u[[b]], c, *tokens)[0]
+            return model.pair(u[[a]], u[[b]], c, tokens)[0]
 
         for k, i in enumerate(rows):
             a, b, c = int(pairs.a[i]), int(pairs.b[i]), pairs.combinatorial[[i]]
@@ -304,23 +404,14 @@ def test_the_line_term_trains_alone_and_train_reports_it():
     assert history and all("val_recall_top10" in r for r in history)
 
 
-def test_the_phase_is_the_most_line_specific_one_within_one_standard_error():
-    def phase(recall, se, specific):
-        return {"val_recall_top10": recall, "val_recall_se": se,
-                "val_own_minus_other_line": specific}  # fmt: skip
+def test_the_phase_has_the_highest_validation_recall():
+    def phase(recall):
+        return {"val_recall_top10": recall}
 
-    # the second phase is within one standard error of the best and more line-specific
-    assert (
-        embedding.choose_phase([phase(0.50, 0.02, 0.01), phase(0.49, 0.03, 0.05)]) == 1
-    )
-    # a phase below the floor is not a candidate, however line-specific
-    assert (
-        embedding.choose_phase([phase(0.50, 0.02, 0.01), phase(0.45, 0.03, 0.09)]) == 0
-    )
+    assert embedding.choose_phase([phase(0.50), phase(0.49)]) == 0
+    assert embedding.choose_phase([phase(0.45), phase(0.49)]) == 1
     # a tie goes to the earlier phase
-    assert (
-        embedding.choose_phase([phase(0.50, 0.02, 0.03), phase(0.50, 0.02, 0.03)]) == 0
-    )
+    assert embedding.choose_phase([phase(0.50), phase(0.50)]) == 0
 
 
 def test_training_reads_only_training_rows_of_two_class_genetic_screens():
@@ -883,3 +974,41 @@ def test_rows_seen_only_in_the_bulk_training_lines_are_counted():
     # (A, B) is also in the training line T; (C, D) is in the bulk line B alone
     assert embedding.seen_only_in(rows, ["B"]) == {"val": 1, "test": 1}
     assert embedding.seen_only_in(rows, []) == {"val": 0, "test": 0}
+
+
+def test_the_queue_takes_its_shard_and_skips_a_finished_run(tmp_path: Path):
+    from src.experiments.sl import embedding_queue
+
+    base = embedding.read_yaml(Path("configs/sl/embedding_direct_bulk_lines.yaml"))
+    base["output_root"] = str(tmp_path / "out")
+    paths = []
+    for name in ("first", "second", "third", "fourth"):
+        paths.append(tmp_path / f"{name}.yaml")
+        paths[-1].write_text(json.dumps(base))
+    done = tmp_path / "out" / "embedding" / "third_seed0"
+    done.mkdir(parents=True)
+    (done / "metrics.json").write_text("{}")
+    jobs = embedding_queue.pending(paths, (0, 2), "_seed0")
+    assert [run_id for _, run_id, _ in jobs] == ["first_seed0"]
+    jobs = embedding_queue.pending(paths, (1, 2), "_seed0_again")
+    assert [run_id for _, run_id, _ in jobs] == ["second_seed0_again",
+                                                 "fourth_seed0_again"]  # fmt: skip
+    assert jobs[0][2] == tmp_path / "out" / "embedding" / "second_seed0_again"
+    (tmp_path / "wrong.yaml").write_text(json.dumps(base | {"kind": "other"}))
+    with pytest.raises(ValueError, match="config"):
+        embedding_queue.pending([*paths, tmp_path / "wrong.yaml"], (0, 1), "_seed0")
+
+
+def test_the_head_study_changes_the_head_and_drops_the_line_term():
+    """SL protocol §23: each arm is the default model with one pair head, no line
+    term and, in the second arm of each head, the line's own expression of the gene."""
+    from src.model.sl_embedding import HEADS
+
+    default = embedding.load_config(Path("configs/sl/embedding_direct_bulk_lines.yaml"))
+    own = {"expression": {"cache": None, "merge": "add"}}
+    for head in HEADS:
+        for suffix, gene_inputs in (("", {}), ("_own_expression", own)):
+            arm = embedding.load_config(Path(f"configs/sl/head_{head}{suffix}.yaml"))
+            expected = copy.deepcopy(default) | {"line_term": None}
+            expected["model"] |= {"head": head, "gene_inputs": gene_inputs}
+            assert arm == expected

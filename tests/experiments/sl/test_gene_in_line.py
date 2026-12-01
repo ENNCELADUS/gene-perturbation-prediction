@@ -440,3 +440,59 @@ def test_a_gene_that_one_training_line_lacks_keeps_its_percentile():
     only_first = np.array([True, False, False, False])
     none = gene_in_line.low_threshold(pseudobulk[:, 1:], only_first)
     assert np.isnan(none).all()  # no training line measures the gene
+
+
+def test_the_line_tables_hold_every_line_of_the_source_and_report_the_sl_lines(
+    tmp_path,
+):
+    import json
+    from pathlib import Path
+
+    split_path = Path("configs/benchmarks/cell_line_sl_split.json")
+    payload = json.loads(split_path.read_text())
+    train, val, test = payload["train"][0], payload["val"][0], payload["test"][0]
+    bulk = payload["bulk_unlabelled"][0]
+    pd.DataFrame(
+        {"model_id": [train, val, test, bulk, payload["train"][1]],
+         "gene_a": "A", "gene_b": "B", "label": [1.0, 0.0, 1.0, 0.0, np.nan]}
+    ).to_parquet(tmp_path / "labels.parquet")  # fmt: skip
+    pd.DataFrame(
+        {"ModelID": [train, val, bulk, "ACH-other"],
+         "OncotreeLineage": ["Lung", "Skin", "Lung", None]}
+    ).to_csv(tmp_path / "Model.csv", index=False)  # fmt: skip
+    text = tmp_path / "ladder" / "context_text"
+    text.mkdir(parents=True)
+    np.save(text / "embeddings.npy", np.arange(8, dtype=np.float32).reshape(2, 4))
+    (text / "meta.json").write_text(
+        json.dumps({"name": "context_text", "layout": "dense", "dtype": "float32",
+                    "dim": 4, "keys": [test, "ACH-other"]})
+    )  # fmt: skip
+    config = {
+        "labels": str(tmp_path / "labels.parquet"),
+        "split": str(split_path),
+        "out": str(tmp_path / "out"),
+        "model": str(tmp_path / "Model.csv"),
+        "ladder": str(tmp_path / "ladder"),
+    }
+    gene_in_line.line_lineage(config)
+    gene_in_line.line_context_text(config)
+    out = tmp_path / "out" / "line_inputs"
+    lineage = pd.read_parquet(out / "lineage.parquet")
+    assert list(lineage.columns) == [
+        "Lung",
+        "Skin",
+    ]  # a model without a lineage: no row
+    assert lineage.loc[[train, val, bulk]].to_numpy().tolist() == [
+        [1, 0],
+        [0, 1],
+        [1, 0],
+    ]
+    report = json.loads((out / "lineage.json").read_text())
+    assert report["lines"] == 3 and report["columns"] == 2
+    # the labelled lines of each side; a bulk-only line with a label is a training line
+    assert report["sl_lines"] == {"train": 2, "val": 1, "test": 1}
+    assert report["sl_lines_with_source"] == {"train": 2, "val": 1, "test": 0}
+    vectors = pd.read_parquet(out / "context_text.parquet")
+    assert vectors.shape == (2, 4) and vectors.loc[test].tolist() == [0, 1, 2, 3]
+    report = json.loads((out / "context_text.json").read_text())
+    assert report["sl_lines_with_source"] == {"train": 0, "val": 0, "test": 1}

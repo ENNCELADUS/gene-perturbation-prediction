@@ -212,3 +212,5 @@ paired_differences:
   - [cross_wide_token, kebabci_paralog_predicted]
   - [cross_pair_in_line, kebabci_paralog_predicted]
   - [cross_wide_v2, kebabci_paralog_predicted]
+# false: a held-out pair is seen from the 44 single-cell training lines alone (the runs up to 2026-12-01)
+bulk_training_lines: false

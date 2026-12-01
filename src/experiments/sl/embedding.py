@@ -13,11 +13,20 @@
    the GeneEffect loss kept at each weight of ``stage_two.geneeffect_weights``. Rows
    are the SL training lines' genetic screens with both classes, drawn as the benchmark
    weighs them (each line equal, then its studies, a study's screens, a screen's two
-   classes). Validation recall in the top 10% selects the epoch of each phase. The
-   phase: of the phases whose validation recall is within one standard error (over
-   validation lines) of the best, the one with the largest validation recall of the
-   line's own input minus another line's input (mean over ``eval.other_lines``;
-   ``choose_phase``). Test is scored once.
+   classes). Validation recall in the top 10% selects the epoch of each phase and
+   the phase (``choose_phase``). Test is scored once.
+
+The pair head has the form ``model.head`` (``src.model.sl_embedding.HEADS``). Two
+config sections add inputs of the line (design
+docs/specs/2026-12-01-line-context-inputs-design.md). ``model.line_inputs`` maps a
+name to a table of the lines (``table``: a parquet, ModelID x values; hpc/run.sh
+sl-gene-in-line, the ``line_*`` steps), the number of principal ``components`` it is
+read as (``null``: its columns) and its ``merge`` layer; ``read_line_input`` fits the
+scale and the components on stage one's fit lines. ``model.gene_inputs`` maps a name
+to a gene-in-line ``cache`` and its ``merge``; the name ``expression`` (``cache:
+null``) is the line's own expression of the gene. A gene input is read for every line
+of the model, scaled on the fit lines; both kinds train in stage one and in stage two.
+A line without a source reads zeros and a presence flag of 0.
 
 A line with cells reads its mean token (bridged pseudo-bulk, as the SL backbone) and
 one token for each cell (its cached Tx1-3B embedding): a random subset at each training
@@ -80,7 +89,7 @@ import json
 import logging
 import os
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -103,16 +112,22 @@ from src.experiments.sl.benchmark_baselines import (
 )
 from src.experiments.sl.conditional import KEYS, recall_top10, soft_weights
 from src.linear_model.targets import Definitions, residual_frame
-from src.model.sl_embedding import PAIR_WIDTH, GeneLineModel, pair_in_line
+from src.model.sl_embedding import (
+    GENE_MERGES,
+    HEADS,
+    LINE_MERGES,
+    PAIR_WIDTH,
+    GeneLineModel,
+    Line,
+    pair_in_line,
+)
 from src.training.stage_one_trainer import masked_mse
 
 log = logging.getLogger(__name__)
 
 SCORER = "embedding"
-#: One line's mean token, cell tokens and the cells' mask (``one_line``).
-Tokens = tuple[Tensor, Tensor | None, Tensor | None]
 SECTIONS = {
-    "model": {"hidden", "head_hidden"},
+    "model": {"hidden", "head_hidden", "head", "gene_inputs", "line_inputs"},
     "cells": {"per_step", "dropout"},
     "stage_one": {"max_epochs", "patience", "learning_rate", "weight_decay",
                   "lines_per_step", "genes_per_step"},
@@ -153,6 +168,24 @@ def load_config(path: Path) -> dict[str, Any]:
             raise ValueError(
                 "line_term.pair_in_line reads the wide_expression gene-in-line cache"
             )
+    model = config["model"]
+    if model["head"] not in HEADS:
+        raise ValueError(f"model.head: one of {HEADS}, not {model['head']!r}")
+    for name, spec in model["gene_inputs"].items():
+        require_keys(spec, {"cache", "merge"}, f"model.gene_inputs.{name}")
+        if spec["merge"] not in GENE_MERGES:
+            raise ValueError(f"model.gene_inputs.{name}.merge: one of {GENE_MERGES}")
+        if (spec["cache"] is None) != (name == "expression"):
+            raise ValueError(
+                "model.gene_inputs: `expression` (the line's own expression) has no "
+                "cache; every other input names its gene-in-line cache"
+            )
+    for name, spec in model["line_inputs"].items():
+        require_keys(
+            spec, {"table", "components", "merge"}, f"model.line_inputs.{name}"
+        )
+        if spec["merge"] not in LINE_MERGES:
+            raise ValueError(f"model.line_inputs.{name}.merge: one of {LINE_MERGES}")
     if int(config["eval"]["other_lines"]) < 1:
         raise ValueError("eval.other_lines: 1 or more")
     if not config["gene_sources"]:
@@ -173,7 +206,10 @@ class Data:
     gene row is zero); the feature lines are the lines with benchmark rows, and
     ``in_line_at`` gives each line's row in them (-1 for a line without rows).
     ``pair_index`` (``pair_index``; None without ``line_term.pair_in_line``) holds
-    the paralog and partner tables on the gene axis."""
+    the paralog and partner tables on the gene axis. ``gene_inputs`` holds each gene
+    input of the model (lines x genes + 1 x width, float16, as ``in_line`` but for
+    every line); ``line_inputs`` each line input (lines x width; the last value is
+    the presence flag)."""
 
     genes: list[str]
     lines: list[str]
@@ -191,6 +227,8 @@ class Data:
     in_line: dict[str, Tensor]
     in_line_at: Tensor
     pair_index: dict[str, Tensor] | None = None
+    gene_inputs: dict[str, Tensor] = field(default_factory=dict)
+    line_inputs: dict[str, Tensor] = field(default_factory=dict)
 
     @property
     def device(self) -> torch.device:
@@ -205,6 +243,15 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
         cell_dim=data.cells.shape[1],
         hidden=int(config["model"]["hidden"]),
         head_hidden=int(config["model"]["head_hidden"]),
+        head=config["model"]["head"],
+        gene_inputs={
+            name: (t.shape[2], config["model"]["gene_inputs"][name]["merge"])
+            for name, t in data.gene_inputs.items()
+        },
+        line_inputs={
+            name: (t.shape[1], config["model"]["line_inputs"][name]["merge"])
+            for name, t in data.line_inputs.items()
+        },
         gene_in_line={name: t.shape[2] for name, t in data.in_line.items()},
         line_input="model" if term is None else term["input"],
         pair_in_line=0 if data.pair_index is None else PAIR_WIDTH,
@@ -251,11 +298,16 @@ def line_tokens(
     per_line: int | None,
     generator: torch.Generator | None,
     dropout: float = 0.0,
-) -> tuple[Tensor, Tensor | None, Tensor | None]:
-    """The mean tokens, the cell tokens and the cells' mask of ``lines``."""
+) -> Line:
+    """What the model reads of the block ``lines``: their tokens, with the line
+    inputs merged, and their gene inputs."""
     cells, mask = cell_batch(data, lines, per_line, generator, dropout)
-    mean, cells = model.tokens(data.expression[lines.to(data.device)], cells)
-    return mean, cells, mask
+    at = lines.to(data.device)
+    block = model.tokens(
+        data.expression[at], cells, mask,
+        {name: table[at] for name, table in data.line_inputs.items()},
+    )  # fmt: skip
+    return block._replace(genes={n: t[at] for n, t in data.gene_inputs.items()})
 
 
 def one_line(
@@ -265,16 +317,11 @@ def one_line(
     per_line: int | None,
     generator: torch.Generator | None,
     dropout: float = 0.0,
-) -> tuple[Tensor, Tensor | None, Tensor | None]:
-    """One line's mean token (width,), cell tokens (k, width) and mask (k,)."""
-    mean, cells, mask = line_tokens(
+) -> Line:
+    """What the model reads of one line."""
+    return line_tokens(
         model, data, torch.tensor([line]), per_line, generator, dropout
-    )
-    return (
-        mean[0],
-        None if cells is None else cells[0],
-        None if mask is None else mask[0],
-    )
+    ).one(0)
 
 
 def dependency_loss(
@@ -290,7 +337,7 @@ def dependency_loss(
     tokens = line_tokens(
         model, data, lines, int(cells["per_step"]), generator, float(cells["dropout"])
     )
-    z = model.dependency(model.gene_vectors()[genes], *tokens)
+    z = model.dependency(model.gene_vectors()[genes], tokens, tokens.of(genes))
     return masked_mse(z, data.targets[lines][:, genes])
 
 
@@ -304,10 +351,10 @@ def predict_dependency(
     out = torch.empty(len(lines), len(u))
     for i, line in enumerate(lines.tolist()):
         tokens = line_tokens(model, data, torch.tensor([line]), None, None)
-        for start in range(0, len(u), chunk):
-            out[i, start : start + chunk] = model.dependency(
-                u[start : start + chunk], *tokens
-            )[0].cpu()
+        for part in torch.arange(len(u), device=u.device).split(chunk):
+            out[i, part.cpu()] = model.dependency(u[part], tokens, tokens.of(part))[
+                0
+            ].cpu()
     return out
 
 
@@ -485,8 +532,9 @@ def pair_loss(
             model, data, line, int(cells["per_step"]), generator,
             float(cells["dropout"]),
         )  # fmt: skip
+        a, b = pairs.a[at], pairs.b[at]
         logits = model.pair(
-            u[pairs.a[at]], u[pairs.b[at]], pairs.combinatorial[at], *tokens
+            u[a], u[b], pairs.combinatorial[at], tokens, tokens.of(a), tokens.of(b)
         )
         losses.append(F.binary_cross_entropy_with_logits(logits, pairs.label[at]))
     return torch.stack(losses).mean()
@@ -499,7 +547,7 @@ def pair_scores(
     pairs: PairRows,
     rows: np.ndarray,
     config: Mapping[str, Any],
-    tokens_of: Callable[[int], Tokens] | None = None,
+    tokens_of: Callable[[int], Line] | None = None,
 ) -> np.ndarray:
     """The SL logit of each row position in ``rows``, with every cell of its line;
     ``tokens_of`` gives a line other tokens than its own (``line_input_controls``)."""
@@ -509,7 +557,7 @@ def pair_scores(
     out = torch.empty(len(at))
     line_of = pairs.line[at]
 
-    def own(line: int) -> Tokens:
+    def own(line: int) -> Line:
         return one_line(model, data, line, None, None)
 
     for line in line_of.unique().tolist():
@@ -517,9 +565,11 @@ def pair_scores(
         mine = torch.nonzero(line_of == line).squeeze(1)
         for start in range(0, len(mine), chunk):
             part = at[mine[start : start + chunk]]
+            a, b = pairs.a[part], pairs.b[part]
             out[mine[start : start + chunk].cpu()] = model.pair(
-                u[pairs.a[part]], u[pairs.b[part]], pairs.combinatorial[part], *tokens
-            ).cpu()
+                u[a], u[b], pairs.combinatorial[part], tokens, tokens.of(a),
+                tokens.of(b),
+            ).cpu()  # fmt: skip
     return out.numpy().astype(np.float64)
 
 
@@ -551,15 +601,21 @@ def line_input_controls(
     model: GeneLineModel, data: Data, pairs: PairRows, config: Mapping[str, Any]
 ) -> dict[str, np.ndarray]:
     """The SL logit of every row with the line's input replaced (no refit):
-    ``mean_input``, the fit lines' mean expression and no cells, so the score reads the
-    genes alone; ``other_line``, ``other_line_2``, ...: the expression and cells of
-    another benchmark line, one for each map of ``other_lines``."""
+    ``mean_input``, the fit lines' mean expression, no cells and no line or gene
+    input, so the score reads the genes alone; ``other_line``, ``other_line_2``, ...:
+    everything the model reads of another benchmark line, one for each map of
+    ``other_lines``."""
     every = np.arange(len(data.rows))
-    mean, _ = model.tokens(torch.zeros_like(data.expression[:1]), None)
+
+    def absent(tables: Mapping[str, Tensor]) -> dict[str, Tensor]:
+        return {name: torch.zeros_like(table[:1]) for name, table in tables.items()}
+
+    mean = model.tokens(
+        torch.zeros_like(data.expression[:1]), None, None, absent(data.line_inputs)
+    )
+    mean = mean._replace(genes=absent(data.gene_inputs)).one(0)
     out = {
-        "mean_input": pair_scores(
-            model, data, pairs, every, config, lambda line: (mean[0], None, None)
-        )
+        "mean_input": pair_scores(model, data, pairs, every, config, lambda line: mean)
     }
     for k, other in enumerate(other_lines(data, config)):
         out[other_line_name(k)] = pair_scores(
@@ -640,7 +696,7 @@ def fit_pairs(
     joint = geneeffect_weight is not None
     for parameter in model.backbone():
         parameter.requires_grad_(joint)
-    heads = list(model.head.parameters())
+    heads = model.head_parameters()
     groups = [{"params": heads + (model.line_parameters() if with_line_term else [])}]
     if joint:
         groups.append({"params": model.backbone(),
@@ -683,7 +739,7 @@ def line_term_of(
     b: Tensor,
     combinatorial: Tensor,
     line: int,
-    tokens: Tokens,
+    tokens: Line,
 ) -> Tensor:
     """``D`` (rows,) of the pairs (``a``, ``b``: gene positions, -1 reads the zero
     row) read in ``line``: the line's ``tokens`` and its gene-in-line features of
@@ -702,20 +758,19 @@ def line_term_of(
     if data.pair_index is not None:
         # value, silenced flag, presence; scaled columns (``read_in_line``)
         wide = data.in_line["wide_expression"][feature].float()
-        mean, cells, mask = tokens
+        block = tokens.block()
         with torch.no_grad():
-            z = model.dependency(
-                u, mean[None], None if cells is None else cells[None],
-                None if mask is None else mask[None],
-            )[0]  # fmt: skip
+            every = torch.arange(len(u), device=u.device)
+            z = model.dependency(u, block, block.of(every))[0]
         pair = pair_in_line(
             # the scaled flag is above 0 only where the flag is 1
             a, b, combinatorial, wide[:, 0], (wide[:, 1] > 0).float(),
             wide[:, -1].bool(), z, **data.pair_index,
         )  # fmt: skip
     return model.line_term(
-        line_u[a], line_u[b], combinatorial, of(a), of(b), pair, *tokens
-    )
+        line_u[a], line_u[b], combinatorial, of(a), of(b), pair, tokens,
+        tokens.of(a), tokens.of(b),
+    )  # fmt: skip
 
 
 def line_score(
@@ -727,7 +782,7 @@ def line_score(
     b: Tensor,
     combinatorial: Tensor,
     line: int,
-    tokens: Tokens,
+    tokens: Line,
     train_f: bool = False,
 ) -> Tensor:
     """``f + D`` (rows,) of the pairs read in ``line``: the model's own score (the
@@ -735,7 +790,7 @@ def line_score(
     ``train_f``) and the line term (on the rows ``line_u`` of ``line_vectors``), on
     the same ``tokens``."""
     with torch.set_grad_enabled(train_f and torch.is_grad_enabled()):
-        f = model.pair(u[a], u[b], combinatorial, *tokens)
+        f = model.pair(u[a], u[b], combinatorial, tokens, tokens.of(a), tokens.of(b))
     return f + line_term_of(model, data, u, line_u, a, b, combinatorial, line, tokens)
 
 
@@ -903,45 +958,10 @@ def fit_line_term(
     )  # fmt: skip
 
 
-@torch.no_grad()
-def line_specificity(
-    model: GeneLineModel,
-    data: Data,
-    pairs: PairRows,
-    config: Mapping[str, Any],
-    with_line_term: bool,
-) -> dict[str, float]:
-    """On the validation rows, with the model's present weights: the standard error
-    over lines of recall in the top 10%, and that recall with the line's own input
-    minus with another line's input (mean over the maps of ``other_lines``)."""
-    val = np.flatnonzero((data.rows["split"] == "val").to_numpy())
-    rows, top_k = data.rows.iloc[val], int(config["top_k"])
-
-    def score(other: Mapping[int, int] | None) -> np.ndarray:
-        if with_line_term:
-            read = None if other is None else other.__getitem__
-            return line_term_scores(model, data, pairs, val, config, read)
-        tokens_of = None if other is None else (
-            lambda line: one_line(model, data, other[line], None, None))  # fmt: skip
-        return pair_scores(model, data, pairs, val, config, tokens_of)
-
-    frame = rows[[*LIST_KEYS, "label"]].assign(scorer="model", score=score(None))
-    own = line_records(list_records(frame, top_k))["recall_top10"].to_numpy()
-    others = [recall_top10(rows, score(m), top_k) for m in other_lines(data, config)]
-    return {
-        "val_recall_se": float(own.std(ddof=1) / np.sqrt(len(own))),
-        "val_own_minus_other_line": float(own.mean() - np.mean(others)),
-    }
-
-
 def choose_phase(phases: Sequence[Mapping[str, Any]]) -> int:
-    """Of the phases whose validation recall is within one standard error of the best
-    phase's, the one with the largest own-minus-other-line recall; the earlier phase
+    """The phase with the highest validation recall in the top 10%; the earlier phase
     wins a tie."""
-    best = max(phases, key=lambda p: p["val_recall_top10"])
-    floor = best["val_recall_top10"] - best["val_recall_se"]
-    near = [i for i, p in enumerate(phases) if p["val_recall_top10"] >= floor]
-    return max(near, key=lambda i: phases[i]["val_own_minus_other_line"])
+    return max(range(len(phases)), key=lambda i: phases[i]["val_recall_top10"])
 
 
 def train(
@@ -961,19 +981,15 @@ def train(
     frozen, score, history = fit_pairs(model, data, pairs, config, generator, None)
     model.load_state_dict(frozen)
     phases.append({"phase": "frozen", "geneeffect_weight": None,
-                   "val_recall_top10": score, "history": history}
-                  | line_specificity(model, data, pairs, config, False))  # fmt: skip
+                   "val_recall_top10": score, "history": history})  # fmt: skip
     states = [frozen]
     for weight in config["stage_two"]["geneeffect_weights"]:
         model.load_state_dict(frozen)
         state, score, history = fit_pairs(
             model, data, pairs, config, generator, float(weight), joint
         )
-        model.load_state_dict(state)
-        specific = line_specificity(model, data, pairs, config, joint)
         phases.append({"phase": "trained further", "geneeffect_weight": float(weight),
-                       "val_recall_top10": score, "history": history}
-                      | specific)  # fmt: skip
+                       "val_recall_top10": score, "history": history})  # fmt: skip
         states.append(state)
     chosen = choose_phase(phases)
     model.load_state_dict(states[chosen])
@@ -1005,15 +1021,27 @@ def train(
     return result
 
 
-def sl_metrics(rows: pd.DataFrame, score: np.ndarray, top_k: int) -> dict[str, Any]:
+def sl_metrics(
+    rows: pd.DataFrame,
+    score: np.ndarray,
+    top_k: int,
+    with_geneeffect: Sequence[str] | None = None,
+) -> dict[str, Any]:
     """The benchmark's metrics of ``score``: per split, the mean over lines of each
-    line's recall in the top 10%, AUROC and AUPRC over the positive rate."""
+    line's recall in the top 10%, AUROC and AUPRC over the positive rate. With
+    ``with_geneeffect`` (the lines with measured GeneEffect), also the second test
+    set, ``test_without_geneeffect``: the test lines outside it."""
     frame = rows[[*LIST_KEYS, "label"]].assign(scorer=SCORER, score=score)
     lines = line_records(list_records(frame, top_k))
-    return {
-        split: {"lines": len(group)} | {m: float(group[m].mean()) for m in METRICS}
-        for split, group in lines.groupby("split")
-    }
+
+    def mean(group: pd.DataFrame) -> dict[str, Any]:
+        return {"lines": len(group)} | {m: float(group[m].mean()) for m in METRICS}
+
+    out = {split: mean(group) for split, group in lines.groupby("split")}
+    if with_geneeffect is not None:
+        second = (lines["split"] == "test") & ~lines["model_id"].isin(with_geneeffect)
+        out["test_without_geneeffect"] = mean(lines[second])
+    return out
 
 
 def geneeffect_table(
@@ -1147,6 +1175,53 @@ def read_in_line(
                 f"{cache}: a scaled value of {model_id} is outside float16"
             )
         out[i, on_axis, width] = present
+    return out
+
+
+def read_line_input(
+    table: Path, lines: Sequence[str], fit: Sequence[str], components: int | None
+) -> np.ndarray:
+    """A line input (a parquet, ModelID x values) of ``lines``: (lines, width + 1),
+    float32. A column that is constant over the ``fit`` lines in the table is dropped;
+    every other column is centred and scaled (SD, ``ddof=0``) on them, but a column of
+    zeros and ones is read as it is; a missing value is the fit mean. With
+    ``components``, the scaled columns are read as that number of principal components
+    of the fit lines, each with SD 1 there. A line outside the table is zero; the last
+    column is the presence flag."""
+    frame = pd.read_parquet(table)
+    frame.index = frame.index.astype(str)
+    if not frame.index.is_unique:
+        raise ValueError(f"{table}: a line has two rows")
+    inside = [m for m in fit if m in frame.index]
+    if len(inside) < 2:
+        raise ValueError(f"{table}: {len(inside)} fit lines have the input")
+    fitted = frame.loc[inside].to_numpy(np.float64)
+    count = np.isfinite(fitted).sum(axis=0)
+    total = np.nansum(fitted, axis=0)
+    mean = np.divide(total, count, out=np.zeros_like(total), where=count > 0)
+    sd = np.sqrt(np.nansum(np.square(fitted - mean), axis=0) / np.maximum(count, 1))
+    keep = sd > 0
+    flags = np.isin(fitted, (0.0, 1.0)).all(axis=0)
+    centre, scale = np.where(flags, 0.0, mean)[keep], np.where(flags, 1.0, sd)[keep]
+
+    def scaled(values: np.ndarray) -> np.ndarray:
+        return np.nan_to_num((values[:, keep] - centre) / scale)
+
+    project = np.eye(int(keep.sum()))
+    if components is not None:
+        if components > min(len(inside), project.shape[0]):
+            raise ValueError(
+                f"{table}: {components} components from {len(inside)} fit lines and "
+                f"{project.shape[0]} columns"
+            )
+        _, _, directions = np.linalg.svd(scaled(fitted), full_matrices=False)
+        project = directions[:components].T
+        project = project / (scaled(fitted) @ project).std(axis=0)
+    present = np.array([m in frame.index for m in lines])
+    out = np.zeros((len(lines), project.shape[1] + 1), np.float32)
+    held = frame.loc[[m for m in lines if m in frame.index]].to_numpy(np.float64)
+    out[present, :-1] = scaled(held) @ project
+    out[:, -1] = present
     return out
 
 
@@ -1357,6 +1432,15 @@ def load_data(
             in_line[name] = read_in_line(Path(path), feature_lines, genes, train)
     in_line_at = torch.full((len(lines),), -1)
     in_line_at[[position[m] for m in feature_lines]] = torch.arange(len(feature_lines))
+    gene_inputs = {
+        name: own_expression(expression, lines, genes) if spec["cache"] is None
+        else read_in_line(Path(spec["cache"]), lines, genes, fit)
+        for name, spec in config["model"]["gene_inputs"].items()
+    }  # fmt: skip
+    line_inputs = {
+        name: read_line_input(Path(spec["table"]), lines, fit, spec["components"])
+        for name, spec in config["model"]["line_inputs"].items()
+    }
     pairs = None
     if config["line_term"] is not None and config["line_term"]["pair_in_line"]:
         pairs = {
@@ -1389,7 +1473,18 @@ def load_data(
         in_line={n: torch.from_numpy(a).to(device) for n, a in in_line.items()},
         in_line_at=in_line_at.to(device),
         pair_index=pairs,
+        gene_inputs={n: torch.from_numpy(a).to(device) for n, a in gene_inputs.items()},
+        line_inputs={n: torch.from_numpy(a).to(device) for n, a in line_inputs.items()},
     )
+    sides = {"fit": fit} | {
+        s: sorted(set(rows.loc[rows["split"] == s, "model_id"]))
+        for s in ("train", "val", "test")
+    }
+
+    def with_input(present: np.ndarray) -> dict[str, int]:
+        return {s: int(present[[position[m] for m in members]].sum())
+                for s, members in sides.items()}  # fmt: skip
+
     counts_record = {
         "fit_lines": len(fit),
         "fit_lines_with_cells": sum(m in with_cells for m in fit),
@@ -1407,6 +1502,14 @@ def load_data(
         "in_line_coverage": {
             n: int(np.count_nonzero(a[:, :, -1])) for n, a in in_line.items()
         },
+        # the lines of each side with the input (a gene input: with one gene or more)
+        "lines_with_gene_input": {
+            n: with_input(a[:, :, -1].any(axis=1)) for n, a in gene_inputs.items()
+        },
+        "lines_with_line_input": {
+            n: with_input(a[:, -1] > 0) for n, a in line_inputs.items()
+        },
+        "line_input_width": {n: a.shape[1] - 1 for n, a in line_inputs.items()},
     }
     return data, base, counts_record
 
@@ -1463,6 +1566,7 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
     torch.save({"weights": model.state_dict(), "config": jsonable(config)},
                run_dir / "best.pt")  # fmt: skip
     rows, top_k, line_term = data.rows, int(config["top_k"]), result["line_term"]
+    measured = list(base.gene_effect.index)
     write_scores(run_dir, rows, {SCORER: result["scores"]})
     write_scores(run_dir, rows, controls_named(result["controls"]))
     sl_line_term = line_record = None
@@ -1477,7 +1581,9 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
         with_mean = {"mean_input": result["controls"]["mean_input"]} | {
             k: line_scores[k] for k in ("line_term", "line_term_other_line")
         }
-        sl_line_term = {k: sl_metrics(rows, v, top_k) for k, v in with_mean.items()}
+        sl_line_term = {
+            k: sl_metrics(rows, v, top_k, measured) for k, v in with_mean.items()
+        }
         line_record = {k: line_term[k] for k in ("val_recall_top10", "history")}
     sides = {s: sorted(set(rows.loc[rows["split"] == s, "model_id"]))
              for s in ("train", "val", "test")}  # fmt: skip
@@ -1488,7 +1594,7 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
     metrics = {
         "run_id": run_id,
         "counts": counts,
-        "sl": sl_metrics(rows, result["scores"], top_k),
+        "sl": sl_metrics(rows, result["scores"], top_k, measured),
         "sl_line_term": sl_line_term,
         "line_term": line_record,
         "stage_one": stage_one_metrics(
@@ -1522,6 +1628,9 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
             ("within_gene_r2", "residual skill score"),
             ("absolute_pearson", "whole-line Pearson")]  # fmt: skip
 
+    second = "test_without_geneeffect"
+    sides = ("train", "val", "test", second)
+
     def cell(value: Any) -> str:
         return "—" if value is None else f"{value:.4f}"
 
@@ -1532,6 +1641,8 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
     def bold(value: float, best: float) -> str:
         return f"**{value:.4f}**" if value == best else f"{value:.4f}"
 
+    side_names = {"val": "validation", "test": "test",
+                  second: "test without GeneEffect"}  # fmt: skip
     line_table = ["**Table 2.** No line term in this config.", ""]
     if line_sl is not None:
         models = (("Gene-knowledge, cell-set model", sl),
@@ -1539,7 +1650,7 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
                   ("The model with the line term", line_sl["line_term"]),
                   ("The model and the line term on another line's input",
                    line_sl["line_term_other_line"]))  # fmt: skip
-        columns = [(m, s) for m in names for s in ("val", "test")]
+        columns = [(m, s) for m in names for s in ("val", "test", second)]
         best = {c: max(table[c[1]][c[0]] for _, table in models) for c in columns}
         line_table = [
             "**Table 2.** The line term on the multi-study SL benchmark, mean over "
@@ -1552,8 +1663,7 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
             "column is in bold. Validation selected the epoch; test was scored once.",
             "",
             "| Model |" + "".join(
-                f" {names[m]}, {'validation' if s == 'val' else 'test'} |"
-                for m, s in columns
+                f" {names[m]}, {side_names[s]} |" for m, s in columns
             ),
             "| --- |" + " ---: |" * len(columns),
             *(f"| {name} | " + " | ".join(bold(table[s][m], best[(m, s)])
@@ -1566,14 +1676,15 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
         f"# Gene-knowledge, cell-set model: {metrics['run_id']}",
         "",
         "**Table 1.** The model on the multi-study SL benchmark, mean over lines "
-        f"({sl['val']['lines']} validation, {sl['test']['lines']} test; training lines "
+        f"({sl['val']['lines']} validation, {sl['test']['lines']} test, "
+        f"{sl[second]['lines']} of them without measured GeneEffect; training lines "
         "in sample). Higher is better. Validation selected the epoch and the phase; "
         "test was scored once.",
         "",
-        "| Metric | Training | Validation | Test |",
-        "| --- | ---: | ---: | ---: |",
-        *(f"| {name} | " + " | ".join(cell(sl[s][m]) for s in ("train", "val", "test"))
-          + " |" for m, name in names.items()),
+        "| Metric | Training | Validation | Test | Test, lines without GeneEffect |",
+        "| --- | ---: | ---: | ---: | ---: |",
+        *(f"| {name} | " + " | ".join(cell(sl[s].get(m)) for s in sides) + " |"
+          for m, name in names.items()),
         "",
         *line_table,
         "**Table 3.** Stage-one numbers on the SL lines with GeneEffect ("
@@ -1592,27 +1703,21 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
                               ("Gene mean of the fit lines", base))),
         "",
         "**Table 4.** Stage two: validation recall in the top 10% of each phase at its "
-        "best epoch, its standard error over lines, and that recall with the line's "
-        "own input minus another line's input. The chosen phase (bold): of the phases "
-        "within one standard error of the best recall, the largest own minus other "
-        "line. The line term, when the config has one, trains last on the chosen "
-        "phase.",
+        "best epoch. The chosen phase (bold) has the highest. The line term, when the "
+        "config has one, trains last on the chosen phase.",
         "",
-        "| Phase | GeneEffect loss weight | Best epoch / epochs run | Validation "
-        "| Standard error | Own − other line |",
-        "| --- | ---: | ---: | ---: | ---: | ---: |",
+        "| Phase | GeneEffect loss weight | Best epoch / epochs run | Validation |",
+        "| --- | ---: | ---: | ---: |",
         *(f"| {phase['phase']} | "
           + ("—" if phase["geneeffect_weight"] is None
              else f"{phase['geneeffect_weight']:g}")
           + f" | {epochs(phase['history'], 'val_recall_top10', max)} | "
           + (f"**{phase['val_recall_top10']:.4f}**" if phase is chosen
-             else f"{phase['val_recall_top10']:.4f}")
-          + f" | {phase['val_recall_se']:.4f}"
-          + f" | {phase['val_own_minus_other_line']:+.4f} |"
+             else f"{phase['val_recall_top10']:.4f}") + " |"
           for phase in metrics["phases"]),
         *([] if line_term is None else
           [f"| line term | — | {epochs(line_term['history'], 'val_recall_top10', max)}"
-           f" | {line_term['val_recall_top10']:.4f} | — | — |"]),
+           f" | {line_term['val_recall_top10']:.4f} |"]),
         "",
         "**Table 5.** Stage one: the GeneEffect loss on the SL training lines (out of "
         "sample; lower is better). Epoch 0 is the untrained model, which predicts one "

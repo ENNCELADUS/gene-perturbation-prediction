@@ -1,0 +1,96 @@
+# The head study (SL protocol §23; docs/specs/2026-12-01-line-context-inputs-design.md §8): the default model of
+# 2026-12-01 (pair head and line term), trained two times, and ten arms with one pair head and no line term
+# (configs/sl/head_*.yaml). Every model has the 80 training lines, and so has this harness (`bulk_training_lines`).
+# The paired differences give, on validation and on test, every arm against every simpler arm (the choice rule reads
+# the rows of the arm with the highest validation recall) and the default's second training against its first (the
+# noise of one training).
+# `hpc/run.sh sl-baselines configs/sl/benchmark_head_study.yaml --run-id benchmark_head_study_seed0` (CPU).
+kind: sl_benchmark_baselines
+seed: 0
+output_root: outputs/sl
+task: benchmark_baselines
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
+model: data/sl_dependency_v0/raw/depmap/Model.csv
+# the linear expression model's GeneEffect, as in configs/sl/benchmark_baselines.yaml: it also sets the genes of the
+# scored rows
+stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
+extra_scores:
+  # the default of 2026-12-01: its score with the line term, two trainings
+  embedding_direct_bulk_lines: outputs/sl/embedding/embedding_direct_bulk_lines_seed0/scores/embedding_line_term.parquet
+  embedding_direct_bulk_lines_again: outputs/sl/embedding/embedding_direct_bulk_lines_seed0_again/scores/embedding_line_term.parquet
+  # one pair head, no line term; `_own_expression`: each gene also reads the line's own expression of it
+  head_linear: outputs/sl/embedding/head_linear_seed0/scores/embedding.parquet
+  head_linear_own_expression: outputs/sl/embedding/head_linear_own_expression_seed0/scores/embedding.parquet
+  head_factorization: outputs/sl/embedding/head_factorization_seed0/scores/embedding.parquet
+  head_factorization_own_expression: outputs/sl/embedding/head_factorization_own_expression_seed0/scores/embedding.parquet
+  head_mlp: outputs/sl/embedding/head_mlp_seed0/scores/embedding.parquet
+  head_mlp_own_expression: outputs/sl/embedding/head_mlp_own_expression_seed0/scores/embedding.parquet
+  head_set: outputs/sl/embedding/head_set_seed0/scores/embedding.parquet
+  head_set_own_expression: outputs/sl/embedding/head_set_own_expression_seed0/scores/embedding.parquet
+  head_full: outputs/sl/embedding/head_full_seed0/scores/embedding.parquet
+  head_full_own_expression: outputs/sl/embedding/head_full_own_expression_seed0/scores/embedding.parquet
+top_k: 20
+bootstrap: 1000
+paired_differences:
+  - [embedding_direct_bulk_lines_again, embedding_direct_bulk_lines]
+  - [head_linear_own_expression, head_linear]
+  - [head_factorization, head_linear]
+  - [head_factorization_own_expression, head_linear]
+  - [head_mlp, head_linear]
+  - [head_mlp_own_expression, head_linear]
+  - [head_set, head_linear]
+  - [head_set_own_expression, head_linear]
+  - [head_full, head_linear]
+  - [head_full_own_expression, head_linear]
+  - [embedding_direct_bulk_lines, head_linear]
+  - [head_factorization, head_linear_own_expression]
+  - [head_factorization_own_expression, head_linear_own_expression]
+  - [head_mlp, head_linear_own_expression]
+  - [head_mlp_own_expression, head_linear_own_expression]
+  - [head_set, head_linear_own_expression]
+  - [head_set_own_expression, head_linear_own_expression]
+  - [head_full, head_linear_own_expression]
+  - [head_full_own_expression, head_linear_own_expression]
+  - [embedding_direct_bulk_lines, head_linear_own_expression]
+  - [head_factorization_own_expression, head_factorization]
+  - [head_mlp, head_factorization]
+  - [head_mlp_own_expression, head_factorization]
+  - [head_set, head_factorization]
+  - [head_set_own_expression, head_factorization]
+  - [head_full, head_factorization]
+  - [head_full_own_expression, head_factorization]
+  - [embedding_direct_bulk_lines, head_factorization]
+  - [head_mlp, head_factorization_own_expression]
+  - [head_mlp_own_expression, head_factorization_own_expression]
+  - [head_set, head_factorization_own_expression]
+  - [head_set_own_expression, head_factorization_own_expression]
+  - [head_full, head_factorization_own_expression]
+  - [head_full_own_expression, head_factorization_own_expression]
+  - [embedding_direct_bulk_lines, head_factorization_own_expression]
+  - [head_mlp_own_expression, head_mlp]
+  - [head_set, head_mlp]
+  - [head_set_own_expression, head_mlp]
+  - [head_full, head_mlp]
+  - [head_full_own_expression, head_mlp]
+  - [embedding_direct_bulk_lines, head_mlp]
+  - [head_set, head_mlp_own_expression]
+  - [head_set_own_expression, head_mlp_own_expression]
+  - [head_full, head_mlp_own_expression]
+  - [head_full_own_expression, head_mlp_own_expression]
+  - [embedding_direct_bulk_lines, head_mlp_own_expression]
+  - [head_set_own_expression, head_set]
+  - [head_full, head_set]
+  - [head_full_own_expression, head_set]
+  - [embedding_direct_bulk_lines, head_set]
+  - [head_full, head_set_own_expression]
+  - [head_full_own_expression, head_set_own_expression]
+  - [embedding_direct_bulk_lines, head_set_own_expression]
+  - [head_full_own_expression, head_full]
+  - [embedding_direct_bulk_lines, head_full]
+  - [embedding_direct_bulk_lines, head_full_own_expression]
+scorer_means: {}
+cross_line_ordering: []
+# true: a held-out pair is seen when a bulk-RNA training line holds it too (SL protocol §22)
+bulk_training_lines: true

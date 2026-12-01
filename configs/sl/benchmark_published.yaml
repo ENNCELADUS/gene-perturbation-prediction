@@ -51,3 +51,5 @@ paired_differences:
   - [cross_joint, kebabci_paralog_predicted]
 scorer_means: {}
 cross_line_ordering: [mit4sl, mit4sl_mean_input, cilantro_sl, cilantro_sl_mean_input, mvgcn_isl, mvgcn_isl_mean_input, musl, musl_pooled_input, promptcasl, promptcasl_mean_input, kebabci_paralog_predicted, cross_joint]
+# false: a held-out pair is seen from the 44 single-cell training lines alone (the runs up to 2026-12-01)
+bulk_training_lines: false

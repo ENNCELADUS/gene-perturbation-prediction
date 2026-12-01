@@ -27,7 +27,10 @@ scored too, all pairs only and in sample, by every scorer whose table covers the
 Each derived scorer of ``scorer_means`` is a line's mean over its scorers (e.g. one
 model on the input of several other lines). Each scorer of ``cross_line_ordering``
 gets the share of (SL line, not-SL line) examples of one study and gene pair that it
-orders correctly, on each side (``cross_line_ordering``)."""
+orders correctly, on each side (``cross_line_ordering``). With
+``bulk_training_lines``, the split file's bulk-only lines with a labelled row are
+training lines here too, as in the SL model (SL protocol §22): a held-out pair is seen
+when one of them holds it."""
 
 from __future__ import annotations
 
@@ -224,6 +227,57 @@ NAMES = {
     "pie_all_head": "Backbone head on PIE's terms, every row PIE can edit",
     "pie_all_head_permuted": "Backbone head on PIE's terms of another line, every "
     "row PIE can edit",
+    # the head study and the line-context input study (SL protocol §23): each scorer
+    # is one sl-embedding config, by its file name; `_again` is its second training
+    **{
+        f"{run}{again}": f"Gene-knowledge model, {model}{note}"
+        for run, model in (
+            (
+                "embedding_direct_bulk_lines",
+                "pair head and line term (default of 2026-12-01)",
+            ),
+            *(
+                (f"head_{form}{suffix}", f"{name} head{own}")
+                for form, name in (
+                    ("full", "pair head of four transforms, no line term,"),
+                    ("linear", "linear"),
+                    ("factorization", "factorization"),
+                    ("mlp", "small MLP"),
+                    ("set", "set"),
+                )
+                for suffix, own in (
+                    ("", ""),
+                    ("_own_expression", ", own expression of each gene"),
+                )
+            ),
+            *(
+                (f"{table}_{merge}", f"with the {name} as {layer}")
+                for table, name in (
+                    ("context_text", "Cellosaurus text"),
+                    ("lineage", "lineage"),
+                )
+                for merge, layer in (
+                    ("token", "an added token"),
+                    ("film", "FiLM on the line state"),
+                    ("attention", "a token in the cell attention"),
+                    ("gate", "a gated sum"),
+                    ("head_film", "FiLM on the pair head"),
+                )
+            ),
+            *(
+                (f"{cache}_{merge}", f"with {name}, {layer}")
+                for cache, name in (
+                    ("depmap_mutation", "mutations of each gene"),
+                    ("depmap_copy_number", "copy number of each gene"),
+                )
+                for merge, layer in (
+                    ("add", "added to the line state"),
+                    ("scale", "as a scale of the line state"),
+                )
+            ),
+        )
+        for again, note in (("", ""), ("_again", " (second training)"))
+    },  # fmt: skip
     "measured_own": "Conditional score, measured Perturb-seq profile of the line "
     "(reference)",
     "measured_other": "Conditional score, measured Perturb-seq profile of another "
@@ -269,7 +323,8 @@ def load_config(path: Path) -> dict[str, Any]:
         config,
         {"kind", "seed", "output_root", "task", "labels", "split", "gene_effect",
          "model", "stage_one", "extra_scores", "top_k", "bootstrap",
-         "paired_differences", "scorer_means", "cross_line_ordering"},
+         "paired_differences", "scorer_means", "cross_line_ordering",
+         "bulk_training_lines"},
         "config",
     )  # fmt: skip
     if config["kind"] != "sl_benchmark_baselines":
@@ -317,8 +372,8 @@ def benchmark_rows(
 ) -> tuple[pd.DataFrame, dict[str, int]]:
     """Labelled rows of split lines whose genes every scorer can read: both genes of a
     pair, gene B of an anchor list (its anchor may be a drug). ``extra_train``: lines
-    outside the split's three sides whose rows are training rows (the SL model's
-    bulk-RNA training lines; the harness itself passes none)."""
+    outside the split's three sides whose rows are training rows (the bulk-RNA
+    training lines of SL protocol §22)."""
     side = {m: "train" for m in extra_train}
     side |= {m: s for s in SIDES for m in getattr(split, s)}
     labelled = labels[labels["label"].notna()]
@@ -731,7 +786,14 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
     genes = set(effects.columns)
     if predicted is not None:
         genes &= set(predicted.columns)
-    rows, dropped = benchmark_rows(pd.read_parquet(config["labels"]), split, genes)
+    labels = pd.read_parquet(config["labels"])
+    bulk = []
+    if config["bulk_training_lines"]:
+        from src.experiments.sl.gene_in_line import bulk_only_lines
+
+        labelled = set(labels.loc[labels["label"].notna(), "model_id"])
+        bulk = bulk_only_lines(Path(config["split"]), split, labelled)
+    rows, dropped = benchmark_rows(labels, split, genes, bulk)
     training = rows[rows["split"] == "train"].reset_index(drop=True)
     held = rows[rows["split"].isin(["val", "test"])].reset_index(drop=True)
     tables = {n: pd.read_parquet(p) for n, p in config["extra_scores"].items()}

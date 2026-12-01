@@ -24,6 +24,30 @@ change with the line only through the gene-in-line features. ``p`` holds the
 pair-in-line features (``pair_in_line``; none when the model is built without them):
 what the line holds for the pair, not for each gene alone.
 
+The pair head has one of five forms (``HEADS``; ``head`` above is ``full``):
+
+    linear          w . [V_A + V_B ; V_A * V_B ; combinatorial]
+    factorization   w . [V_A + V_B ; P V_A * P V_B ; combinatorial]
+    mlp             MLP([V_A + V_B ; V_A * V_B ; combinatorial])
+    set             MLP([g(V_A) + g(V_B) ; combinatorial]),  g one layer
+
+Two kinds of input widen what the model reads of a line. Every one enters through a zero
+layer, so the untrained model is the model without it.
+
+A line input ``x(c)`` (a vector of the line, the last value its presence flag) enters in
+``tokens`` by its merge layer (``LINE_MERGES``):
+
+    token       t_0 + T(x)
+    film        (1 + gamma(x)) * h_g(c) + beta(x)
+    attention   T(x) is one more token of the softmax over the line's cells
+    gate        t_0 + sigmoid(G[t_0 ; x]) * T(x)
+    head_film   (1 + gamma(x)) * a + beta(x), a the pair head's first-layer output
+                (linear: its input; factorization: P V_A and P V_B)
+
+A gene input ``x(c, g)`` (a value of the gene in the line) enters the line state the
+gene reads (``GENE_MERGES``): ``add``, ``h_g(c) + E(x)``; ``scale``,
+``h_g(c) * (1 + E(x))``.
+
 ``z`` is the scaled GeneEffect stage one trains on; the pair head reads ``V`` and the
 cell tokens, never ``z``. The cells' weights are normalised over the cells alone, so
 neither their order nor their number changes the output, and a line without cells reads
@@ -34,6 +58,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from typing import NamedTuple
 
 import torch
 from torch import Tensor, nn
@@ -45,6 +70,45 @@ WIDTH = VIABILITY_WIDTH
 
 #: The width of ``pair_in_line``.
 PAIR_WIDTH = 12
+#: The forms of the pair head.
+HEADS = ("full", "linear", "factorization", "mlp", "set")
+#: How a line input enters, and how a gene input enters (the module docstring).
+LINE_MERGES = ("token", "film", "attention", "gate", "head_film")
+GENE_MERGES = ("add", "scale")
+
+
+class Line(NamedTuple):
+    """What the model reads of one line (``GeneLineModel.tokens``), or of a block of
+    lines (one more leading dimension): the ``mean`` token (width,), the ``cells``
+    tokens (k, width) and their ``mask`` (k,); ``scale`` (width,), the FiLM scale of
+    the cells' part of the line state (its shift is in ``mean``); ``head`` (2, n), the
+    FiLM scale minus one and shift of the pair head; ``genes``, each gene input's
+    table of the line (genes + 1, width; the last row is "no gene")."""
+
+    mean: Tensor
+    cells: Tensor | None = None
+    mask: Tensor | None = None
+    scale: Tensor | None = None
+    head: Tensor | None = None
+    genes: Mapping[str, Tensor] | None = None
+
+    def of(self, index: Tensor) -> dict[str, Tensor]:
+        """The gene inputs of the genes at ``index``."""
+        return {n: t[..., index, :].float() for n, t in (self.genes or {}).items()}
+
+    def one(self, i: int) -> Line:
+        """Line ``i`` of a block."""
+        return Line(
+            *(None if t is None else t[i] for t in self[:5]),
+            None if self.genes is None else {n: t[i] for n, t in self.genes.items()},
+        )
+
+    def block(self) -> Line:
+        """A block of this one line."""
+        return Line(
+            *(None if t is None else t[None] for t in self[:5]),
+            None if self.genes is None else {n: t[None] for n, t in self.genes.items()},
+        )
 
 
 def pair_in_line(
@@ -112,11 +176,44 @@ def _zero_last(module: nn.Sequential) -> nn.Sequential:
     return module
 
 
+def _mlp(inputs: int, hidden: int, outputs: int) -> nn.Sequential:
+    """The mean token's form: one hidden layer and a zero last layer."""
+    return _zero_last(
+        nn.Sequential(nn.Linear(inputs, hidden), nn.GELU(), nn.Linear(hidden, outputs))
+    )
+
+
+def _head(form: str, hidden: int) -> nn.Sequential:
+    """The layers of the pair head ``form``, in the order ``GeneLineModel.pair`` calls
+    them."""
+    pair = 2 * WIDTH + 1  # V_A + V_B, V_A * V_B, the combinatorial flag
+    if form == "full":
+        return nn.Sequential(
+            nn.Linear(4 * WIDTH + 1, hidden), nn.GELU(), nn.Linear(hidden, 1)
+        )
+    if form == "mlp":
+        return nn.Sequential(nn.Linear(pair, hidden), nn.GELU(), nn.Linear(hidden, 1))
+    if form == "linear":
+        return nn.Sequential(nn.Linear(pair, 1))
+    if form == "factorization":
+        return nn.Sequential(
+            nn.Linear(WIDTH, hidden, bias=False), nn.Linear(WIDTH + hidden + 1, 1)
+        )
+    if form == "set":
+        return nn.Sequential(
+            nn.Linear(WIDTH, hidden), nn.GELU(),
+            nn.Linear(hidden + 1, hidden), nn.GELU(), nn.Linear(hidden, 1),
+        )  # fmt: skip
+    raise ValueError(f"head: one of {HEADS}, not {form!r}")
+
+
 class GeneLineModel(nn.Module):
     """``sources`` maps a gene source to its vectors (genes x dim, zero where absent)
     and presence (genes,), on the model's gene axis; they are fixed inputs, kept as
-    buffers outside the checkpoint. ``pair_in_line``: the width of the pair-in-line
-    features the line head reads (0 for none)."""
+    buffers outside the checkpoint. ``head``: the form of the pair head (``HEADS``).
+    ``gene_inputs`` and ``line_inputs`` map an input's name to its width and its merge
+    layer (``GENE_MERGES``, ``LINE_MERGES``). ``pair_in_line``: the width of the
+    pair-in-line features the line head reads (0 for none)."""
 
     def __init__(
         self,
@@ -125,6 +222,9 @@ class GeneLineModel(nn.Module):
         cell_dim: int,
         hidden: int,
         head_hidden: int,
+        head: str,
+        gene_inputs: Mapping[str, tuple[int, str]],
+        line_inputs: Mapping[str, tuple[int, str]],
         gene_in_line: Mapping[str, int],
         line_input: str,
         pair_in_line: int,
@@ -132,7 +232,14 @@ class GeneLineModel(nn.Module):
         super().__init__()
         if line_input not in ("model", "genes"):
             raise ValueError(f"line_input: model or genes, not {line_input!r}")
+        for name, (_, merge) in gene_inputs.items():
+            if merge not in GENE_MERGES:
+                raise ValueError(f"{name}: merge one of {GENE_MERGES}, not {merge!r}")
+        for name, (_, merge) in line_inputs.items():
+            if merge not in LINE_MERGES:
+                raise ValueError(f"{name}: merge one of {LINE_MERGES}, not {merge!r}")
         self.line_input = line_input
+        self.head_form = head
         self.source_names = tuple(sources)
         for name, (vectors, present) in sources.items():
             self.register_buffer(f"vectors_{name}", vectors.float(), persistent=False)
@@ -143,18 +250,12 @@ class GeneLineModel(nn.Module):
         )
         # r_g: zero at the start, pulled back to zero by weight decay
         self.deviation = nn.Parameter(torch.zeros(genes, WIDTH))
-        self.mean_token = _zero_last(
-            nn.Sequential(
-                nn.Linear(expression_dim, hidden), nn.GELU(), nn.Linear(hidden, WIDTH)
-            )
-        )
+        self.mean_token = _mlp(expression_dim, hidden, WIDTH)
         self.cell_token = _zero_last(
             nn.Sequential(nn.RMSNorm(cell_dim), nn.Linear(cell_dim, WIDTH))
         )
         self.query = nn.Linear(WIDTH, WIDTH, bias=False)
-        self.head = nn.Sequential(
-            nn.Linear(4 * WIDTH + 1, head_hidden), nn.GELU(), nn.Linear(head_hidden, 1)
-        )
+        self.head = _head(head, head_hidden)
         self.line_head = _zero_last(
             nn.Sequential(
                 nn.Linear(
@@ -168,11 +269,40 @@ class GeneLineModel(nn.Module):
         self.in_line = nn.ModuleDict(
             {name: nn.Linear(width, WIDTH) for name, width in gene_in_line.items()}
         )
+        self.gene_merge = {name: merge for name, (_, merge) in gene_inputs.items()}
+        self.gene_input = nn.ModuleDict(
+            {name: nn.Linear(width, WIDTH) for name, (width, _) in gene_inputs.items()}
+        )
+        for layer in self.gene_input.values():
+            nn.init.zeros_(layer.weight)
+            nn.init.zeros_(layer.bias)
+        # what the head's FiLM scales: the first layer's output; the linear head's input
+        filmed = 2 * WIDTH + 1 if head == "linear" else head_hidden
+        outputs = {"token": WIDTH, "attention": WIDTH, "gate": WIDTH,
+                   "film": 2 * WIDTH, "head_film": 2 * filmed}  # fmt: skip
+        self.line_merge = {name: merge for name, (_, merge) in line_inputs.items()}
+        self.line_token = nn.ModuleDict(
+            {name: _mlp(width, hidden, outputs[merge])
+             for name, (width, merge) in line_inputs.items()}
+        )  # fmt: skip
+        self.line_gate = nn.ModuleDict(
+            {name: nn.Linear(WIDTH + width, WIDTH)
+             for name, (width, merge) in line_inputs.items() if merge == "gate"}
+        )  # fmt: skip
+
+    def head_parameters(self) -> list[nn.Parameter]:
+        """The parameters of the pair head and of the line inputs that enter it: what
+        stage two trains on the frozen stage-one model."""
+        return [
+            *self.head.parameters(),
+            *(p for name, merge in self.line_merge.items() if merge == "head_film"
+              for p in self.line_token[name].parameters()),
+        ]  # fmt: skip
 
     def backbone(self) -> list[nn.Parameter]:
-        """Every parameter but those of the pair head, the line head and the
-        gene-in-line maps: what stage one trains."""
-        heads = {id(p) for p in self.head.parameters()}
+        """Every parameter but those of the pair head (``head_parameters``), the line
+        head and the gene-in-line maps: what stage one trains."""
+        heads = {id(p) for p in self.head_parameters()}
         heads |= {id(p) for p in self.line_parameters()}
         return [p for p in self.parameters() if id(p) not in heads]
 
@@ -202,13 +332,40 @@ class GeneLineModel(nn.Module):
         )
 
     def tokens(
-        self, expression: Tensor, cells: Tensor | None
-    ) -> tuple[Tensor, Tensor | None]:
-        """``expression`` (lines, genes) -> the mean tokens (lines, width); padded
-        ``cells`` (lines, k, cell_dim), when given, -> the cell tokens (lines, k,
-        width)."""
+        self,
+        expression: Tensor,
+        cells: Tensor | None = None,
+        mask: Tensor | None = None,
+        inputs: Mapping[str, Tensor] | None = None,
+    ) -> Line:
+        """A block of lines: ``expression`` (lines, genes), the padded ``cells``
+        (lines, k, cell_dim) with their ``mask``, and each line input of ``inputs``
+        (lines, width), merged by its layer. ``genes`` of the result is not set."""
         mean = self.mean_token(expression)
-        return mean, None if cells is None else self.cell_token(cells.float())
+        if cells is not None:
+            cells = self.cell_token(cells.float())
+        scale = head = None
+        for name, merge in self.line_merge.items():
+            x = inputs[name].float()
+            out = self.line_token[name](x)
+            if merge == "token":
+                mean = mean + out
+            elif merge == "gate":
+                gate = torch.sigmoid(self.line_gate[name](torch.cat([mean, x], dim=-1)))
+                mean = mean + gate * out
+            elif merge == "film":
+                gamma, beta = out.chunk(2, dim=-1)
+                mean = (1 + gamma) * mean + beta
+                scale = 1 + gamma if scale is None else scale * (1 + gamma)
+            elif merge == "attention":
+                token = out.unsqueeze(1)
+                one = torch.ones(len(out), 1, dtype=torch.bool, device=out.device)
+                cells = token if cells is None else torch.cat([cells, token], dim=1)
+                mask = one if mask is None else torch.cat([mask, one], dim=1)
+            else:
+                out = out.view(len(out), 2, -1)
+                head = out if head is None else head + out
+        return Line(mean, cells, mask, scale, head)
 
     def weights(self, u: Tensor, cells: Tensor, mask: Tensor) -> Tensor:
         """Each gene's weights over each line's cells, (lines, genes, k); zero for a
@@ -219,67 +376,109 @@ class GeneLineModel(nn.Module):
         alpha = logits.masked_fill(~safe[:, None, :], -torch.inf).softmax(dim=-1)
         return alpha * some[:, None, None].to(alpha.dtype)
 
+    def _read(self, h: Tensor, x: Mapping[str, Tensor] | None) -> Tensor:
+        """The line state ``h`` (..., width) with the gene inputs ``x`` (each
+        (..., its width)) of the genes that read it."""
+        for name, layer in self.gene_input.items():
+            out = layer(x[name])
+            h = h * (1 + out) if self.gene_merge[name] == "scale" else h + out
+        return h
+
     def embed(
-        self, u: Tensor, mean: Tensor, cells: Tensor | None, mask: Tensor | None
+        self, u: Tensor, line: Line, x: Mapping[str, Tensor] | None = None
     ) -> Tensor:
-        """``V`` (lines, genes, width) of the genes ``u`` in the lines."""
-        h = mean.unsqueeze(1)
-        if cells is not None:
-            h = h + self.weights(u, cells, mask) @ cells
-        return u.unsqueeze(0) * h
+        """``V`` (lines, genes, width) of the genes ``u`` in a block of lines; ``x``:
+        the gene inputs of these genes in these lines (lines, genes, width of each)."""
+        h = line.mean.unsqueeze(1)
+        if line.cells is not None:
+            part = self.weights(u, line.cells, line.mask) @ line.cells
+            h = h + (part if line.scale is None else part * line.scale.unsqueeze(1))
+        return u.unsqueeze(0) * self._read(h, x)
 
     def dependency(
-        self, u: Tensor, mean: Tensor, cells: Tensor | None, mask: Tensor | None
+        self, u: Tensor, line: Line, x: Mapping[str, Tensor] | None = None
     ) -> Tensor:
         """``z`` (lines, genes)."""
-        return self.embed(u, mean, cells, mask).sum(-1)
+        return self.embed(u, line, x).sum(-1)
+
+    def gene_pair(
+        self,
+        u_a: Tensor,
+        u_b: Tensor,
+        line: Line,
+        x_a: Mapping[str, Tensor] | None = None,
+        x_b: Mapping[str, Tensor] | None = None,
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        """``V_A``, ``V_B`` and the cell term (each (rows, width)) of rows (A, B) of
+        one ``line``: ``u_a``, ``u_b`` (rows, width) and the two genes' gene inputs. A
+        zero ``u_a`` gives a zero ``V_A``; without cells the cell term is 0."""
+        h_a = h_b = line.mean.unsqueeze(0)
+        cell = torch.zeros_like(u_a)
+        cells, mask = line.cells, line.mask
+        if cells is not None and bool(mask.any()):
+            scale = 1.0 if line.scale is None else line.scale
+            alpha_a = self.weights(u_a, cells[None], mask[None])[0]  # (rows, k)
+            alpha_b = self.weights(u_b, cells[None], mask[None])[0]
+            h_a, h_b = h_a + (alpha_a @ cells) * scale, h_b + (alpha_b @ cells) * scale
+            # alpha_A alpha_B normalised over the cells: the query is linear, so it
+            # is the softmax of the summed logits (the product itself can underflow
+            # to 0 / 0 when the two genes' weights sit on different cells)
+            both = self.weights(u_a + u_b, cells[None], mask[None])[0]
+            cell = u_a * u_b * (both @ cells.square())
+        return u_a * self._read(h_a, x_a), u_b * self._read(h_b, x_b), cell
 
     def features(
         self,
         u_a: Tensor,
         u_b: Tensor,
         combinatorial: Tensor,
-        mean: Tensor,
-        cells: Tensor | None,
-        mask: Tensor | None,
+        line: Line,
+        x_a: Mapping[str, Tensor] | None = None,
+        x_b: Mapping[str, Tensor] | None = None,
     ) -> Tensor:
-        """The pair features ``phi`` (rows, 4 * width + 1) of rows (A, B) of one
-        line: ``u_a``, ``u_b`` (rows, width), ``combinatorial`` (rows,), the line's
-        ``mean`` token (width,), its ``cells`` (k, width) and their ``mask`` (k,).
-        The same for (A, B) and (B, A); a zero ``u_a`` leaves gene B's embedding
-        alone; without cells the cell term is 0."""
-        h_a = h_b = mean.unsqueeze(0)
-        cell = torch.zeros_like(u_a)
-        if cells is not None and bool(mask.any()):
-            alpha_a = self.weights(u_a, cells[None], mask[None])[0]  # (rows, k)
-            alpha_b = self.weights(u_b, cells[None], mask[None])[0]
-            h_a, h_b = h_a + alpha_a @ cells, h_b + alpha_b @ cells
-            # alpha_A alpha_B normalised over the cells: the query is linear, so it
-            # is the softmax of the summed logits (the product itself can underflow
-            # to 0 / 0 when the two genes' weights sit on different cells)
-            both = self.weights(u_a + u_b, cells[None], mask[None])[0]
-            cell = u_a * u_b * (both @ cells.square())
-        v_a, v_b = u_a * h_a, u_b * h_b
-        phi = torch.cat(
+        """``phi`` (rows, 4 * width + 1) of rows (A, B) of one line, the input of the
+        ``full`` pair head and of the line head: ``gene_pair`` and the
+        ``combinatorial`` flag (rows,). The same for (A, B) and (B, A)."""
+        v_a, v_b, cell = self.gene_pair(u_a, u_b, line, x_a, x_b)
+        return torch.cat(
             [v_a + v_b, (v_a - v_b).abs(), v_a * v_b, cell,
              combinatorial.unsqueeze(-1).to(v_a.dtype)],
             dim=-1,
         )  # fmt: skip
-        return phi
 
     def pair(
         self,
         u_a: Tensor,
         u_b: Tensor,
         combinatorial: Tensor,
-        mean: Tensor,
-        cells: Tensor | None,
-        mask: Tensor | None,
+        line: Line,
+        x_a: Mapping[str, Tensor] | None = None,
+        x_b: Mapping[str, Tensor] | None = None,
     ) -> Tensor:
-        """SL logits (rows,) of rows (A, B) of one line: the pair head on
-        ``features``."""
-        phi = self.features(u_a, u_b, combinatorial, mean, cells, mask)
-        return self.head(phi).squeeze(-1)
+        """SL logits (rows,) of rows (A, B) of one line: the pair head, in its form,
+        on ``gene_pair``. The same for (A, B) and (B, A)."""
+        v_a, v_b, cell = self.gene_pair(u_a, u_b, line, x_a, x_b)
+        flag = combinatorial.unsqueeze(-1).to(v_a.dtype)
+        f, form = self.head, self.head_form
+
+        def film(t: Tensor) -> Tensor:
+            return t if line.head is None else t * (1 + line.head[0]) + line.head[1]
+
+        if form == "factorization":
+            product = film(f[0](v_a)) * film(f[0](v_b))
+            return f[1](torch.cat([v_a + v_b, product, flag], dim=-1)).squeeze(-1)
+        if form == "set":
+            both = f[1](f[0](v_a)) + f[1](f[0](v_b))
+            hidden = film(f[2](torch.cat([both, flag], dim=-1)))
+            return f[4](f[3](hidden)).squeeze(-1)
+        parts = [v_a + v_b, v_a * v_b, flag]
+        if form == "full":
+            parts[1:1] = [(v_a - v_b).abs()]
+            parts[3:3] = [cell]
+        phi = torch.cat(parts, dim=-1)
+        if form == "linear":
+            return f[0](film(phi)).squeeze(-1)
+        return f[2](f[1](film(f[0](phi)))).squeeze(-1)
 
     def line_term(
         self,
@@ -289,22 +488,22 @@ class GeneLineModel(nn.Module):
         in_line_a: Mapping[str, Tensor],
         in_line_b: Mapping[str, Tensor],
         pair: Tensor,
-        mean: Tensor,
-        cells: Tensor | None,
-        mask: Tensor | None,
+        line: Line,
+        x_a: Mapping[str, Tensor] | None = None,
+        x_b: Mapping[str, Tensor] | None = None,
     ) -> Tensor:
         """The line term (rows,) of rows (A, B) of one line. ``u_a``, ``u_b`` are rows
         of ``line_vectors``. ``in_line_a[name]`` (rows, width of ``name``) holds the
         gene-in-line features of gene A; ``pair`` (rows, the model's pair-in-line
         width; zero columns without them) holds the pair-in-line features; the other
         arguments are those of ``features``. The ``genes`` input does not read
-        ``mean``, ``cells`` and ``mask``. The same for (A, B) and (B, A)."""
+        ``line``. The same for (A, B) and (B, A)."""
         e_a, e_b = torch.zeros_like(u_a), torch.zeros_like(u_b)
         for name, project in self.in_line.items():
             e_a = e_a + project(in_line_a[name])
             e_b = e_b + project(in_line_b[name])
         if self.line_input == "model":
-            phi = self.features(u_a, u_b, combinatorial, mean, cells, mask)
+            phi = self.features(u_a, u_b, combinatorial, line, x_a, x_b)
         else:
             phi = torch.cat(
                 [u_a + u_b, (u_a - u_b).abs(), u_a * u_b,

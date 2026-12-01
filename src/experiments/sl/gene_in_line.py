@@ -11,6 +11,16 @@ rows for a line without the source; a percentile is fitted on the SL training li
 These CPU steps also write the bulk-only lines of the split file with a labelled row
 (``bulk_only_lines``): such a line has no cell file, so its wide expression is its
 DepMap bulk RNA, mapped gene by gene onto the pseudo-bulk (``wide_profiles``).
+``depmap_mutation`` and ``depmap_copy_number`` write every line of the split file,
+single-cell or bulk-only: as a gene input of the model (``model.gene_inputs`` of an
+``sl_embedding`` config) a cache is also read for stage one's fit lines.
+
+The ``line_*`` steps write the line inputs of the model (``model.line_inputs``), one
+table for each: ``<out>/line_inputs/<name>.parquet`` (ModelID x values, every line the
+source holds) and ``<name>.json`` (its lines, columns and the SL lines it covers).
+``line_context_text``: the Cellosaurus text vector of the ladder's ``context_text``
+cache. ``line_lineage``: one 0/1 column for each OncotreeLineage of DepMap's
+``Model.csv``. The model fits the scale and the components on its own fit lines.
 
 Each cache is ``<out>/<step>/genes.json`` (the gene axis: the sorted genes of the label
 table) and ``<out>/<step>/<ModelID>.npy`` (genes x width, float16, a NaN row where the
@@ -47,6 +57,8 @@ STEPS: Final[tuple[str, ...]] = (
     "partner_low",
     "depmap_mutation",
     "depmap_copy_number",
+    "line_context_text",
+    "line_lineage",
 )
 # the columns of ``knowledge_features`` that each buffer cache holds
 BUFFER_COLUMNS: Final[dict[str, list[int]]] = {
@@ -73,6 +85,7 @@ def load_config(path: Path) -> dict[str, Any]:
             "linear_model",
             "bulk_expression",
             "depmap",
+            "model",
         },
         "config",
     )
@@ -421,6 +434,59 @@ def depmap_copy_number(
     write_cache(Path(config["out"]) / "depmap_copy_number", genes, lines, values, 2)
 
 
+def write_line_table(config: Mapping[str, Any], name: str, frame: pd.DataFrame) -> None:
+    """The line input ``name`` (ModelID x values) and its report: the lines and
+    columns it holds, and the lines with a labelled row that it covers on each side
+    of the SL split (training: the split's training lines and its bulk-only lines)."""
+    split = split_of(config)
+    _, labelled = axis_and_lines(config)
+    labels = pd.read_parquet(config["labels"], columns=["model_id", "label"])
+    bulk = bulk_only_lines(
+        Path(config["split"]),
+        split,
+        set(labels.loc[labels["label"].notna(), "model_id"]),
+    )
+    sides = {
+        "train": [m for m in labelled if m in set(split.train)] + bulk,
+        "val": [m for m in labelled if m in set(split.val)],
+        "test": [m for m in labelled if m in set(split.test)],
+    }
+    frame = frame.astype(np.float32)
+    frame.index = frame.index.astype(str)
+    frame.columns = frame.columns.astype(str)
+    out = Path(config["out"]) / "line_inputs"
+    out.mkdir(parents=True, exist_ok=True)
+    frame.to_parquet(out / f"{name}.parquet")
+    write_json(
+        out / f"{name}.json",
+        {"lines": len(frame), "columns": frame.shape[1],
+         "sl_lines": {s: len(members) for s, members in sides.items()},
+         "sl_lines_with_source": {
+             s: sum(m in frame.index for m in members) for s, members in sides.items()
+         }},
+    )  # fmt: skip
+
+
+def line_context_text(config: Mapping[str, Any]) -> None:
+    """The Cellosaurus text vector of every line of the ladder's ``context_text``
+    cache (keyed by ModelID)."""
+    from src.data.gene_sources import read_pie_dense
+
+    table = read_pie_dense(Path(config["ladder"]) / "context_text")
+    vectors = np.asarray(table.vectors, dtype=np.float32)
+    columns = [f"text_{i}" for i in range(vectors.shape[1])]
+    write_line_table(
+        config, "context_text", pd.DataFrame(vectors, index=table.keys, columns=columns)
+    )
+
+
+def line_lineage(config: Mapping[str, Any]) -> None:
+    """One 0/1 column for each OncotreeLineage of ``Model.csv``; a model without a
+    lineage has no row."""
+    lineage = pd.read_csv(config["model"], index_col="ModelID")["OncotreeLineage"]
+    write_line_table(config, "lineage", pd.get_dummies(lineage.dropna()))
+
+
 def tx1_gene(
     config: Mapping[str, Any],
     genes: Sequence[str],
@@ -595,6 +661,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             set(labels.loc[labels["label"].notna(), "model_id"]),
         ),
     ]
+    # every line of the split file: the DepMap caches are gene inputs of the model,
+    # which reads them for stage one's fit lines too
+    from src.data.extra_lines import load_bulk_lines
+
+    split = split_of(config)
+    extra = load_bulk_lines(Path(config["split"]), split)
+    whole = sorted({*split.all_model_ids, *extra.labelled, *extra.unlabelled})
     steps = {
         "tx1_gene": lambda: tx1_gene(config, genes, lines, args.shard),
         "pie_change": lambda: pie_change(config, genes, lines),
@@ -604,8 +677,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             step: lambda step=step: buffer_cache(config, genes, every, step)
             for step in BUFFER_COLUMNS
         },
-        "depmap_mutation": lambda: depmap_mutation(config, genes, every),
-        "depmap_copy_number": lambda: depmap_copy_number(config, genes, every),
+        "depmap_mutation": lambda: depmap_mutation(config, genes, whole),
+        "depmap_copy_number": lambda: depmap_copy_number(config, genes, whole),
+        "line_context_text": lambda: line_context_text(config),
+        "line_lineage": lambda: line_lineage(config),
     }
     steps[args.steps]()
     log.info("%s: done", args.steps)

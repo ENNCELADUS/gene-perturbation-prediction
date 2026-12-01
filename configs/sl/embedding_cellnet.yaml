@@ -23,7 +23,7 @@ gene_sources:
 # the cache of each cell's frozen embedding: CellNet (hpc/cellnet/embed_lines.py)
 cell_embeddings: data/cellnet_basal_embeddings/v1
 top_k: 20
-model: {hidden: 256, head_hidden: 64}
+model: {hidden: 256, head_hidden: 64, head: full, gene_inputs: {}, line_inputs: {}}
 # cells of a line at one training step, and the rate at which a line reads its mean token alone
 cells: {per_step: 256, dropout: 0.25}
 stage_one:

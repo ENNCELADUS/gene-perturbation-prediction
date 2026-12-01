@@ -152,3 +152,5 @@ paired_differences:
   - [cross_genes_input, kebabci_paralog_predicted]
   - [cross_wide, kebabci_paralog_predicted]
   - [cross_depmap_dna, kebabci_paralog_predicted]
+# false: a held-out pair is seen from the 44 single-cell training lines alone (the runs up to 2026-12-01)
+bulk_training_lines: false
