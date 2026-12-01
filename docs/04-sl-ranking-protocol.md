@@ -1122,3 +1122,28 @@ between two unseen lines?
   in unseen lines is not shown. The replicate ceiling inside Harle 2025 (run `target_options_seed0_v3`) is 0.695 on
   all lines, 0.602 on validation lines and 0.709 on test lines (mean of two replicates against the third 0.724);
   inside that study the four rows reach 0.37 to 0.48 / 0.47 to 0.57.
+
+## 22. Default training lines, lines without GeneEffect and the line-context input study (2026-12-01)
+
+[Design](specs/2026-12-01-line-context-inputs-design.md). No run of this section has finished.
+
+- **Default training lines.** By the user's decision of 2026-12-01, the bulk-RNA training lines of §21 are training
+  lines of stage two in every new config (`bulk_training_lines: true`; 80 lines with a two-class genetic screen).
+  The default model is `configs/sl/embedding_direct_bulk_lines.yaml`: the model of §19 with these lines and four
+  other-line controls. The configs of the finished runs keep their value. Open, in the design (§6): the harness
+  still counts a pair as seen from the split's 44 training lines, and the published baselines trained on those
+  lines' labels.
+- **Lines without GeneEffect.** The SL split holds 16 single-cell lines with SL labels and no DepMap GeneEffect (6
+  training, 5 validation, 5 test); every harness run scores them as the group `without_geneeffect`. The model reads
+  no SL line's GeneEffect (§18), so the group is a different set of lines, not a different input. Recall in the top
+  10%, validation / test, harness run `benchmark_context_rows_seed0_select`: the model with Tx1-3B cell tokens and
+  the PIE change in the line term 0.406 / 0.445 (0.616 / 0.527 in the lines with GeneEffect); the wide row with the
+  bulk-RNA training lines 0.416 / 0.496 (0.601 / 0.512); a random score 0.083 / 0.097 (0.110 / 0.136). PromptCASL,
+  from the harness run of the published baselines: 0.369 / 0.406 (0.535 / 0.466). Five lines on each side; three of
+  the ten are non-cancer lines and two are HeLa lines.
+- **The line-context input study.** The model reads no text about the line. The design compares its inputs with
+  PIE's, lists the data of the line that it does not read (context text, lineage, DNA signatures, protein
+  abundance, promoter methylation, RPPA, metabolites, miRNA, histone marks; mutations and copy number have one
+  finished row, §20) and fixes the rows: the default model, trained two times for the noise of one training, then
+  one input for each row, with three controls scored from the finished weights (the new input absent, the new input
+  of another line, the new input of another line of the same lineage).

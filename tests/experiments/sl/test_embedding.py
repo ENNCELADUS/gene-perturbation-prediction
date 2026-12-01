@@ -655,7 +655,9 @@ def test_the_study_configs_differ_only_where_the_plan_says():
         # four other-line controls: the reference of the cross-line study (§20)
         "embedding_direct_mean_token": {("cell_embeddings",): None,
                                         ("eval", "other_lines"): 4},
-        "embedding_direct_pie_change": {("line_term", "gene_in_line"): {
+        # four other-line controls since the selection rule of §8 (2026-11-26)
+        "embedding_direct_pie_change": {("eval", "other_lines"): 4,
+                                        ("line_term", "gene_in_line"): {
             "pie_change": "data/sl_gene_in_line/v1/pie_change"}},
         "embedding_direct_tx1_gene": {("line_term", "gene_in_line"): {
             "tx1_gene": "data/sl_gene_in_line/v1/tx1_gene"}},
@@ -769,6 +771,15 @@ def test_the_context_rows_change_one_thing_from_the_wide_row():
             target = target[key]
         target[keys[-1]] = value
         assert embedding.load_config(Path(f"configs/sl/{name}.yaml")) == expected, name
+
+
+def test_the_default_model_is_the_direct_model_with_the_bulk_training_lines():
+    """SL protocol §22: the bulk-RNA lines are training lines by default."""
+    expected = embedding.load_config(Path("configs/sl/embedding_direct.yaml"))
+    expected["bulk_training_lines"] = True
+    expected["eval"]["other_lines"] = 4
+    default = Path("configs/sl/embedding_direct_bulk_lines.yaml")
+    assert embedding.load_config(default) == expected
 
 
 def test_the_harness_names_every_table_of_the_context_rows():

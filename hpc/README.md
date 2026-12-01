@@ -563,6 +563,14 @@ done
 hpc/run.sh sl-baselines configs/sl/benchmark_context_rows.yaml --run-id benchmark_context_rows_seed0
 ```
 
+Since 2026-12-01 the bulk-RNA training lines are default (SL protocol §22). The default model is the model of
+§19 with these lines; its run needs the Tx1-3B cell cache and no gene-in-line cache:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 setsid nohup hpc/run.sh sl-embedding configs/sl/embedding_direct_bulk_lines.yaml \
+  --run-id embedding_direct_bulk_lines_seed0 > outputs/launches/embedding_direct_bulk_lines_seed0.log 2>&1 < /dev/null &
+```
+
 Since 2026-11-26 the phase of stage two follows the selection rule of SL protocol §8 (line specificity within one
 standard error of the best validation recall). The eleven runs that `benchmark_context_rows.yaml` reads were
 trained again under it, as `<config>_seed0_select`, three or two runs on each GPU:
