@@ -36,3 +36,15 @@ depmap:
   damaging: data/sl_dependency_v0/raw/depmap/OmicsSomaticMutationsMatrixDamaging.csv
   hotspot: data/sl_dependency_v0/raw/depmap/OmicsSomaticMutationsMatrixHotspot.csv
   copy_number: data/sl_dependency_v0/raw/depmap/PortalOmicsCNGeneLog2.csv
+# The context files of the line (docs/data/depmap-context.md; fetched through the Mac on 2026-12-01): five line tables
+# (the steps line_dna_signatures, line_rppa, line_metabolites, line_mirna, line_histone) and two caches of one value for
+# each gene (protein_abundance, promoter_methylation). protein_accessions: the UniProt accession of each gene symbol.
+context:
+  signatures: data/sl_dependency_v0/raw/depmap_context/OmicsSignatures_24Q4.csv
+  proteins: data/sl_dependency_v0/raw/depmap_context/ProCan-DepMapSanger_protein_matrix_8498_averaged.txt
+  protein_accessions: data/geneeffect_joint/v2/ladder/gene_sources/protein/esmc_600m.npz
+  methylation: data/sl_dependency_v0/raw/depmap_context/CCLE_RRBS_TSS1kb_20181022.txt.gz
+  rppa: data/sl_dependency_v0/raw/depmap_context/CCLE_RPPA_20181003.csv
+  metabolites: data/sl_dependency_v0/raw/depmap_context/CCLE_metabolomics_20190502.csv
+  mirna: data/sl_dependency_v0/raw/depmap_context/CCLE_miRNA_20181103.gct
+  histone: data/sl_dependency_v0/raw/depmap_context/CCLE_GlobalChromatinProfiling_20181130.csv

@@ -20,7 +20,17 @@ table for each: ``<out>/line_inputs/<name>.parquet`` (ModelID x values, every li
 source holds) and ``<name>.json`` (its lines, columns and the SL lines it covers).
 ``line_context_text``: the Cellosaurus text vector of the ladder's ``context_text``
 cache. ``line_lineage``: one 0/1 column for each OncotreeLineage of DepMap's
-``Model.csv``. The model fits the scale and the components on its own fit lines.
+``Model.csv``. The five tables of the ``context`` files (docs/data/depmap-context.md):
+``line_dna_signatures`` (DepMap's global DNA signatures), ``line_rppa``,
+``line_metabolites``, ``line_mirna`` (``log2(1 + count)``) and ``line_histone`` (CCLE
+2019; a CCLE name is mapped to its ModelID through ``Model.csv``). The model fits the
+scale and the components on its own fit lines.
+
+Two more caches of the ``context`` files, for every line of the split file:
+``protein_abundance`` (the Sanger DIA protein matrix; a UniProt accession is mapped to
+the gene symbol of the protein source) and ``promoter_methylation`` (CCLE RRBS; the
+mean over a gene's 1 kb windows at its transcription start sites). Their
+``report.json`` also holds the labelled SL lines they cover.
 
 Each cache is ``<out>/<step>/genes.json`` (the gene axis: the sorted genes of the label
 table) and ``<out>/<step>/<ModelID>.npy`` (genes x width, float16, a NaN row where the
@@ -59,6 +69,13 @@ STEPS: Final[tuple[str, ...]] = (
     "depmap_copy_number",
     "line_context_text",
     "line_lineage",
+    "line_dna_signatures",
+    "line_rppa",
+    "line_metabolites",
+    "line_mirna",
+    "line_histone",
+    "protein_abundance",
+    "promoter_methylation",
 )
 # the columns of ``knowledge_features`` that each buffer cache holds
 BUFFER_COLUMNS: Final[dict[str, list[int]]] = {
@@ -86,6 +103,7 @@ def load_config(path: Path) -> dict[str, Any]:
             "bulk_expression",
             "depmap",
             "model",
+            "context",
         },
         "config",
     )
@@ -98,6 +116,12 @@ def load_config(path: Path) -> dict[str, Any]:
     )
     require_keys(config["pie"], {"root", "components", "sample"}, "pie")
     require_keys(config["depmap"], {"damaging", "hotspot", "copy_number"}, "depmap")
+    require_keys(
+        config["context"],
+        {"signatures", "proteins", "protein_accessions", "methylation", "rppa",
+         "metabolites", "mirna", "histone"},
+        "context",
+    )  # fmt: skip
     return config
 
 
@@ -434,10 +458,10 @@ def depmap_copy_number(
     write_cache(Path(config["out"]) / "depmap_copy_number", genes, lines, values, 2)
 
 
-def write_line_table(config: Mapping[str, Any], name: str, frame: pd.DataFrame) -> None:
-    """The line input ``name`` (ModelID x values) and its report: the lines and
-    columns it holds, and the lines with a labelled row that it covers on each side
-    of the SL split (training: the split's training lines and its bulk-only lines)."""
+def sl_coverage(config: Mapping[str, Any], held: Any) -> dict[str, dict[str, int]]:
+    """The lines with a labelled row on each side of the SL split (training: the
+    split's training lines and its bulk-only lines), and those of them in ``held``
+    (the lines a source holds)."""
     split = split_of(config)
     _, labelled = axis_and_lines(config)
     labels = pd.read_parquet(config["labels"], columns=["model_id", "label"])
@@ -451,6 +475,17 @@ def write_line_table(config: Mapping[str, Any], name: str, frame: pd.DataFrame) 
         "val": [m for m in labelled if m in set(split.val)],
         "test": [m for m in labelled if m in set(split.test)],
     }
+    return {
+        "sl_lines": {s: len(members) for s, members in sides.items()},
+        "sl_lines_with_source": {
+            s: sum(m in held for m in members) for s, members in sides.items()
+        },
+    }
+
+
+def write_line_table(config: Mapping[str, Any], name: str, frame: pd.DataFrame) -> None:
+    """The line input ``name`` (ModelID x values) and its report: the lines and
+    columns it holds, and the labelled SL lines it covers (``sl_coverage``)."""
     frame = frame.astype(np.float32)
     frame.index = frame.index.astype(str)
     frame.columns = frame.columns.astype(str)
@@ -459,12 +494,113 @@ def write_line_table(config: Mapping[str, Any], name: str, frame: pd.DataFrame) 
     frame.to_parquet(out / f"{name}.parquet")
     write_json(
         out / f"{name}.json",
-        {"lines": len(frame), "columns": frame.shape[1],
-         "sl_lines": {s: len(members) for s, members in sides.items()},
-         "sl_lines_with_source": {
-             s: sum(m in frame.index for m in members) for s, members in sides.items()
-         }},
+        {"lines": len(frame), "columns": frame.shape[1]}
+        | sl_coverage(config, set(frame.index)),
+    )
+
+
+def by_model(frame: pd.DataFrame, models: Path, column: str | None) -> pd.DataFrame:
+    """``frame`` (lines x values) with its index as ModelID: through ``column`` of
+    ``Model.csv`` (``None``: the index is the ModelID already). A key without one
+    ModelID (none, or two models with that value) is dropped, and so is a ModelID
+    that two keys give."""
+    if column is not None:
+        table = pd.read_csv(models, usecols=["ModelID", column]).dropna()
+        table = table.drop_duplicates(column, keep=False)
+        frame = frame.rename(index=dict(zip(table[column], table["ModelID"])))
+    frame = frame[frame.index.astype(str).str.startswith("ACH-")]
+    return frame[~frame.index.duplicated(keep=False)]
+
+
+def context_tables(config: Mapping[str, Any]) -> dict[str, Any]:
+    """Each line table of the ``context`` files, as a function that reads it (ModelID
+    x values)."""
+    paths, models = config["context"], Path(config["model"])
+
+    def mirna() -> pd.DataFrame:
+        # GCT 1.2: two lines before the header; rows are miRNAs, columns CCLE names
+        table = pd.read_csv(paths["mirna"], sep="\t", skiprows=2, index_col=1)
+        return by_model(np.log2(1.0 + table.drop(columns="Name").T), models, "CCLEName")
+
+    return {
+        "dna_signatures": lambda: by_model(
+            pd.read_csv(paths["signatures"], index_col=0), models, None
+        ),
+        "rppa": lambda: by_model(
+            pd.read_csv(paths["rppa"], index_col=0), models, "CCLEName"
+        ),
+        # the CCLE name, not the DepMap_ID column: one ID there is another line's alias
+        "metabolites": lambda: by_model(
+            pd.read_csv(paths["metabolites"], index_col=0).drop(columns="DepMap_ID"),
+            models,
+            "CCLEName",
+        ),
+        "mirna": mirna,
+        "histone": lambda: by_model(
+            pd.read_csv(paths["histone"], index_col=1).drop(columns="CellLineName"),
+            models,
+            None,
+        ),
+    }
+
+
+def gene_table_cache(
+    config: Mapping[str, Any],
+    name: str,
+    table: pd.DataFrame,
+    genes: Sequence[str],
+    lines: Sequence[str],
+) -> None:
+    """The cache ``name`` of one value for each gene: ``table`` is ModelID x gene
+    symbol."""
+    symbols = list(table.columns)
+    values = {
+        m: on_axis(table.loc[m].to_numpy(np.float32)[:, None], symbols, genes)
+        for m in lines
+        if m in table.index
+    }
+    write_cache(
+        Path(config["out"]) / name, genes, lines, values, 1,
+        sl_coverage(config, set(values)),
     )  # fmt: skip
+
+
+def protein_abundance(
+    config: Mapping[str, Any], genes: Sequence[str], lines: Sequence[str]
+) -> None:
+    """The Sanger DIA protein level of each gene (Goncalves 2022, averaged matrix):
+    a row ``SIDM;name`` is a line by its Sanger model ID, a column
+    ``accession;entry name`` is a gene by its UniProt accession in the protein
+    source (``context.protein_accessions``); the first column of a gene is used."""
+    paths = config["context"]
+    table = pd.read_csv(paths["proteins"], sep="\t", index_col=0)
+    table.index = table.index.str.split(";").str[0]
+    with np.load(paths["protein_accessions"], allow_pickle=False) as payload:
+        symbol = dict(zip(payload["accessions"].tolist(), payload["symbols"].tolist()))
+    table.columns = [symbol.get(c.split(";")[0]) for c in table.columns]
+    table = table.loc[:, table.columns.notna()]
+    table = by_model(table, Path(config["model"]), "SangerModelID")
+    gene_table_cache(config, "protein_abundance", table, genes, lines)
+
+
+def promoter_methylation(
+    config: Mapping[str, Any], genes: Sequence[str], lines: Sequence[str]
+) -> None:
+    """The promoter methylation of each gene (CCLE RRBS, 1 kb windows at the
+    transcription start sites): the mean of the gene's windows that have a value in
+    the line. A row ``GENE_chromosome_start_end`` is a window; a column is a line by
+    its CCLE name."""
+    table = pd.read_csv(
+        config["context"]["methylation"],
+        sep="\t",
+        index_col=0,
+        na_values=["NaN", "NA"],
+        skipinitialspace=True,
+    ).drop(columns=["CpG_sites_hg19", "avg_coverage"])
+    gene = table.index.str.rsplit("_", n=3).str[0]
+    table = table.astype(np.float32).groupby(gene).mean().T
+    table = by_model(table, Path(config["model"]), "CCLEName")
+    gene_table_cache(config, "promoter_methylation", table, genes, lines)
 
 
 def line_context_text(config: Mapping[str, Any]) -> None:
@@ -681,6 +817,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         "depmap_copy_number": lambda: depmap_copy_number(config, genes, whole),
         "line_context_text": lambda: line_context_text(config),
         "line_lineage": lambda: line_lineage(config),
+        **{
+            f"line_{name}": lambda name=name, read=read: write_line_table(
+                config, name, read()
+            )
+            for name, read in context_tables(config).items()
+        },
+        "protein_abundance": lambda: protein_abundance(config, genes, whole),
+        "promoter_methylation": lambda: promoter_methylation(config, genes, whole),
     }
     steps[args.steps]()
     log.info("%s: done", args.steps)

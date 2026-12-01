@@ -496,3 +496,104 @@ def test_the_line_tables_hold_every_line_of_the_source_and_report_the_sl_lines(
     assert vectors.shape == (2, 4) and vectors.loc[test].tolist() == [0, 1, 2, 3]
     report = json.loads((out / "context_text.json").read_text())
     assert report["sl_lines_with_source"] == {"train": 0, "val": 0, "test": 1}
+
+
+def context_world(tmp_path):
+    """Tiny files in the forms of the context sources and a config that reads them:
+    the SL split's first training, validation and test lines, each with a label."""
+    import json
+    from pathlib import Path
+
+    split_path = Path("configs/benchmarks/cell_line_sl_split.json")
+    payload = json.loads(split_path.read_text())
+    train, val, test = payload["train"][0], payload["val"][0], payload["test"][0]
+    pd.DataFrame(
+        {"model_id": [train, val, test], "gene_a": "ATM", "gene_b": "TP53",
+         "label": [1.0, 0.0, 1.0]}
+    ).to_parquet(tmp_path / "labels.parquet")  # fmt: skip
+    pd.DataFrame(
+        {"ModelID": [train, val, test, "ACH-twin"],
+         "CCLEName": ["A_LUNG", "B_SKIN", "C_LUNG", "D_LUNG"],
+         "SangerModelID": ["SIDM1", "SIDM2", "SIDM9", "SIDM9"]}
+    ).to_csv(tmp_path / "Model.csv", index=False)  # fmt: skip
+    files = {
+        "signatures": f",MSIScore,WGD\n{train},3.5,1.0\n{val},,0.0\n",
+        "rppa": ",AKT,AKT_pS473\nA_LUNG, 0.5,-1.0\nUNKNOWN_LUNG, 9.0, 9.0\n",
+        "metabolites": "CCLE_ID,DepMap_ID,lactate\nB_SKIN,ACH-wrong,6.0\n",
+        "mirna": "#1.2\t\n2\t2\t\nName\tDescription\tA_LUNG\tC_LUNG\n"
+        "n1\thsa-let-7a\t     3.00000\t     0.00000\n"
+        "n2\thsa-let-7b\t     1.0\t     7.0\n",
+        "histone": "CellLineName,BroadID,H3K4me1\n"
+        f"A_LUNG,{train},0.25\nB_SKIN,{val},NA\n",
+        # SIDM9 is the Sanger ID of two models: its row has no ModelID
+        "proteins": "Project_Identifier\tP1;ATM_HUMAN\tP2;P53_HUMAN\tP9;OTHER_HUMAN\n"
+        "SIDM1;a\t7.5\t\t1.0\nSIDM9;c\t2.0\t2.0\t2.0\n",
+        "methylation": "locus_id\tCpG_sites_hg19\tavg_coverage\tA_LUNG\tB_SKIN\n"
+        "ATM_11_100_1100\t11:5\t  9.00\t0.20000\t    NaN\n"
+        "ATM_11_300_1300\t11:6\t  8.00\t0.60000\t     NA\n"
+        "TP53_17_10_1010\t17:7\t  7.00\t    NaN\t0.50000\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+    np.savez(
+        tmp_path / "accessions.npz",
+        symbols=np.array(["ATM", "TP53"]),
+        accessions=np.array(["P1", "P2"]),
+    )
+    context = {name: str(tmp_path / name) for name in files}
+    context["protein_accessions"] = str(tmp_path / "accessions.npz")
+    config = {
+        "labels": str(tmp_path / "labels.parquet"),
+        "split": str(split_path),
+        "out": str(tmp_path / "out"),
+        "model": str(tmp_path / "Model.csv"),
+        "context": context,
+    }
+    return config, (train, val, test)
+
+
+def test_the_context_tables_are_keyed_by_model_id(tmp_path):
+    config, (train, val, test) = context_world(tmp_path)
+    tables = {
+        name: read() for name, read in gene_in_line.context_tables(config).items()
+    }
+    assert set(tables) == {"dna_signatures", "rppa", "metabolites", "mirna", "histone"}
+    assert list(tables["dna_signatures"].index) == [train, val]
+    assert np.isnan(tables["dna_signatures"].loc[val, "MSIScore"])
+    # a CCLE name is mapped through Model.csv; a name without a model is dropped
+    assert tables["rppa"].to_dict("index") == {train: {"AKT": 0.5, "AKT_pS473": -1.0}}
+    assert tables["metabolites"].to_dict("index") == {val: {"lactate": 6.0}}
+    # miRNAs are rows in the file: lines x miRNA names here, log2(1 + count)
+    assert list(tables["mirna"].index) == [train, test]
+    assert tables["mirna"].loc[train].to_dict() == {
+        "hsa-let-7a": 2.0,
+        "hsa-let-7b": 1.0,
+    }
+    assert tables["mirna"].loc[test, "hsa-let-7b"] == 3.0
+    assert tables["histone"].loc[train, "H3K4me1"] == 0.25
+    assert np.isnan(tables["histone"].loc[val, "H3K4me1"])
+
+
+def test_protein_and_methylation_caches_hold_one_value_for_each_gene(tmp_path):
+    import json
+
+    config, (train, val, test) = context_world(tmp_path)
+    lines = [train, val, test]
+    gene_in_line.protein_abundance(config, AXIS, lines)
+    gene_in_line.promoter_methylation(config, AXIS, lines)
+    atm, tp53 = AXIS.index("ATM"), AXIS.index("TP53")
+    protein = cache_of(config, "protein_abundance", train)
+    assert protein.shape == (len(AXIS), 1) and protein[atm, 0] == 7.5
+    assert np.isnan(protein[tp53, 0])  # an empty field
+    # the line whose Sanger ID two models share has no protein value
+    assert np.isnan(cache_of(config, "protein_abundance", test)).all()
+    report = json.loads(
+        (tmp_path / "out" / "protein_abundance" / "report.json").read_text()
+    )
+    assert report["sl_lines_with_source"] == {"train": 1, "val": 0, "test": 0}
+    # the mean of a gene's windows with a value
+    methylation = cache_of(config, "promoter_methylation", train)
+    np.testing.assert_allclose(methylation[atm, 0], 0.4, rtol=1e-3)
+    assert np.isnan(methylation[tp53, 0])
+    other = cache_of(config, "promoter_methylation", val)
+    assert np.isnan(other[atm, 0]) and other[tp53, 0] == 0.5
