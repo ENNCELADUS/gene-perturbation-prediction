@@ -95,6 +95,8 @@ NAMES = {
     "embedding averaged over the fit lines)",
     "paris": "PARIS (random-forest dependency pairs, Python port of the R code)",
     "slidr": "SLIdR (mutation-dependency test, Python port of the R code)",
+    "slidr_own_line": "SLIdR with the line in its lineage's test (predicted GeneEffect "
+    "and silenced genes where DepMap has none)",
     "dekegel_paralog": "De Kegel 2021 paralog classifier (released scores)",
     "kebabci_paralog": "Kebabci 2026 paralog classifier (reads measured GeneEffect, "
     "reference, official code, refitted)",

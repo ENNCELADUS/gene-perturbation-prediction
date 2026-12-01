@@ -16,7 +16,14 @@ partner has no viability, or the line's lineage is unknown or has fewer than
 ``min_lines`` lines. The score
 reads only the line's lineage. The training lines are scored too, in sample (their own
 data are among the fitted lines). Deviations from R are in
-``third_party/slidr/PROVENANCE.md``."""
+``third_party/slidr/PROVENANCE.md``.
+
+With ``own_line`` (not in R; SL protocol §22) a held-out line joins the fitted lines of
+its lineage for its own tests, so its score reads the line. A line without measured
+GeneEffect reads stage one's predicted GeneEffect (``predicted_gene_effect``, lines x
+genes). A line without mutation calls reads the silenced flag of the wide-expression
+gene-in-line cache (``silenced``) as its alterations. Both rules hold for the fitted
+lines too."""
 
 from __future__ import annotations
 
@@ -160,17 +167,34 @@ def pair_scores(
     )
 
 
+def read_silenced(cache: Path, lines: Sequence[str]) -> pd.DataFrame:
+    """The silenced flag (lines x genes, 1 where the gene is at or below its 10th
+    percentile over the SL training lines) of the ``lines`` with a file in the
+    wide-expression gene-in-line cache; 0 for a gene without a value."""
+    genes = json.loads((cache / "genes.json").read_text())
+    flags = {
+        m: np.load(cache / f"{m}.npy")[:, 1].astype(np.float64)
+        for m in lines
+        if (cache / f"{m}.npy").exists()
+    }
+    return pd.DataFrame.from_dict(flags, orient="index", columns=genes).fillna(0.0)
+
+
 def load_config(path: Path) -> dict[str, Any]:
     config = read_yaml(path)
     require_keys(
         config,
         {"kind", "labels", "split", "model", "gene_effect", "mutations",
          "copy_number", "output_root", "task", "min_lines", "min_mutated",
-         "wt_pvalue"},
+         "wt_pvalue", "own_line"},
         "config",
     )  # fmt: skip
     if config["kind"] != "sl_slidr":
         raise ValueError(f"{path} is a {config['kind']} config")
+    if config["own_line"] is not None:
+        require_keys(
+            config["own_line"], {"predicted_gene_effect", "silenced"}, "own_line"
+        )
     return config
 
 
@@ -232,20 +256,44 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
     effect = read_depmap_matrix(Path(config["gene_effect"]))
     mutated = [read_depmap_matrix(Path(p)) for p in config["mutations"]]
     copy_number = read_copy_number(Path(config["copy_number"]))
-    profiled = [m for m in fit_lines if m in effect.index and m in mutated[0].index]
+    called = set(mutated[0].index)
+    own = config["own_line"]
+    if own is not None:
+        predicted = pd.read_parquet(own["predicted_gene_effect"])
+        effect = pd.concat([effect, predicted.loc[~predicted.index.isin(effect.index)]])
+        candidates = sorted({*fit_lines, *scored_lines} - called)
+        silenced = read_silenced(Path(own["silenced"]), candidates)
+        mutated.append(silenced)
+        called |= set(silenced.index)
+    profiled = {m for m in effect.index if m in called}
     all_tests, all_scores, per_lineage = [], [], {}
     for name, group in held.groupby("lineage", sort=True):
-        lines = [m for m in profiled if lineage.get(m) == name]
-        pairs = group[["gene_a", "gene_b"]].drop_duplicates().reset_index(drop=True)
-        tests, scores = lineage_scores(
-            pairs, lines, effect, mutated, copy_number, config
-        )
-        all_tests.append(tests.assign(lineage=name))
-        all_scores.append(group.merge(scores, on=["gene_a", "gene_b"]))
+        lines = [m for m in fit_lines if m in profiled and lineage.get(m) == name]
+        # a held-out line with its own data joins the fitted lines for its own tests
+        joins = [] if own is None else sorted(
+            set(group["model_id"]) & held_lines & profiled
+        )  # fmt: skip
+        parts = [(group[~group["model_id"].isin(joins)], lines, None)]
+        parts += [(group[group["model_id"] == m], [*lines, m], m) for m in joins]
+        tests, scores = [], []
+        for rows, members, model in parts:
+            pairs = rows[["gene_a", "gene_b"]].drop_duplicates().reset_index(drop=True)
+            if pairs.empty:
+                continue
+            found, scored = lineage_scores(
+                pairs, members, effect, mutated, copy_number, config
+            )
+            tests.append(found.assign(lineage=name, model_id=model))
+            scores.append(rows.merge(scored, on=["gene_a", "gene_b"]))
+        tests = pd.concat([t for t in tests if len(t)] or tests, ignore_index=True)
+        scores = pd.concat(scores, ignore_index=True)
+        all_tests.append(tests)
+        all_scores.append(scores)
         per_lineage[name] = {
             "fit_lines": len(lines),
             "scored_lines": int(group["model_id"].nunique()),
-            "scored_pairs": len(pairs),
+            "own_line_tests": len(joins),
+            "scored_pairs": len(group[["gene_a", "gene_b"]].drop_duplicates()),
             "tests": len(tests),
             "covered_share": float(scores["covered"].mean()),
             "wt_filtered_share": (

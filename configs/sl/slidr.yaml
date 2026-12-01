@@ -19,3 +19,4 @@ task: slidr
 min_lines: 5  # R's minNrcelllines: a lineage with fewer fitted lines is not tested
 min_mutated: 2  # R's min_Nmut: at least this many mutated and wild-type lines
 wt_pvalue: 0.1  # R's WT_pval_thresh
+own_line: null  # the published form: a score reads only the line's lineage

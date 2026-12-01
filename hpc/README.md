@@ -653,6 +653,15 @@ when no orientation can be tested (`covered` false); the scores are per (line, p
 hpc/run.sh sl-slidr configs/sl/slidr.yaml --run-id seed0   # outputs/sl/slidr/seed0/scores.parquet
 ```
 
+SLIdR with the line in its lineage's test (`configs/sl/slidr_own_line.yaml`, SL protocol §22): a held-out line joins
+the fitted lines of its lineage for its own tests, with stage one's predicted GeneEffect where it has no measured one
+and the silenced flag of the wide-expression cache where it has no mutation calls. Then the harness on the two test sets:
+
+```bash
+hpc/run.sh sl-slidr configs/sl/slidr_own_line.yaml --run-id own_line_seed0
+hpc/run.sh sl-baselines configs/sl/benchmark_slidr_own_line.yaml --run-id benchmark_slidr_own_line_seed0
+```
+
 PARIS on the benchmark (`configs/sl/paris_benchmark.yaml`) fits each gene of a held-out pair on DepMap 26Q1
 GeneEffect against the bulk expression of every protein-coding gene, on the SL split's training-side lines. A pair
 scores the larger importance of a selected pair with r > 0, in either orientation, else 0. A gene takes about 290 s

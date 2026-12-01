@@ -1,0 +1,24 @@
+# SLIdR with the line itself in its lineage's test (SL protocol §22; not in the R code): a held-out line joins the
+# training-side lines of its lineage for its own tests. A line without measured GeneEffect reads stage one's predicted
+# GeneEffect; a line without DepMap mutation calls reads the silenced flag of the wide-expression cache (expression at
+# or below the gene's 10th percentile over the SL training lines) as its alterations. Else as configs/sl/slidr.yaml.
+# `hpc/run.sh sl-slidr configs/sl/slidr_own_line.yaml --run-id own_line_seed0` (CPU) writes
+# outputs/sl/slidr/own_line_seed0/scores.parquet for `sl-baselines` (configs/sl/benchmark_slidr_own_line.yaml).
+kind: sl_slidr
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json  # its .csv gives the held-out lines' lineage
+model: data/sl_dependency_v0/raw/depmap/Model.csv  # OncotreeLineage of the fitted lines
+gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
+# a gene is mutated by a damaging or hotspot call, or by a deep loss (0 copies) in copy_number
+mutations:
+  - data/sl_dependency_v0/raw/depmap/OmicsSomaticMutationsMatrixDamaging.csv
+  - data/sl_dependency_v0/raw/depmap/OmicsSomaticMutationsMatrixHotspot.csv
+copy_number: data/sl_dependency_v0/raw/depmap/PortalOmicsCNGeneLog2.csv
+output_root: outputs/sl
+task: slidr
+min_lines: 5  # R's minNrcelllines: a lineage with fewer fitted lines is not tested
+min_mutated: 2  # R's min_Nmut: at least this many mutated and wild-type lines
+wt_pvalue: 0.1  # R's WT_pval_thresh
+own_line:
+  predicted_gene_effect: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
+  silenced: data/sl_gene_in_line/v2/wide_expression

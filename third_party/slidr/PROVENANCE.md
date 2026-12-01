@@ -24,5 +24,9 @@ Deviations from R:
 - Inputs are DepMap 26Q1: viabilities `CRISPRGeneEffect.csv`; mutations `OmicsSomaticMutationsMatrixDamaging.csv`
   and `OmicsSomaticMutationsMatrixHotspot.csv` (count > 0); copy number `PortalOmicsCNGeneLog2.csv`, read as
   log2(relative CN + 1), so a line has 0 copies when round(2 (2^x - 1)) = 0 (R: round(2 · 2^x) on a log2 ratio).
+- `own_line` (`configs/sl/slidr_own_line.yaml`, 2026-12-01; not in R): a held-out line joins the fitted lines of its
+  lineage for its own tests. A line without measured GeneEffect reads stage one's predicted GeneEffect; a line without
+  mutation calls reads the silenced flag of the wide-expression gene-in-line cache as its alterations. `own_line: null`
+  is the form above.
 - The benchmark score is -log10 of the mutated-lines p-value (it keeps the order of p-values below 1e-16), 0 when the
   wild-type p-value is below 0.1, and -log10 0.5 for a pair that no orientation tests.
