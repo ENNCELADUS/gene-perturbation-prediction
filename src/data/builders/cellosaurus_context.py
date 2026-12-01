@@ -365,6 +365,41 @@ def build_context_text(
     return source_dir
 
 
+DESCRIPTIONS = "context_descriptions.json"
+
+
+def write_context_descriptions(
+    out: Path,
+    split_path: Path,
+    models_path: Path,
+    released_dir: Path,
+    client: contexts.CellosaurusClient | None = None,
+    release: str = CELLOSAURUS_RELEASE,
+) -> Path:
+    """Write ``<out>/context_descriptions.json``, {line: its Cellosaurus text} of every
+    split line with text (for a line PIE released: the released text). No embedding
+    and no key: the texts are for an embedding model other than PIE's
+    (``src.experiments.sl.gene_in_line``, the ``line_context_text_local`` step)."""
+    out = Path(out)
+    lines = split_lines(json.loads(Path(split_path).read_text(encoding="utf-8")))
+    accessions, _ = line_accessions(lines, read_rrids(models_path))
+    released_texts = read_descriptions(released_dir)
+    if client is None:
+        client = contexts.CellosaurusClient(out / "cellosaurus", release, offline=False)
+    plans = plan_lines(
+        accessions, released_keys(released_texts), released_texts, client
+    )
+    texts = {
+        line: released_texts[str(plan["pie_key"])]
+        if plan["status"] == "reused"
+        else str(plan["text"])
+        for line, plan in plans.items()
+        if plan["status"] != "no_text"
+    }
+    write_json(out / DESCRIPTIONS, texts)
+    return out / DESCRIPTIONS
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, required=True, help="output root")
@@ -381,7 +416,22 @@ def main(argv: Sequence[str] | None = None) -> None:
         default=CELLOSAURUS_RELEASE,
         help="the release the Cellosaurus API serves now",
     )
+    parser.add_argument(
+        "--texts-only",
+        action="store_true",
+        help=f"write <out>/{DESCRIPTIONS} (each line's text) and embed nothing",
+    )
     args = parser.parse_args(argv)
+    if args.texts_only:
+        path = write_context_descriptions(
+            args.out,
+            args.split,
+            args.models,
+            args.pie_context_text,
+            release=args.cellosaurus_release,
+        )
+        print(f"wrote {path}")
+        return
     source_dir = build_context_text(
         args.out,
         args.split,

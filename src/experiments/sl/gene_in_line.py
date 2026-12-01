@@ -19,7 +19,10 @@ The ``line_*`` steps write the line inputs of the model (``model.line_inputs``),
 table for each: ``<out>/line_inputs/<name>.parquet`` (ModelID x values, every line the
 source holds) and ``<name>.json`` (its lines, columns and the SL lines it covers).
 ``line_context_text``: the Cellosaurus text vector of the ladder's ``context_text``
-cache. ``line_lineage``: one 0/1 column for each OncotreeLineage of DepMap's
+cache (PIE's encoder, ``text-embedding-3-large``). ``line_cellosaurus_text``: the same
+texts (``context.descriptions``, from ``src.data.builders.cellosaurus_context
+--texts-only``) embedded with the open model of ``context.text_model``, on a GPU when
+there is one. ``line_lineage``: one 0/1 column for each OncotreeLineage of DepMap's
 ``Model.csv``. The five tables of the ``context`` files (docs/data/depmap-context.md):
 ``line_dna_signatures`` (DepMap's global DNA signatures), ``line_rppa``,
 ``line_metabolites``, ``line_mirna`` (``log2(1 + count)``) and ``line_histone`` (CCLE
@@ -68,6 +71,7 @@ STEPS: Final[tuple[str, ...]] = (
     "depmap_mutation",
     "depmap_copy_number",
     "line_context_text",
+    "line_cellosaurus_text",
     "line_lineage",
     "line_dna_signatures",
     "line_rppa",
@@ -119,9 +123,12 @@ def load_config(path: Path) -> dict[str, Any]:
     require_keys(
         config["context"],
         {"signatures", "proteins", "protein_accessions", "methylation", "rppa",
-         "metabolites", "mirna", "histone"},
+         "metabolites", "mirna", "histone", "descriptions", "text_model"},
         "context",
     )  # fmt: skip
+    require_keys(
+        config["context"]["text_model"], {"name", "max_tokens", "batch"}, "text_model"
+    )
     return config
 
 
@@ -616,6 +623,38 @@ def line_context_text(config: Mapping[str, Any]) -> None:
     )
 
 
+def line_cellosaurus_text(config: Mapping[str, Any]) -> None:
+    """The Cellosaurus text of each line (``context.descriptions``, {ModelID: text})
+    as the vector of ``context.text_model``: the normalised first-token state of a
+    Hugging Face encoder, the text cut at ``max_tokens``."""
+    import torch
+    from transformers import AutoModel, AutoTokenizer
+
+    spec = config["context"]["text_model"]
+    texts = json.loads(Path(config["context"]["descriptions"]).read_text())
+    lines = sorted(texts)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    tokenizer = AutoTokenizer.from_pretrained(spec["name"])
+    model = AutoModel.from_pretrained(spec["name"]).eval().to(device)
+    rows = []
+    with torch.no_grad():
+        for start in range(0, len(lines), int(spec["batch"])):
+            batch = tokenizer(
+                [texts[m] for m in lines[start : start + int(spec["batch"])]],
+                padding=True,
+                truncation=True,
+                max_length=int(spec["max_tokens"]),
+                return_tensors="pt",
+            ).to(device)
+            state = model(**batch).last_hidden_state[:, 0]
+            rows.append(torch.nn.functional.normalize(state, dim=-1).float().cpu())
+    vectors = torch.cat(rows).numpy()
+    columns = [f"text_{i}" for i in range(vectors.shape[1])]
+    write_line_table(
+        config, "cellosaurus_text", pd.DataFrame(vectors, index=lines, columns=columns)
+    )
+
+
 def line_lineage(config: Mapping[str, Any]) -> None:
     """One 0/1 column for each OncotreeLineage of ``Model.csv``; a model without a
     lineage has no row."""
@@ -816,6 +855,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "depmap_mutation": lambda: depmap_mutation(config, genes, whole),
         "depmap_copy_number": lambda: depmap_copy_number(config, genes, whole),
         "line_context_text": lambda: line_context_text(config),
+        "line_cellosaurus_text": lambda: line_cellosaurus_text(config),
         "line_lineage": lambda: line_lineage(config),
         **{
             f"line_{name}": lambda name=name, read=read: write_line_table(

@@ -211,6 +211,26 @@ def test_reused_lines_copy_pie_and_only_the_rest_are_embedded(setup) -> None:
     assert y003.startswith("Context Name: CVCL_Y003 ;\n")
 
 
+def test_the_texts_alone_need_no_key_and_no_embedding(
+    setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, released, embedder = setup
+    monkeypatch.delenv("OPENAI_API_KEY")
+    split_path, models_path = _write_inputs(root, LINES)
+    out = root / "texts"
+    client = _offline_client(out / "cellosaurus")
+    path = cc.write_context_descriptions(
+        out, split_path, models_path, released, client=client
+    )
+    texts = json.loads(path.read_text(encoding="utf-8"))
+    theirs = read_descriptions(released)
+    assert sorted(texts) == ["ACH-000001", "ACH-000002", "ACH-000004"]
+    assert texts["ACH-000001"] == theirs["CVCL_Y001"]  # a released line: PIE's text
+    y003 = contexts.render_context("CVCL_Y003", _record("CVCL_Y003"), None)
+    assert texts["ACH-000004"] == y003
+    assert embedder.calls == [] and not (out / "context_text").exists()
+
+
 def test_provenance_records_each_line(setup) -> None:
     root, released, _ = setup
     out = _build(root, released, LINES)

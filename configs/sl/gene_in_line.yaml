@@ -48,3 +48,8 @@ context:
   metabolites: data/sl_dependency_v0/raw/depmap_context/CCLE_metabolomics_20190502.csv
   mirna: data/sl_dependency_v0/raw/depmap_context/CCLE_miRNA_20181103.gct
   histone: data/sl_dependency_v0/raw/depmap_context/CCLE_GlobalChromatinProfiling_20181130.csv
+  # The Cellosaurus text of each line ({ModelID: text}; src.data.builders.cellosaurus_context --texts-only, on the Mac)
+  # and the open encoder of the line_cellosaurus_text step. PIE's encoder (text-embedding-3-large) needs OpenAI credits;
+  # its vectors, when built, are read by the line_context_text step from <ladder>/context_text.
+  descriptions: data/geneeffect_joint/v2/ladder/context_descriptions.json
+  text_model: {name: BAAI/bge-m3, max_tokens: 8192, batch: 4}
