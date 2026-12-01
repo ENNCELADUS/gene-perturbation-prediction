@@ -1762,12 +1762,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="score a finished run again with each line's input replaced; no training",
     )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        help="replace the config's seed: a training is the same again under one seed, "
+        "so the spread between trainings needs a second seed",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )
+    config = load_config(args.config)
+    if args.seed is not None:
+        config["seed"] = args.seed
     step = rescore if args.line_input_controls else run
-    out = step(load_config(args.config), args.run_id, args.device)
+    out = step(config, args.run_id, args.device)
     print(f"gene-knowledge, cell-set model: {out}", flush=True)
     return 0
 

@@ -1,5 +1,6 @@
 """A queue of gene-knowledge, cell-set model runs (``src.experiments.sl.embedding``):
-one process for each listed GPU, each config under the run id ``<config stem><suffix>``.
+one process for each listed GPU, each config under the run id ``<config stem>_seed<N>``
+(``--seed N`` replaces the config's seed: a training is the same again under one seed).
 A run with a ``metrics.json`` is skipped. ``--shard I/N`` keeps every N-th config, from
 the I-th: the same list with ``0/2`` in one container and ``1/2`` in the other gives
 both the same number of runs. Each run's log is
@@ -23,7 +24,7 @@ THREADS = "8"
 
 
 def pending(
-    configs: Sequence[Path], part: tuple[int, int], suffix: str
+    configs: Sequence[Path], part: tuple[int, int], seed: int | None
 ) -> list[tuple[Path, str, Path]]:
     """The configs of this shard without a finished run: (config, run id, run
     directory). Every config is loaded first, so a wrong one stops the queue before a
@@ -32,7 +33,7 @@ def pending(
     jobs = []
     for path in list(configs)[index::count]:
         config = load_config(path)
-        run_id = f"{Path(path).stem}{suffix}"
+        run_id = f"{Path(path).stem}_seed{config['seed'] if seed is None else seed}"
         run_dir = Path(config["output_root"]) / config["task"] / run_id
         if (run_dir / "metrics.json").is_file():
             print(f"skip {run_id}: done", flush=True)
@@ -41,8 +42,12 @@ def pending(
     return jobs
 
 
-def queue(jobs: Sequence[tuple[Path, str, Path]], gpus: Sequence[str]) -> int:
-    """Run ``jobs``, one at a time on each GPU; returns the number that failed."""
+def queue(
+    jobs: Sequence[tuple[Path, str, Path]], gpus: Sequence[str], seed: int | None
+) -> int:
+    """Run ``jobs``, one at a time on each listed GPU (a GPU listed twice runs two);
+    returns the number that failed."""
+    extra = [] if seed is None else ["--seed", str(seed)]
     waiting, free, running, failed = list(jobs), list(gpus), {}, 0
     threads = {"OMP_NUM_THREADS": THREADS, "MKL_NUM_THREADS": THREADS}
     while waiting or running:
@@ -54,7 +59,7 @@ def queue(jobs: Sequence[tuple[Path, str, Path]], gpus: Sequence[str]) -> int:
             handle = open(logs / f"{run_id}.log", "a")
             process = subprocess.Popen(
                 [sys.executable, "-m", "src.experiments.sl.embedding", str(path),
-                 "--run-id", run_id, "--device", "cuda"],
+                 "--run-id", run_id, "--device", "cuda", *extra],
                 stdout=handle,
                 stderr=subprocess.STDOUT,
                 env={**threads, **os.environ, "CUDA_VISIBLE_DEVICES": gpu},
@@ -81,9 +86,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("configs", type=Path, nargs="+")
     parser.add_argument("--gpus", required=True, help="GPU ids, e.g. 0,1,2,3")
     parser.add_argument("--shard", type=shard, default=(0, 1))
-    parser.add_argument("--suffix", default="_seed0", help="run id after the stem")
+    parser.add_argument("--seed", type=int, help="in place of each config's seed")
     args = parser.parse_args(argv)
-    failed = queue(pending(args.configs, args.shard, args.suffix), args.gpus.split(","))
+    jobs = pending(args.configs, args.shard, args.seed)
+    failed = queue(jobs, args.gpus.split(","), args.seed)
     print(f"queue: {failed} runs failed", flush=True)
     return 1 if failed else 0
 

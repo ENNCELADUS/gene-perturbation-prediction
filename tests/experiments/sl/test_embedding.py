@@ -988,15 +988,15 @@ def test_the_queue_takes_its_shard_and_skips_a_finished_run(tmp_path: Path):
     done = tmp_path / "out" / "embedding" / "third_seed0"
     done.mkdir(parents=True)
     (done / "metrics.json").write_text("{}")
-    jobs = embedding_queue.pending(paths, (0, 2), "_seed0")
+    jobs = embedding_queue.pending(paths, (0, 2), None)
     assert [run_id for _, run_id, _ in jobs] == ["first_seed0"]
-    jobs = embedding_queue.pending(paths, (1, 2), "_seed0_again")
-    assert [run_id for _, run_id, _ in jobs] == ["second_seed0_again",
-                                                 "fourth_seed0_again"]  # fmt: skip
-    assert jobs[0][2] == tmp_path / "out" / "embedding" / "second_seed0_again"
+    # another seed is another run
+    jobs = embedding_queue.pending(paths, (1, 2), 1)
+    assert [run_id for _, run_id, _ in jobs] == ["second_seed1", "fourth_seed1"]
+    assert jobs[0][2] == tmp_path / "out" / "embedding" / "second_seed1"
     (tmp_path / "wrong.yaml").write_text(json.dumps(base | {"kind": "other"}))
     with pytest.raises(ValueError, match="config"):
-        embedding_queue.pending([*paths, tmp_path / "wrong.yaml"], (0, 1), "_seed0")
+        embedding_queue.pending([*paths, tmp_path / "wrong.yaml"], (0, 1), None)
 
 
 def test_the_head_study_changes_the_head_and_drops_the_line_term():
