@@ -1,6 +1,7 @@
 # Line-context inputs: comparison with PIE, and the study that ranks them
 
-Date: 2026-12-01. Status: proposed design; no row has run. Builds on the gene-knowledge, cell-set model of
+Date: 2026-12-01. Status: the code is written and the runs are in progress (SL protocol §23). §8 to §10 hold the
+user's decisions of 2026-12-01 that change §4: the success measure, the merge layers and the head study. Builds on the gene-knowledge, cell-set model of
 [SL protocol §18–§21](../04-sl-ranking-protocol.md) and on the
 [design of 2026-11-24](2026-11-24-context-specific-sl-architecture-design.md), which deferred the global line state
 (its §7). The default training lines of §6 are in force now (SL protocol §22).
@@ -88,9 +89,11 @@ the two is the noise of one training (SL protocol §8 records that one config's 
 Two entry points, one for each grain. Both end in a zero layer, so the untrained row is the base.
 
 - **A line-level input** `x(c)` (text, lineage, signatures, a profile in principal components) becomes one more
-  token: `h_g(c) = t_0 + T(x(c)) + Σ_i α_gi t_i`. `T` is an MLP of the mean token's form.
+  token: `h_g(c) = t_0 + T(x(c)) + Σ_i α_gi t_i`. `T` is an MLP of the mean token's form. This is the first of the
+  five merge layers of §9 (config `model.line_inputs`).
 - **A gene-in-line input** `x(c, g)` (mutation, copy number, protein, methylation) enters the embedding of the gene
-  in the line: `h_g(c) = t_0 + Σ_i α_gi t_i + E(x(c, g))`, with `E` linear.
+  in the line: `h_g(c) = t_0 + Σ_i α_gi t_i + E(x(c, g))`, with `E` linear (config `model.gene_inputs`, merge
+  `add`). The second form, `scale`, is `h_g(c) ⊙ (1 + E(x(c, g)))`.
 
 Both entry points train in stage one and in stage two. Stage one has 928 fit lines, so a line-level vector cannot
 name the line there as it can among 80 SL training lines (the reason the design of 2026-11-24 deferred it). The line
@@ -123,12 +126,9 @@ combined row is written after the single rows are read; its content is a person'
 
 ### 4.4 Controls and measures
 
-Controls are scored from the finished weights; none is a new training.
-
-- **The new input absent**: zeros and flag 0 in every line.
-- **The new input of another line**, own expression and cells kept: the mean over four seeded other lines that have
-  the source. It shows whether a gain comes from the line's own data or from the added parameters.
-- **The lineage row** is the trained control of the text row.
+The lineage row is the trained control of the text row. The two controls of the first design (the new input absent,
+the new input of another line) are not written: by the user's decision of 2026-12-01, line specificity is no
+measure of this study (§8).
 
 Measures: the four ranking metrics (recall in the top 10%, the headline; recall at 10% false positives; AUROC;
 chance-corrected AUPRC) on the two test sets (SL protocol §22): every test line (16), and the test lines without
@@ -152,15 +152,8 @@ Cost: one training is about two minutes on one GPU (§18); the first wave is six
 
 ### 4.6 How the rows are read
 
-Experiment code reports; people decide. A row is better than the base when all of these hold:
-
-1. row minus base, recall in the top 10%: the interval is above zero on validation and on test;
-2. that difference is larger than the difference between the two trainings of the base;
-3. own new input minus another line's new input: the interval is above zero on validation and on test. Without
-   this, the gain comes from the added parameters or from the training, not from the line's data.
-
-Among the rows that pass, the best one has the highest validation recall. Test is scored once for each row and
-reported for every row on both test sets; with five lines, the second set has no interval.
+§8 replaces the three conditions of the first design. Test is scored once for each row and reported for every row
+on both test sets; with five lines, the second set has no interval.
 
 ## 5. Lines with SL labels and no measured GeneEffect
 
@@ -209,11 +202,76 @@ value: each is the record of its run.
 - **Not yet run**: the best model's config with these lines and with cell tokens. A bulk-only line has no cells.
 - **Two consequences, part of §4.5.** The harness counts a pair as seen from the split's 44 training lines, so a
   pair that only a bulk-RNA line holds is a new pair there (`results.md` of a run gives the count); the harness
-  must read the 80 lines. The published baselines trained on the labels of the 44 lines; those that read pair
-  labels alone (KG4SL, PromptCASL, MuSL, SLMGAE, ESM4SL) must train again on the 80 lines' labels before a row of
-  this study is compared with them.
+  must read the 80 lines (done: `bulk_training_lines` of a harness config). By their code, KG4SL, PromptCASL,
+  SLMGAE, ESM4SL, MVGCN-iSL, MiT4SL, Cilantro-SL and the Kebabci classifier fit on the split file's `train` and
+  `bulk_labelled` lines, so they already read the bulk-RNA lines with GeneEffect; MuSL fits on `train` alone. A
+  baseline is trained again only if its prepare record shows fewer fit lines than the model has (SL protocol §23).
 
 ## 7. Not in the study
 
 A change of the cell encoder, the cross-line loss, GeneEffect or any perturbation response as an input, PIE's
 evidence channels, and a row that drops held-out lines without a source.
+
+## 8. The success measure and the selection (the user's decisions of 2026-12-01)
+
+One metric everywhere: recall in the top 10% of the genetic two-class screens, averaged over screens, studies, then
+lines. Line specificity is in no choice and no table of this study.
+
+1. **Inside one training** (epoch and phase): the highest validation recall (`choose_phase`; SL protocol §8).
+2. **Between arms** (head, merge layer): validation recall, with the paired line bootstrap of the harness
+   (`paired_differences`; the 17 validation lines are resampled, 95% interval).
+   - Head (§10): from the arm with the highest validation recall, the chosen head is the simplest arm whose
+     difference from it has an interval that holds zero. Order, simplest first: linear, factorization, small MLP,
+     set head, the pair head of four transforms, that head with the line term; without own expression before with
+     it.
+   - Merge layer (§9): the added token is the reference. Another layer replaces it only if its validation
+     difference from the added token has an interval above zero; among such layers, the highest validation recall.
+3. **Is an arm better than the base**: test recall, arm minus base, with the same paired bootstrap over the 16 test
+   lines. The 16 lines decide. The 5 lines without measured GeneEffect are reported beside them (the difference; no
+   interval). The other three ranking metrics are reported on both sets.
+4. **Training noise**: the difference between the two trainings of the base is printed beside every table, as a
+   reference for the reader.
+
+## 9. Merge layers of a line input
+
+`x` is the line input with its presence flag; every layer ends in a zero layer (`src/model/sl_embedding.py`,
+`LINE_MERGES`).
+
+| Merge layer | Formula | Trains in |
+| --- | --- | --- |
+| Added token (`token`) | `t_0 + T(x)` | stage one and two |
+| FiLM on the line state (`film`) | `(1 + γ(x)) ⊙ h_g(c) + β(x)` | stage one and two |
+| Token in the cell attention (`attention`) | `T(x)` is one more token of the softmax over the line's cells | stage one and two |
+| Gated sum (`gate`) | `t_0 + σ(G[t_0 ; x]) ⊙ T(x)` | stage one and two |
+| FiLM on the pair head (`head_film`) | `(1 + γ(x)) ⊙ a + β(x)`, `a` the head's first-layer output | stage two only |
+
+- The gate reads the mean token `t_0`, not `h_g(c)`: one gate for the line, not one for each gene.
+- The attention token has the value zero when untrained and takes one share of the softmax (one cell among the
+  line's cells), so this row is not exactly the base before training. A line without cells reads `t_0 + T(x)`.
+- For the linear head, the head's FiLM scales its input; for the factorization head, the two genes' factors.
+- The text and the lineage each run with all five layers. The layer chosen by §8 is the layer of the other
+  line-level rows (DNA signatures, RPPA, metabolites, miRNA, histone marks).
+- Left out: concatenation at the mean token's input (the weakest form), a low-rank hypernetwork on the head (the
+  highest capacity for 80 lines) and conditional normalization (the base has no norm on the line state).
+
+## 10. The head study: a simpler stage-two predictor
+
+The predictor of §19 of the SL protocol has a pair head on four transforms of the two gene-in-line embeddings and a
+line term, a second head on the same transforms and on three transforms of the two genes' own expression, centred
+on the training lines. The head study asks for the simplest predictor that ranks as well. Every arm has the
+default inputs, the 80 training lines and the same training; a head gives the same score for (A, B) and (B, A) and
+a score for an anchor without a gene vector (`model.head`, `HEADS`).
+
+| Arm | Predictor |
+| --- | --- |
+| Default of 2026-12-01, two trainings | pair head of four transforms and the line term |
+| `full` | the pair head of four transforms (sum, absolute difference, product, cell term → MLP), no line term |
+| `linear` | `w · [V_A + V_B ; V_A ⊙ V_B]` |
+| `factorization` | `w · [V_A + V_B ; P V_A ⊙ P V_B]`: a single-gene part and a low-rank interaction |
+| `mlp` | `[V_A + V_B ; V_A ⊙ V_B]` → MLP (64) |
+| `set` | `ρ(g(V_A) + g(V_B))`, `g` one layer, `ρ` an MLP (64) |
+
+Each of the five single-head arms runs without and with the line's own expression of each gene at the gene-level
+entry (`model.gene_inputs.expression`), the value the line term read: twelve trainings
+(`configs/sl/head_*.yaml`, harness `configs/sl/benchmark_head_study.yaml`). The head chosen by §8, with its
+own-expression setting, is the base of every later arm and is trained a second time for the noise of one training.

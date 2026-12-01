@@ -12,6 +12,23 @@ source / genes with a value in at least one line: `wide_expression` 86 / 18,905;
 `paralog_buffer` 86 / 12,550; `complex_buffer` 86 / 4,848; `partner_low` 86 / 14,604; `depmap_mutation` 79 / 17,851;
 `depmap_copy_number` 65 / 18,416. A DepMap column without a gene symbol (the row number, a bare Ensembl ID) is left out.
 
+**Every line of the split file since 2026-12-01.** `depmap_mutation` and `depmap_copy_number` of `v2` hold every
+line of the SL split file, single-cell or bulk-only (1,724 lines; with the source 1,641 and 1,102; built on the
+H20 on 2026-12-01, code `31b0831`). The values of the 86 labelled lines did not change. The reason: as a gene input
+of the model (`model.gene_inputs`, SL protocol §23) a cache is read for stage one's fit lines too, and the model
+centres and scales each column on those fit lines.
+
+**Line-input tables since 2026-12-01.** The `line_*` steps write one table for each line input of the model
+(`model.line_inputs`) under `v2/line_inputs/`: `<name>.parquet` (ModelID x values, every line the source holds)
+and `<name>.json` (lines, columns, and the labelled lines of each side of the SL split that it covers). The model
+fits the scale and the principal components on stage one's fit lines when it reads a table (`read_line_input`); a
+line outside the table reads zeros and a presence flag of 0.
+
+| Table | Step | Source | Lines x columns | Labelled SL lines with the source (training / validation / test) |
+| --- | --- | --- | --- | --- |
+| `lineage` | `line_lineage` | `OncotreeLineage` of DepMap's `Model.csv`, one 0/1 column for each lineage | 2,141 x 34 | 86 of 90 / 16 of 17 / 14 of 16 |
+| `context_text` | `line_context_text` | the Cellosaurus text vectors of `ladder/context_text/` (`text-embedding-3-large`, 3,072 values) | TEXT_SHAPE | TEXT_COVERAGE |
+
 **Two cache roots since 2026-11-25.** `data/sl_gene_in_line/v2` is the root that the code writes now; `v1` keeps
 the caches as the runs up to 2026-11-24 read them. The difference is one rule. Under `v1`, a gene's 10th percentile
 was over all SL training lines with a cell file, and a gene that one of those lines does not measure had no

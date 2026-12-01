@@ -273,19 +273,17 @@ validation, report both, experiment code reports and people decide). The SL-spec
   $\mu_{\text{train}}$, SL-head training, hyperparameter and checkpoint selection,
   standardiser fitting, calibration and thresholding.
 - Validation contexts select only; they are never promoted into training.
-- (2026-11-26) Selection reads two validation metrics: recall in the top 10%, and the line specificity (that recall
-  with the line's own input minus with another line's input, mean over the four other lines of `eval.other_lines`).
-  Of the candidates whose recall is within one standard error over validation lines of the best, the one with the
-  largest line specificity wins; a tie goes to the earlier (simpler) candidate. The SL runner applies it to the
-  phase of stage two (`src.experiments.sl.embedding.choose_phase`; the epoch of each phase stays on recall), and the
-  choice of a design's version for `model-status.html` applies it to the runs. First use (2026-11-26, the eleven
-  runs of `benchmark_context_rows.yaml` trained again as `<config>_seed0_select` on GPUs, harness run
-  `benchmark_context_rows_seed0_select`): every run keeps the whole model trained further, as before (validation
-  standard error of recall about 0.06; the frozen phase is a candidate in one run and is less line-specific). Of the
-  cross-line versions, all nine are within one standard error, and the line term trained with the model is the most
-  line-specific (+0.063 [+0.034, +0.090] validation; test recall 0.524, own minus another line +0.050
-  [+0.031, +0.071], ordering 0.553 [0.510, 0.596], 0.468 on validation). Trained again, the ordering of one config
-  moves by up to 0.08 (the corrected wide row 0.595 → 0.519 on test).
+- (2026-12-01, by the user's decision; it replaces the rule of 2026-11-26) Selection reads one validation metric:
+  recall in the top 10%. It selects the epoch and the phase of stage two (`src.experiments.sl.embedding.choose_phase`:
+  the phase with the highest validation recall; a tie goes to the earlier phase). Between the arms of a study, the
+  choice reads the paired line bootstrap of that recall on the validation lines (the harness's
+  `paired_differences`): the simplest arm whose difference from the best arm has an interval that holds zero. Test
+  recall on the two test sets is the success measure, and the 16 test lines decide (§23). Line specificity (recall
+  with the line's own input minus with another line's input) is no selection metric and no table of a new study.
+  The runs up to 2026-11-26 keep the rule they ran under: of the phases within one standard error of the best
+  validation recall, the most line-specific one (the `<config>_seed0_select` runs, harness run
+  `benchmark_context_rows_seed0_select`; every run kept the whole model trained further; trained again, the
+  cross-line ordering of one config moved by up to 0.08).
 - Join contexts by DepMap ModelID through the checked-in map and fail loudly on an
   unmapped context. Never join on informal name: DepMap's `CellLineName` for K562 is `K-562`.
 - (2026-11-04) A line needs basal scRNA and study labels to be in the multi-study SL benchmark; measured GeneEffect

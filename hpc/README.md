@@ -23,9 +23,10 @@ prints every command's arguments.
 | `sl-target-options` | four options for a less noisy SL target, by the repeat of the line-specific part (`sl.target_options`) | CPU, one process per study pair | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-conditional` | the modular SL backbone: round zero, the buffer-aware reader (`sl.conditional`) | CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-embedding` | the gene-knowledge, cell-set SL model: GeneEffect pretraining, then the pair head on gene-in-line embeddings, then the line term (`sl.embedding`) | one GPU | [SL benchmark baselines](#sl-benchmark-baselines) |
+| `sl-embedding-queue` | a queue of `sl-embedding` runs, one process for each listed GPU; run id `<config file name><suffix>`; a finished run is skipped; `--shard I/N` splits one list between containers (`sl.embedding_queue`) | the listed GPUs | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-slidr` | SLIdR, ported to Python, scores for `sl-baselines` (`sl.slidr`) | CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-pie-pass`, `sl-pie-editor` | the PIE editor of the SL backbone: PIE's profile changes, then the scores (`sl.pie_pass`, `sl.pie_editor`) | PIE on GPUs (`.venv-pie`); the editor on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
-| `sl-gene-in-line` | the gene-in-line caches of the SL line term: Tx1-3B's gene embeddings, PIE's predicted changes, wide expression, spread over cells, paralog and complex buffers, DepMap mutations and copy number (`sl.gene_in_line`) | Tx1-3B on GPUs; the others on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
+| `sl-gene-in-line` | the gene-in-line caches of the SL model: Tx1-3B's gene embeddings, PIE's predicted changes, wide expression, spread over cells, paralog and complex buffers, DepMap mutations and copy number; and the line-input tables (`line_context_text`, `line_lineage`) (`sl.gene_in_line`) | Tx1-3B on GPUs; the others on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 
 GPU use, measured on 30838 in October 2026 (one H20 per job unless noted; SM is `nvidia-smi dmon`'s busy share):
 
@@ -571,8 +572,35 @@ CUDA_VISIBLE_DEVICES=0 setsid nohup hpc/run.sh sl-embedding configs/sl/embedding
   --run-id embedding_direct_bulk_lines_seed0 > outputs/launches/embedding_direct_bulk_lines_seed0.log 2>&1 < /dev/null &
 ```
 
-Since 2026-11-26 the phase of stage two follows the selection rule of SL protocol §8 (line specificity within one
-standard error of the best validation recall). The eleven runs that `benchmark_context_rows.yaml` reads were
+The head study and the line-context input study (SL protocol §23,
+[design](../docs/specs/2026-12-01-line-context-inputs-design.md) §8 to §10) run on a branch worktree of the H20
+(`/2023533015/VCC_Project_line_context`, with links to the shared `data`, `outputs` and environments) when the
+shared checkout must stay on `main`. First the CPU steps: the line-input tables, and the two DepMap caches for
+every line of the split file (a gene input is read for stage one's fit lines too). The Cellosaurus text source must
+be in `data/geneeffect_joint/v2/ladder/context_text/` (built on the Mac, as above):
+
+```bash
+for STEP in line_lineage line_context_text depmap_mutation depmap_copy_number; do
+  OMP_NUM_THREADS=16 hpc/run.sh sl-gene-in-line configs/sl/gene_in_line.yaml --steps $STEP
+done
+```
+
+Then the head study: twelve trainings, one for each GPU at a time, and the harness. With two containers, give
+both the same list, `--shard 0/2` in one and `--shard 1/2` in the other:
+
+```bash
+setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 configs/sl/head_*.yaml \
+  configs/sl/embedding_direct_bulk_lines.yaml > outputs/launches/head_study_queue.log 2>&1 < /dev/null &
+# the second training of the default: the noise of one training
+hpc/run.sh sl-embedding-queue --gpus 0 --suffix _seed0_again configs/sl/embedding_direct_bulk_lines.yaml
+hpc/run.sh sl-baselines configs/sl/benchmark_head_study.yaml --run-id benchmark_head_study_seed0
+```
+
+Each run's log is `outputs/sl/embedding/logs/<run id>.log`.
+
+The runs of 2026-11-26 chose the phase of stage two by the rule of that date (line specificity within one
+standard error of the best validation recall; since 2026-12-01 the phase has the highest validation recall, SL
+protocol §8). The eleven runs that `benchmark_context_rows.yaml` reads were
 trained again under it, as `<config>_seed0_select`, three or two runs on each GPU:
 
 ```bash
