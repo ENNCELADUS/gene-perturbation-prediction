@@ -254,7 +254,10 @@ def test_run_scores_every_list(tmp_path):
     # AUPRC 1 at a positive rate of 0.25: (1 - 0.25) / (1 - 0.25)
     assert by[("test", "measured_geneeffect")]["auprc_corrected"] == pytest.approx(1.0)
     assert by[("test", "measured_geneeffect")]["recall_fpr10"] == pytest.approx(1.0)
-    assert "Table 7" in report and "Chance-corrected AUPRC" in report
+    assert "Table 7" in report and "The two test sets" in report
+    table = report[report.index("**Table 7.**") :]
+    # the measured control has no score in a line without GeneEffect
+    assert "| Measured GeneEffect" in table
     # A list of 4 pairs: its top 10% is 0.4 of a place, all of it the first pair, and
     # one SL pair is more than 0.4 places, so the recall is 0.4 / 0.4.
     assert by[("test", "measured_geneeffect")]["recall_top10"] == pytest.approx(1.0)

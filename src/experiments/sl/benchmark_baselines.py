@@ -905,7 +905,8 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
     Table 2, the difference from pair identity; Table 3, each stratum and subset;
     Table 4, each partial scorer on the rows it covers; Table 5, the paired
     differences named in the config; Table 6, the cross-line ordering of the scorers
-    named in the config; Table 7, every metric on the test lines. The other line
+    named in the config; Table 7, the ranking metrics on the two test sets (every
+    test line; the test lines without measured GeneEffect). The other line
     groups and each screen are in metrics.json, lines.csv and lists.csv."""
     rows = {
         (r["split"], r["scorer"]): r
@@ -986,7 +987,7 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
         *covered_table(metrics["covered"]),
         *paired_table(metrics["paired_differences"]),
         *ordering_table(metrics["cross_line_ordering"]),
-        *metrics_table(rows, metrics["cross_line_ordering"], scorers),
+        *metrics_table(metrics["summary"], scorers),
         *agreement_lines(metrics["label_agreement"]),
         "Every metric of each row set and line group is in `summary.csv`; each "
         "line in `lines.csv`; each screen, the non-genetic ones included, in "
@@ -1079,30 +1080,38 @@ def ordering_table(ordering: Mapping[str, Any]) -> list[str]:
 
 
 def metrics_table(
-    rows: Mapping[tuple[str, str], Mapping[str, Any]],
-    ordering: Mapping[str, Any],
-    scorers: Sequence[str],
+    summary: Sequence[Mapping[str, Any]], scorers: Sequence[str]
 ) -> list[str]:
-    """Table 7: every metric of each scorer on the test lines."""
+    """Table 7: the ranking metrics of each scorer on the two test sets, every test
+    line and the test lines without measured GeneEffect."""
+    rows = {
+        (r["group"], r["scorer"]): r
+        for r in summary
+        if r["split"] == "test" and r["stratum"] == "all"
+    }
+    sets = ("all", "without_geneeffect")
+    count = {g: rows[(g, "random")]["lines"] if (g, "random") in rows else 0
+             for g in sets}  # fmt: skip
 
-    def order(scorer: str) -> str:
-        entry = ordering.get(scorer, {}).get("test")
-        return "—" if entry is None else f"{entry['value']:.3f}"
+    def cells(group: str, scorer: str) -> str:
+        row = rows.get((group, scorer))
+        return " | ".join("—" if row is None else f"{row[m]:.3f}" for m in METRICS)
 
     return [
-        "**Table 7.** The test lines, all pairs: the cross-line ordering (mean over "
-        "studies; 0.5 for a score that is the same in every line), recall in the top "
-        "10%, recall at 10% false positives (the share of a screen's SL pairs above "
-        "the top 10% of its other pairs; a random ranking gives 0.10), AUROC and the "
-        "chance-corrected AUPRC, (AUPRC − positive rate) / (1 − positive rate) (a "
-        "random ranking gives 0, a perfect one 1); mean over lines. Higher is better. "
-        "— : the config does not name the scorer for the ordering.",
+        "**Table 7.** The two test sets, all pairs: every test line "
+        f"({count['all']} lines), then the test lines without measured GeneEffect "
+        f"({count['without_geneeffect']} lines, a part of the first set). In each set, "
+        "in this order: recall in the top 10%, recall at 10% false positives (the "
+        "share of a screen's SL pairs above the top 10% of its other pairs; a random "
+        "ranking gives 0.10), AUROC and the chance-corrected AUPRC, (AUPRC − positive "
+        "rate) / (1 − positive rate) (a random ranking gives 0, a perfect one 1); "
+        "mean over lines. Higher is better. — : no score in that set.",
         "",
-        "| Model | Cross-line ordering | Recall in the top 10% | Recall at 10% false "
-        "positives | AUROC | Chance-corrected AUPRC |",
-        "| --- | ---: | ---: | ---: | ---: | ---: |",
-        *(f"| {NAMES[s]} | {order(s)} | "
-          + " | ".join(f"{rows[('test', s)][m]:.3f}" for m in METRICS) + " |"
+        "| Model | Recall top 10% | Recall 10% FP | AUROC | AUPRC | Recall top 10%, no "
+        "GeneEffect | Recall 10% FP, no GeneEffect | AUROC, no GeneEffect | AUPRC, no "
+        "GeneEffect |",
+        "| --- |" + " ---: |" * (2 * len(METRICS)),
+        *(f"| {NAMES[s]} | " + " | ".join(cells(g, s) for g in sets) + " |"
           for s in scorers),
         "",
     ]  # fmt: skip

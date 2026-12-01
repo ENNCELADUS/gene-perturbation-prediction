@@ -997,8 +997,8 @@ score `s = f + D − mean over R of D` are those of §19.
     part); a random ranking gives 0.10 at every positive rate, where recall in the top 10% gives the positive rate
     when it is above 0.10. *Chance-corrected AUPRC*: (AUPRC − positive rate) / (1 − positive rate), 0 for a random
     ranking and 1 for a perfect one; it replaces AUPRC over the positive rate in the harness, whose top value was
-    1 / positive rate. Both are averaged over screens, studies, then lines. The harness report gives every metric on
-    the test lines in one table, with the cross-line ordering of every scorer named in the config.
+    1 / positive rate. Both are averaged over screens, studies, then lines. The harness report gives the four ranking
+    metrics on the two test sets in one table (§22); the cross-line ordering has its own table.
 - **Rows of the study.** One config each, seed 0, run id `<config>_seed0`, without cell tokens; each row is the row
   above with one change:
 
@@ -1133,6 +1133,11 @@ between two unseen lines?
   other-line controls. The configs of the finished runs keep their value. Open, in the design (§6): the harness
   still counts a pair as seen from the split's 44 training lines, and the published baselines trained on those
   lines' labels.
+- **Two test sets** (2026-12-01, by the user's decision). The first is every test line (16). The second is the test
+  lines without measured GeneEffect (5: SK-MEL-5, MeWo, HEK-293, MP41, 293T), a part of the first. The main table
+  of `model-status.html` and Table 7 of the harness report give the four ranking metrics (recall in the top 10%,
+  recall at 10% false positives, AUROC, chance-corrected AUPRC) on each set. The cross-line ordering and the
+  own-minus-mean-input difference are not on the page; the harness still writes them to its report.
 - **Lines without GeneEffect.** The SL split holds 16 single-cell lines with SL labels and no DepMap GeneEffect (6
   training, 5 validation, 5 test); every harness run scores them as the group `without_geneeffect`. The model reads
   no SL line's GeneEffect (§18), so the group is a different set of lines, not a different input. Recall in the top
@@ -1145,5 +1150,5 @@ between two unseen lines?
   PIE's, lists the data of the line that it does not read (context text, lineage, DNA signatures, protein
   abundance, promoter methylation, RPPA, metabolites, miRNA, histone marks; mutations and copy number have one
   finished row, §20) and fixes the rows: the default model, trained two times for the noise of one training, then
-  one input for each row, with three controls scored from the finished weights (the new input absent, the new input
-  of another line, the new input of another line of the same lineage).
+  one input for each row, with two controls scored from the finished weights (the new input absent, the new input
+  of another line). A row is read on the four ranking metrics of the two test sets.

@@ -81,8 +81,7 @@ the line's own data?
 
 The default model, `configs/sl/embedding_direct_bulk_lines.yaml`: the best model with the bulk-RNA training lines
 (§6), seed 0. It is trained two times under one code version (`_seed0` and `_seed0_again`). The difference between
-the two is the noise of one training: SL protocol §8 records that the cross-line ordering of one config moves by up
-to 0.08 between trainings. This is not a multi-seed stage; no other row is trained twice.
+the two is the noise of one training (SL protocol §8 records that one config's scores move between trainings). This is not a multi-seed stage; no other row is trained twice.
 
 ### 4.2 Where a new input enters
 
@@ -128,16 +127,14 @@ Controls are scored from the finished weights; none is a new training.
 
 - **The new input absent**: zeros and flag 0 in every line.
 - **The new input of another line**, own expression and cells kept: the mean over four seeded other lines that have
-  the source. This is the test of the row: it isolates the line-specific content of the new input.
-- **The new input of another line of the same lineage**, for the lines that have such a line with the source. A
-  gain here is more than lineage.
-- **The whole input of another line** and **the mean input**, as in §18 and §20.
+  the source. It shows whether a gain comes from the line's own data or from the added parameters.
 - **The lineage row** is the trained control of the text row.
 
-Measures, validation and test, each with a 95% line bootstrap: recall in the top 10% (headline), cross-line ordering
-on held-out lines, recall at 10% false positives, AUROC, chance-corrected AUPRC. Each is given on all held-out
-lines, on the lines with and without the source, on the lines with and without GeneEffect (§5), and on the harness
-row sets (new pairs; pairs on which the training lines differ).
+Measures: the four ranking metrics (recall in the top 10%, the headline; recall at 10% false positives; AUROC;
+chance-corrected AUPRC) on the two test sets (SL protocol §22): every test line (16), and the test lines without
+measured GeneEffect (5). Validation gives the same metrics for the choice. The run record also gives them on the
+lines with and without the source and on new pairs. The cross-line ordering is not a measure of this study (the
+user's decision of 2026-12-01).
 
 ### 4.5 Work before the runs
 
@@ -148,7 +145,7 @@ row sets (new pairs; pairs on which the training lines differ).
 3. **Fetch of the second-wave files** through the Mac (the H20 does not reach figshare; the DepMap portal is not
    tested), with SHA-256 checks, then one data card for each.
 4. **Code**: the two entry points and their config keys, the caches of the new inputs for the stage-one fit lines
-   and the SL lines, the three new controls, the harness names of the new tables.
+   and the SL lines, the two new controls, the harness names of the new tables.
 5. **The harness and the baselines on the 80 training lines** (§6).
 
 Cost: one training is about two minutes on one GPU (§18); the first wave is six trainings and their controls.
@@ -162,9 +159,8 @@ Experiment code reports; people decide. A row is better than the base when all o
 3. own new input minus another line's new input: the interval is above zero on validation and on test. Without
    this, the gain comes from the added parameters or from the training, not from the line's data.
 
-A row supports a cross-line claim only when its ordering on held-out lines is above 0.5 on both splits by more than
-the base's training noise. Among the rows that pass, the best one follows the selection rule of SL protocol §8 on
-validation; test is scored once for each row and reported for every row.
+Among the rows that pass, the best one has the highest validation recall. Test is scored once for each row and
+reported for every row on both test sets; with five lines, the second set has no interval.
 
 ## 5. Lines with SL labels and no measured GeneEffect
 
@@ -197,7 +193,8 @@ records did not show the group.
   0.767 and 0.840. The score follows the line's input on validation and not on test: own input minus another
   line's input is +0.070 [+0.046, +0.098] / −0.006 [−0.029, +0.014] (the model without cell tokens). Five lines on
   each side: an interval between the two groups is not computed.
-- **In the study.** Every row of §4 reports this group. No new data is needed.
+- **In the study.** The five test lines are the second test set (SL protocol §22): every row of §4 reports the
+  four ranking metrics on it. No new data is needed.
 
 ## 6. The bulk-RNA lines are default training lines (2026-12-01)
 
