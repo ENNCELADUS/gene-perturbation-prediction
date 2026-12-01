@@ -1012,3 +1012,33 @@ def test_the_head_study_changes_the_head_and_drops_the_line_term():
             expected = copy.deepcopy(default) | {"line_term": None}
             expected["model"] |= {"head": head, "gene_inputs": gene_inputs}
             assert arm == expected
+
+
+def test_each_input_arm_is_the_base_with_one_more_input():
+    """SL protocol §23: an arm of the line-context input study differs from the base
+    (the linear head) only in one line input or one gene input."""
+    from src.model.sl_embedding import GENE_MERGES, LINE_MERGES
+
+    base = embedding.load_config(Path("configs/sl/head_linear.yaml"))
+    tables = "data/sl_gene_in_line/v2/line_inputs"
+    for name, file, components in (("context_text", "cellosaurus_text", 64),
+                                   ("lineage", "lineage", None)):  # fmt: skip
+        for merge in LINE_MERGES:
+            arm = embedding.load_config(Path(f"configs/sl/{name}_{merge}.yaml"))
+            spec = {"table": f"{tables}/{file}.parquet", "components": components,
+                    "merge": merge}  # fmt: skip
+            expected = copy.deepcopy(base)
+            expected["model"]["line_inputs"] = {name: spec}
+            assert arm == expected
+    for name in ("depmap_mutation", "depmap_copy_number"):
+        for merge in GENE_MERGES:
+            arm = embedding.load_config(Path(f"configs/sl/{name}_{merge}.yaml"))
+            spec = {"cache": f"data/sl_gene_in_line/v2/{name}", "merge": merge}
+            expected = copy.deepcopy(base)
+            expected["model"]["gene_inputs"] = {name: spec}
+            assert arm == expected
+    harness = benchmark_baselines.load_config(
+        Path("configs/sl/benchmark_line_context.yaml")
+    )
+    assert set(harness["extra_scores"]) <= set(benchmark_baselines.NAMES)
+    assert len(harness["extra_scores"]) == 16 and harness["bulk_training_lines"]

@@ -1,0 +1,72 @@
+# The line-context input study, first rows (SL protocol §23; docs/specs/2026-12-01-line-context-inputs-design.md): the
+# base model (the linear pair head chosen by the head study, configs/sl/head_linear.yaml; a second training with
+# seed 1 gives the spread between trainings), the Cellosaurus text and the lineage with each of the five merge layers,
+# and DepMap's mutations and copy number of each gene with the two gene merges. Paired differences, on validation and
+# on test: each arm against the base; each merge layer against the added token; the text against the lineage with the
+# same layer; the scale against the add.
+# `hpc/run.sh sl-baselines configs/sl/benchmark_line_context.yaml --run-id benchmark_line_context_seed0` (CPU).
+kind: sl_benchmark_baselines
+seed: 0
+output_root: outputs/sl
+task: benchmark_baselines
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
+model: data/sl_dependency_v0/raw/depmap/Model.csv
+# the linear expression model's GeneEffect, as in configs/sl/benchmark_baselines.yaml: it also sets the genes of the
+# scored rows
+stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
+extra_scores:
+  head_linear: outputs/sl/embedding/head_linear_seed0/scores/embedding.parquet
+  head_linear_seed1: outputs/sl/embedding/head_linear_seed1/scores/embedding.parquet
+  context_text_token: outputs/sl/embedding/context_text_token_seed0/scores/embedding.parquet
+  context_text_film: outputs/sl/embedding/context_text_film_seed0/scores/embedding.parquet
+  context_text_attention: outputs/sl/embedding/context_text_attention_seed0/scores/embedding.parquet
+  context_text_gate: outputs/sl/embedding/context_text_gate_seed0/scores/embedding.parquet
+  context_text_head_film: outputs/sl/embedding/context_text_head_film_seed0/scores/embedding.parquet
+  lineage_token: outputs/sl/embedding/lineage_token_seed0/scores/embedding.parquet
+  lineage_film: outputs/sl/embedding/lineage_film_seed0/scores/embedding.parquet
+  lineage_attention: outputs/sl/embedding/lineage_attention_seed0/scores/embedding.parquet
+  lineage_gate: outputs/sl/embedding/lineage_gate_seed0/scores/embedding.parquet
+  lineage_head_film: outputs/sl/embedding/lineage_head_film_seed0/scores/embedding.parquet
+  depmap_mutation_add: outputs/sl/embedding/depmap_mutation_add_seed0/scores/embedding.parquet
+  depmap_mutation_scale: outputs/sl/embedding/depmap_mutation_scale_seed0/scores/embedding.parquet
+  depmap_copy_number_add: outputs/sl/embedding/depmap_copy_number_add_seed0/scores/embedding.parquet
+  depmap_copy_number_scale: outputs/sl/embedding/depmap_copy_number_scale_seed0/scores/embedding.parquet
+top_k: 20
+bootstrap: 1000
+paired_differences:
+  - [head_linear_seed1, head_linear]
+  - [context_text_token, head_linear]
+  - [context_text_film, head_linear]
+  - [context_text_attention, head_linear]
+  - [context_text_gate, head_linear]
+  - [context_text_head_film, head_linear]
+  - [lineage_token, head_linear]
+  - [lineage_film, head_linear]
+  - [lineage_attention, head_linear]
+  - [lineage_gate, head_linear]
+  - [lineage_head_film, head_linear]
+  - [depmap_mutation_add, head_linear]
+  - [depmap_mutation_scale, head_linear]
+  - [depmap_copy_number_add, head_linear]
+  - [depmap_copy_number_scale, head_linear]
+  - [context_text_film, context_text_token]
+  - [context_text_attention, context_text_token]
+  - [context_text_gate, context_text_token]
+  - [context_text_head_film, context_text_token]
+  - [lineage_film, lineage_token]
+  - [lineage_attention, lineage_token]
+  - [lineage_gate, lineage_token]
+  - [lineage_head_film, lineage_token]
+  - [context_text_token, lineage_token]
+  - [context_text_film, lineage_film]
+  - [context_text_attention, lineage_attention]
+  - [context_text_gate, lineage_gate]
+  - [context_text_head_film, lineage_head_film]
+  - [depmap_mutation_scale, depmap_mutation_add]
+  - [depmap_copy_number_scale, depmap_copy_number_add]
+scorer_means: {}
+cross_line_ordering: []
+# true: a held-out pair is seen when a bulk-RNA training line holds it too (SL protocol §22)
+bulk_training_lines: true

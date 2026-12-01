@@ -228,7 +228,7 @@ NAMES = {
     "pie_all_head_permuted": "Backbone head on PIE's terms of another line, every "
     "row PIE can edit",
     # the head study and the line-context input study (SL protocol §23): each scorer
-    # is one sl-embedding config, by its file name; `_again` is its second training
+    # is one sl-embedding config, by its file name, with its other trainings
     **{
         f"{run}{again}": f"Gene-knowledge model, {model}{note}"
         for run, model in (
@@ -276,7 +276,11 @@ NAMES = {
                 )
             ),
         )
-        for again, note in (("", ""), ("_again", " (second training)"))
+        for again, note in (
+            ("", ""),
+            ("_again", " (second training, same seed)"),
+            ("_seed1", " (seed 1)"),
+        )
     },  # fmt: skip
     "measured_own": "Conditional score, measured Perturb-seq profile of the line "
     "(reference)",
