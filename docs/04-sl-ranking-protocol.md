@@ -1148,7 +1148,7 @@ between two unseen lines?
   the ten are non-cancer lines and two are HeLa lines.
 - **SLIdR with the line in its lineage's test** (`configs/sl/slidr_own_line.yaml`, `own_line` in
   `src/experiments/sl/slidr.py`; not in the R code). The published form reads only the lineage of a held-out line
-  (§8 of `third_party/slidr/PROVENANCE.md`). In this form a held-out line joins the training-side lines of its
+  (`third_party/slidr/PROVENANCE.md`). In this form a held-out line joins the training-side lines of its
   lineage for its own tests: with its measured GeneEffect, else stage one's predicted GeneEffect (10 of the 33
   held-out lines), and with its DepMap mutation calls, else the silenced flag of the wide-expression cache (3
   lines: MCF 10A, HeLa S3, 293T). Run `own_line_seed0` and harness run `benchmark_slidr_own_line_seed0` (2026-12-01,
