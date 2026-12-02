@@ -13,7 +13,7 @@ once. Contrasts with bootstrap intervals go in a second table. Never use bullet 
 main presentation, and name every row by what it is, not by an internal label.
 
 **Order.** The goal is SL performance, so the SL (stage two) table comes first: the cross-line ordering, recall in the top
-10%, recall at 10% false positives, AUROC and the chance-corrected AUPRC on the SL benchmark (the harness's test-metrics
+10%, NDCG in the top 10%, AUROC and the normalized AUPRC on the SL benchmark (the harness's test-metrics
 table). After it, give the stage-one numbers of the reader behind the SL model (per-line residual Spearman,
 whole-line Pearson, MSE). Stage-one accuracy is not a goal: never present it as the headline or as a bar for SL work.
 

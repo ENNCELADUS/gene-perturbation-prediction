@@ -5,10 +5,10 @@ genetic screen with both classes, over min(positives, top 10% of the list), so a
 perfect ranking gives 1 (a random ranking gives 0.10, or the positive rate where it
 is above 0.10), then the mean over a
 study's screens, over a line's studies and over a split's lines, and the per-line
-difference from pair identity. Three more metrics are averaged the same way: recall at
-10% false positives (the share of the known positives above the top 10% of the list's
-negatives; a random ranking gives 0.10 at every positive rate), AUROC (the mean
-percentile of the known positives) and the chance-corrected AUPRC, (AUPRC − positive
+difference from pair identity. Three more metrics are averaged the same way: NDCG in
+the top 10% (as the recall, with each top place weighted by 1 / log2(place + 1), so
+the order inside the top 10% counts; a perfect ranking gives 1), AUROC (the mean
+percentile of the known positives) and the normalized AUPRC, (AUPRC − positive
 rate) / (1 − positive rate) (a random ranking gives 0, a perfect one 1). Screens
 under a treatment, an activating anchor or a group-level call are scored but kept out
 of the headline.
@@ -54,7 +54,8 @@ SIDES = ("train", "val", "test")
 LIST_KEYS = ["split", "design", "condition", "study_id", "list_id", "model_id"]
 #: The only condition the headline reads (the rules' ``condition`` column).
 HEADLINE = "genetic"
-METRICS = ["recall_top10", "recall_fpr10", "auroc", "auprc_corrected"]
+#: In the order of the reports' columns.
+METRICS = ["auprc_corrected", "auroc", "recall_top10", "ndcg_top10"]
 NAMES = {
     "stage_one": "Stage one's predicted GeneEffect (linear expression model)",
     "conditional": "Conditional score (backbone: B's predicted change when A is lost)",
@@ -516,11 +517,12 @@ def no_dependency_alone(effects: pd.DataFrame, rows: pd.DataFrame) -> np.ndarray
 def positive_ranks(label: np.ndarray, score: np.ndarray) -> tuple[np.ndarray, ...]:
     """Per known positive of one list (finite scores only): its top-10% credit, the
     expected share of its tie block that falls in the top ``TOP`` of the list (a
-    random ranking gives ``TOP``), its percentile among the list's negatives (ties
-    count half), and its credit at ``TOP`` false positives: 1 when at most ``TOP`` of
-    the negatives rank above it, else the share of its tie block of negatives that
-    the remaining places hold (a random ranking gives ``TOP``). The last two are NaN
-    when the list has no negative."""
+    random ranking gives ``TOP``); its share of the list's NDCG in those top places,
+    the mean of 1 / log2(place + 1) over the places of its tie block (the last top
+    place counts in part, as in the credit) over the sum that a perfect ranking gives
+    the list's positives, so the shares of a perfect ranking sum to 1; and its
+    percentile among the list's negatives (ties count half), NaN when the list has no
+    negative."""
     keep = np.isfinite(score)
     label, score = label[keep].astype(bool), score[keep]
     ranked = np.sort(score)
@@ -530,42 +532,42 @@ def positive_ranks(label: np.ndarray, score: np.ndarray) -> tuple[np.ndarray, ..
         ranked, positive, side="left"
     )
     credit = np.clip(TOP * len(score) - above, 0, ties) / ties
+    places = np.arange(len(score))
+    discount = np.clip(TOP * len(score) - places, 0, 1) / np.log2(places + 2)
+    total = np.concatenate([[0.0], np.cumsum(discount)])
+    gain = (total[above + ties] - total[above]) / ties / total[len(positive)]
     negative = np.sort(score[~label])
     if not len(negative):
-        nan = np.full(len(positive), np.nan)
-        return credit, nan, nan
+        return credit, gain, np.full(len(positive), np.nan)
     below = np.searchsorted(negative, positive, side="left")
     tied = np.searchsorted(negative, positive, side="right") - below
-    # false-positive places left when the ranking reaches the positive
-    room = TOP * len(negative) - (len(negative) - below - tied)
-    at_fpr = np.where(tied > 0, np.clip(room / np.maximum(tied, 1), 0, 1), room >= 0)
-    return credit, (below + 0.5 * tied) / len(negative), at_fpr
+    return credit, gain, (below + 0.5 * tied) / len(negative)
 
 
 def list_records(scores: pd.DataFrame, k: int) -> pd.DataFrame:
-    """Per held-out list and scorer: the known positives' summed top-10% credit,
-    percentile and credit at 10% false positives, and the ranking metrics (AUPRC and
+    """Per held-out list and scorer: the known positives' summed top-10% credit and
+    percentile, the list's NDCG in the top 10%, and the ranking metrics (AUPRC and
     the positive rate)."""
     records = []
     for keys, group in scores.groupby([*LIST_KEYS, "scorer"], sort=True):
         label, score = group["label"].to_numpy(), group["score"].to_numpy()
-        credit, percentile, at_fpr = positive_ranks(label, score)
+        credit, gain, percentile = positive_ranks(label, score)
         defined = percentile[np.isfinite(percentile)]
         records.append(
             dict(zip([*LIST_KEYS, "scorer"], keys))
             | ranking_metrics(label, score, k)
             | {"top_credit": float(credit.sum()), "ranked_positives": len(credit),
                "top_places": TOP * int(np.isfinite(score).sum()),
-               "percentile_sum": float(defined.sum()), "percentiles": len(defined),
-               "fpr_credit": float(at_fpr[np.isfinite(at_fpr)].sum())}
+               "ndcg": float(gain.sum()),
+               "percentile_sum": float(defined.sum()), "percentiles": len(defined)}
         )  # fmt: skip
     return pd.DataFrame(records)
 
 
 def line_records(lists: pd.DataFrame) -> pd.DataFrame:
     """Per split, scorer and line: each headline screen's (genetic, both classes
-    ranked) recall in the top 10%, recall at 10% false positives, AUROC (mean
-    percentile of its positives) and chance-corrected AUPRC, averaged over a study's
+    ranked) recall and NDCG in the top 10%, AUROC (mean percentile of its
+    positives) and normalized AUPRC, averaged over a study's
     screens, then over the line's studies, so neither a large screen nor a study with
     many screens dominates."""
     keys = ["split", "scorer", "model_id"]
@@ -579,7 +581,7 @@ def line_records(lists: pd.DataFrame) -> pd.DataFrame:
         recall_top10=lambda x: (
             x["top_credit"] / np.minimum(x["ranked_positives"], x["top_places"])
         ),
-        recall_fpr10=lambda x: x["fpr_credit"] / x["percentiles"],
+        ndcg_top10=lambda x: x["ndcg"],
         auroc=lambda x: x["percentile_sum"] / x["percentiles"],
         auprc_corrected=lambda x: (
             (x["auprc"] - x["positive_rate"]) / (1 - x["positive_rate"])
@@ -1181,15 +1183,16 @@ def metrics_table(
         "**Table 7.** The two test sets, all pairs: every test line "
         f"({count['all']} lines), then the test lines without measured GeneEffect "
         f"({count['without_geneeffect']} lines, a part of the first set). In each set, "
-        "in this order: recall in the top 10%, recall at 10% false positives (the "
-        "share of a screen's SL pairs above the top 10% of its other pairs; a random "
-        "ranking gives 0.10), AUROC and the chance-corrected AUPRC, (AUPRC − positive "
-        "rate) / (1 − positive rate) (a random ranking gives 0, a perfect one 1); "
-        "mean over lines. Higher is better. — : no score in that set.",
+        "in this order: the normalized AUPRC, (AUPRC − positive rate) / (1 − positive "
+        "rate) (a random ranking gives 0, a perfect one 1), AUROC, recall in the top "
+        "10% and NDCG in the top 10% (the recall with each top place weighted by "
+        "1 / log2(place + 1), so the order inside the top 10% counts; a perfect "
+        "ranking gives 1); mean over lines. Higher is better. — : no score in that "
+        "set.",
         "",
-        "| Model | Recall top 10% | Recall 10% FP | AUROC | AUPRC | Recall top 10%, no "
-        "GeneEffect | Recall 10% FP, no GeneEffect | AUROC, no GeneEffect | AUPRC, no "
-        "GeneEffect |",
+        "| Model | Normalized AUPRC | AUROC | Recall @ top 10% | NDCG @ top 10% | "
+        "Normalized AUPRC, no GeneEffect | AUROC, no GeneEffect | Recall @ top 10%, "
+        "no GeneEffect | NDCG @ top 10%, no GeneEffect |",
         "| --- |" + " ---: |" * (2 * len(METRICS)),
         *(f"| {NAMES[s]} | " + " | ".join(cells(g, s) for g in sets) + " |"
           for s in scorers),

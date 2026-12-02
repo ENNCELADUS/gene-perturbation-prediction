@@ -109,17 +109,30 @@ def test_recall_in_the_top_tenth_and_percentiles_of_a_known_list():
     score = -np.arange(20, dtype=float)
     label = np.zeros(20, dtype=int)
     label[[0, 4]] = 1
-    credit, percentile, at_fpr = positive_ranks(label, score)
+    credit, gain, percentile = positive_ranks(label, score)
     assert credit.tolist() == [1.0, 0.0]
     assert percentile.tolist() == pytest.approx([18 / 18, 15 / 18])
-    # 18 negatives: 1.8 false-positive places; 0 and 3 negatives rank above the two.
-    assert at_fpr.tolist() == [1.0, 0.0]
+    # NDCG: the two top places weigh 1 and 1 / log2(3); the first holds a positive.
+    ideal = 1 + 1 / np.log2(3)
+    assert gain == pytest.approx([1 / ideal, 0.0])
+    # The two positives in the two top places (here tied): a perfect ranking, 1.
+    assert positive_ranks(label, label.astype(float))[1].sum() == pytest.approx(1.0)
+    # The order inside the top 10% counts: 40 pairs, 4 top places, one positive, in
+    # the first place and then in the fourth. Its recall credit is 1 in both.
+    one = np.arange(40) == 3
+    first = positive_ranks(one, one.astype(float))
+    fourth = positive_ranks(one, -np.arange(40, dtype=float))
+    assert first[0].tolist() == fourth[0].tolist() == [1.0]
+    assert first[1] == pytest.approx([1.0]) and fourth[1] == pytest.approx(
+        [1 / np.log2(5)]
+    )
     # A constant score is a random ranking: each positive's credit is 0.10.
-    credit, percentile, at_fpr = positive_ranks(label, np.zeros(20))
+    credit, gain, percentile = positive_ranks(label, np.zeros(20))
     assert credit == pytest.approx([0.1, 0.1]) and percentile.tolist() == [0.5, 0.5]
-    assert at_fpr == pytest.approx([0.1, 0.1])
-    # No negative: the percentile and the credit at 10% false positives are undefined.
-    assert all(np.isnan(v).all() for v in positive_ranks(np.ones(3), np.zeros(3))[1:])
+    assert gain == pytest.approx([0.05, 0.05])
+    # No negative: the percentile is undefined; every top place holds a positive.
+    credit, gain, percentile = positive_ranks(np.ones(3), np.zeros(3))
+    assert np.isnan(percentile).all() and gain.sum() == pytest.approx(1.0)
 
 
 def test_a_line_averages_its_studies_of_screens_and_the_gap_is_per_line():
@@ -261,7 +274,7 @@ def test_run_scores_every_list(tmp_path):
     # On E0 the measured GeneEffect ranks the one SL pair (G0, G2) first.
     # AUPRC 1 at a positive rate of 0.25: (1 - 0.25) / (1 - 0.25)
     assert by[("test", "measured_geneeffect")]["auprc_corrected"] == pytest.approx(1.0)
-    assert by[("test", "measured_geneeffect")]["recall_fpr10"] == pytest.approx(1.0)
+    assert by[("test", "measured_geneeffect")]["ndcg_top10"] == pytest.approx(1.0)
     assert "Table 7" in report and "The two test sets" in report
     table = report[report.index("**Table 7.**") :]
     # the measured control has no score in a line without GeneEffect
@@ -425,7 +438,7 @@ def test_a_scorer_mean_is_the_mean_of_its_scorers_per_line():
     lines = pd.DataFrame(
         {"split": "val", "scorer": ["a", "a", "b"], "model_id": ["L0", "L1", "L0"],
          "positives": [3, 4, 5], "studies": [2, 1, 1], "screens": [4, 1, 2],
-         "recall_top10": [0.2, 0.5, 0.4], "recall_fpr10": [0.1, 0.5, 0.3],
+         "recall_top10": [0.2, 0.5, 0.4], "ndcg_top10": [0.1, 0.5, 0.3],
          "auroc": [0.6, 0.5, 0.8], "auprc_corrected": [0.0, 0.0, 0.5]}
     )  # fmt: skip
     out = with_scorer_means(lines, {"m": ["a", "b"]})
@@ -435,7 +448,7 @@ def test_a_scorer_mean_is_the_mean_of_its_scorers_per_line():
     # L1 has no score of b: no derived row
     assert derived["model_id"].tolist() == ["L0"]
     row = derived.iloc[0]
-    metrics = ["recall_top10", "recall_fpr10", "auroc", "auprc_corrected"]
+    metrics = ["recall_top10", "ndcg_top10", "auroc", "auprc_corrected"]
     assert row[metrics].tolist() == pytest.approx([0.3, 0.2, 0.7, 0.25])
     assert row[["positives", "studies", "screens"]].tolist() == [3, 2, 4]
 

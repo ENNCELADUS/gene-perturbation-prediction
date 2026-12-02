@@ -997,6 +997,14 @@ score `s = f + D − mean over R of D` are those of §19.
     ranking and 1 for a perfect one; it replaces AUPRC over the positive rate in the harness, whose top value was
     1 / positive rate. Both are averaged over screens, studies, then lines. The harness report gives the four ranking
     metrics on the two test sets in one table (§22); the cross-line ordering has its own table.
+  - *NDCG in the top 10% replaces recall at 10% false positives* (2026-12-02, by the user's decision; code
+    `positive_ranks`). The two recalls ranked the scorers almost the same (Spearman 0.94 over the 41 scorers of the
+    head study and the line-context study, on test), so the second one added little. NDCG in the top 10% is the recall
+    in the top 10% with each top place weighted by 1 / log2(place + 1): the order inside the top 10% counts. It is
+    divided by the value of a perfect ranking (the positives in the first places), so a perfect ranking gives 1; a tie
+    block shares its places, and the last top place counts in part, as in the recall. The reports name and order the
+    four metrics as `model-status.html` does: normalized AUPRC (the chance-corrected AUPRC above), AUROC, recall @ top
+    10%, NDCG @ top 10%. A record written before this date holds `recall_fpr10` and no `ndcg_top10`.
 - **Rows of the study.** One config each, seed 0, run id `<config>_seed0`, without cell tokens; each row is the row
   above with one change:
 
