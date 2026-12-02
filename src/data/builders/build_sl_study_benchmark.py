@@ -20,7 +20,7 @@ from src.data.builders.build_sl_screen_benchmark import geneeffect_namer, symbol
 from src.data.builders.sl_study_readers import COLUMNS, READERS
 from src.data.depmap import LINE_IDENTITIES, identity_spellings, read_line_identities
 from src.data.io import write_json, write_parquet
-from src.data.labels import parse_gene_symbol
+from src.data.depmap import depmap_symbol
 
 LINE = re.compile(r"^(?P<line>.*?)\s*\[(?P<model_id>ACH-\d{6})\]$")
 
@@ -75,7 +75,7 @@ def build(
     if missing:
         raise KeyError(f"ready rules without a reader: {missing}")
     geneeffect = {
-        parse_gene_symbol(column)
+        depmap_symbol(column)
         for column in pd.read_csv(gene_effect, nrows=0).columns[1:]
     }
     hgnc = pd.read_csv(

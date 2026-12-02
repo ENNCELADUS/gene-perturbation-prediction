@@ -7,7 +7,6 @@ training lines, and every row (held out or not) is centred on that fit."""
 from __future__ import annotations
 
 import logging
-import re
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -17,12 +16,10 @@ from typing import Final
 import numpy as np
 import pandas as pd
 
+from src.data.depmap import read_depmap_matrix
 from src.data.splits import FixedSplit
 
 DEPENDENCY_THRESHOLD: Final = -0.5
-
-
-_GENE_EFFECT_COLUMN_RE: Final = re.compile(r"^(?P<symbol>\S+) \((?P<entrez>\d+)\)$")
 
 
 def fit_variable_gene_membership(
@@ -146,30 +143,9 @@ def _unique_strings(values: Sequence[object], label: str) -> tuple[str, ...]:
     return result
 
 
-def parse_gene_symbol(column: object) -> str:
-    """Parse and normalize DepMap's ``SYMBOL (EntrezID)`` header."""
-    text = str(column).strip()
-    match = _GENE_EFFECT_COLUMN_RE.fullmatch(text)
-    if match is None:
-        raise ValueError(f"invalid DepMap GeneEffect column: {text!r}")
-    return match.group("symbol").upper()
-
-
 def load_geneeffect_long(path: Path, split: FixedSplit) -> pd.DataFrame:
     """Load CRISPRGeneEffect.csv into canonical ModelID/symbol long form."""
-    wide = pd.read_csv(path, index_col=0)
-    wide.index = wide.index.astype(str)
-    if not wide.index.is_unique:
-        duplicates = sorted(wide.index[wide.index.duplicated()].unique())
-        raise ValueError(f"GeneEffect contains duplicate ModelIDs: {duplicates[:10]}")
-    symbols = [parse_gene_symbol(column) for column in wide.columns]
-    if len(symbols) != len(set(symbols)):
-        duplicates = sorted(
-            symbol for symbol, count in Counter(symbols).items() if count > 1
-        )
-        raise ValueError(
-            f"GeneEffect columns map to duplicate symbols: {duplicates[:10]}"
-        )
+    wide = read_depmap_matrix(path)
     expected_missing = set(split.unlabeled_train)
     observed_missing = set(split.all_model_ids) - set(wide.index)
     if observed_missing != expected_missing:
@@ -180,26 +156,10 @@ def load_geneeffect_long(path: Path, split: FixedSplit) -> pd.DataFrame:
     selected_ids = [
         model_id for model_id in split.all_model_ids if model_id in wide.index
     ]
-    selected = wide.loc[selected_ids]
-    numeric = selected.apply(pd.to_numeric, errors="coerce")
-    invalid = selected.notna() & numeric.isna()
-    if invalid.any().any():
-        invalid_positions = np.argwhere(invalid.to_numpy())[:10]
-        examples = [
-            (
-                str(selected.index[row]),
-                str(selected.columns[column]),
-                str(selected.iloc[row, column]),
-            )
-            for row, column in invalid_positions
-        ]
-        raise ValueError(
-            f"GeneEffect contains nonnumeric nonmissing values: {examples}"
-        )
+    numeric = wide.loc[selected_ids]
     infinite = np.isinf(numeric.to_numpy())
     if infinite.any():
         raise ValueError(f"GeneEffect contains {int(infinite.sum())} infinite values")
-    numeric.columns = symbols
     return (
         numeric.rename_axis("model_id")
         .reset_index()

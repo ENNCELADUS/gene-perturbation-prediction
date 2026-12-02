@@ -6,7 +6,12 @@ import math
 
 import pytest
 
-from src.data.depmap import read_depmap_matrix, read_model_ids, read_models
+from src.data.depmap import (
+    depmap_symbol,
+    read_depmap_matrix,
+    read_model_ids,
+    read_models,
+)
 
 OMICS = (
     ",SequencingID,ModelConditionID,ModelID,IsDefaultEntryForMC,"
@@ -16,6 +21,15 @@ OMICS = (
     "2,S3,MC3,ACH-2,Yes,Yes,0.5,2\n"
 )
 CRISPR = ",A1BG (1),A2M (2)\nACH-1,0.1,\nACH-2,-1.0,0.3\n"
+
+
+def test_depmap_symbol_parses_and_refuses():
+    assert depmap_symbol("TP53 (7157)") == "TP53"
+    assert depmap_symbol("C10orf105 (118812)") == "C10ORF105"
+    assert depmap_symbol("ZNF781 (Unknown)") == "ZNF781"
+    for malformed in ("TP53", "TP53 (legacy) (7157)", "TP53  (7157)"):
+        with pytest.raises(ValueError, match="not a DepMap gene column"):
+            depmap_symbol(malformed)
 
 
 def write(path, text):

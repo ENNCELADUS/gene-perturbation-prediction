@@ -389,17 +389,19 @@ def buffer_cache(
 def by_symbol(frame: pd.DataFrame, path: Path) -> pd.DataFrame:
     """ModelID x upper-cased symbol of ``SYMBOL (entrez)`` gene columns; the first
     column of a symbol is kept; a ModelID with two rows raises. A column without a
-    symbol (the row number, a bare Ensembl ID) is left out; a file without any gene
-    column raises."""
-    from src.data.labels import parse_gene_symbol
+    symbol (the row number, a bare Ensembl ID) or without an Entrez ID (``(Unknown)``)
+    is left out; a file without any gene column raises."""
+    from src.data.depmap import depmap_symbol
 
     frame.index = frame.index.astype(str)
     if not frame.index.is_unique:
         raise ValueError(f"{path}: a ModelID has more than one row")
     symbols = {}
     for column in frame.columns:
+        if str(column).strip().endswith(" (Unknown)"):
+            continue
         try:
-            symbols[column] = parse_gene_symbol(column)
+            symbols[column] = depmap_symbol(column)
         except ValueError:
             continue
     if not symbols:

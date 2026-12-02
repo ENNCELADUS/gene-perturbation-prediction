@@ -12,7 +12,6 @@ from src.data.labels import (
     fit_residual_scale,
     fit_selective_genes,
     load_geneeffect_long,
-    parse_gene_symbol,
 )
 from src.data.splits import FixedSplit
 
@@ -51,13 +50,7 @@ def _labels() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def test_geneeffect_symbol_parsing_and_duplicate_rejection(tmp_path: Path) -> None:
-    assert parse_gene_symbol("TP53 (7157)") == "TP53"
-    assert parse_gene_symbol("C10orf105 (118812)") == "C10ORF105"
-    for malformed in ("TP53", "TP53 (legacy) (7157)", "TP53  (7157)"):
-        with pytest.raises(ValueError, match="invalid"):
-            parse_gene_symbol(malformed)
-
+def test_geneeffect_duplicate_symbol_rejection(tmp_path: Path) -> None:
     split = _split()
     frame = pd.DataFrame(
         [[1.0, 2.0]] * 11,
@@ -99,7 +92,7 @@ def test_geneeffect_long_rejects_nonnumeric_and_infinite_values(tmp_path: Path) 
     path = tmp_path / "geneeffect.csv"
     frame.loc["T1", "TP53 (7157)"] = "corrupt"
     frame.to_csv(path)
-    with pytest.raises(ValueError, match="nonnumeric"):
+    with pytest.raises(ValueError, match="could not convert"):
         load_geneeffect_long(path, split)
     frame.loc["T1", "TP53 (7157)"] = np.inf
     frame.to_csv(path)

@@ -44,7 +44,7 @@ import pandas as pd
 
 from src.data.depmap import read_line_identities
 from src.data.io import write_json, write_parquet, write_text
-from src.data.labels import parse_gene_symbol
+from src.data.depmap import depmap_symbol
 from src.data.splits import FixedSplit, assert_fit_eligible, load_geneeffect_split
 from src.experiments.config import read_yaml, require_keys
 from src.experiments.run_dir import bind
@@ -277,7 +277,7 @@ def read_gene_effect(path: Path) -> pd.DataFrame:
     """DepMap GeneEffect, lines x symbols."""
     wide = pd.read_csv(path, index_col=0)
     wide.index = wide.index.astype(str)
-    wide.columns = [parse_gene_symbol(column) for column in wide.columns]
+    wide.columns = [depmap_symbol(column) for column in wide.columns]
     return wide
 
 
