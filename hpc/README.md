@@ -629,7 +629,7 @@ Five more published models run on the benchmark with their official code, vendor
 model fits on the training lines and the labelled bulk-only lines (MuSL: the training lines; it needs single cells)
 and writes `scores.parquet` under `outputs/sl/<model>/seed0/`. `setup.sh` builds the model's own environment and
 fetches the released files that the H20 reaches (SHA-256 checked). The folders with `_fidelity` hold the runs after the
-fidelity fixes of 2026-12-02 (SL protocol §25); the folders without it hold the runs before them. PromptCASL also
+fidelity fixes of 2026-12-02 (SL protocol §26); the folders without it hold the runs before them. PromptCASL also
 reads the mutation records of DepMap 24Q4 (`data/sl_baselines/depmap24q4/OmicsSomaticMutations.csv`). On port 30757 start a long run with
 `setsid nohup ... > outputs/launches/<id>.log 2>&1 < /dev/null &`.
 

@@ -103,7 +103,7 @@ extra_scores:
   slidr_own_line: outputs/sl/slidr/own_line_seed0_fidelity/scores.parquet
   dekegel_paralog: outputs/sl/dekegel/scores.parquet
   kebabci_paralog: outputs/sl/kebabci/seed0_fidelity/scores.parquet
-  paris: outputs/sl/paris_benchmark/seed0/scores.parquet
+  paris: outputs/sl/paris_benchmark/seed0_fidelity/scores.parquet
 top_k: 20
 bootstrap: 1000
 paired_differences:

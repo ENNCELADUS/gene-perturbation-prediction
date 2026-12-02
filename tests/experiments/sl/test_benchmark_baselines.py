@@ -566,6 +566,20 @@ def test_the_basal_input_config_names_only_scorers_the_harness_knows():
     assert len(controls) == 3 and controls <= benchmark_baselines.NOT_MODELS
 
 
+def test_the_baseline_fidelity_config_names_only_scorers_the_harness_knows():
+    """SL protocol §26: each fixed baseline has its stored run beside it, and a stored
+    run is a reference, never the best row."""
+    from src.experiments.run_dir import REPO_ROOT
+
+    config = load_config(REPO_ROOT / "configs/sl/benchmark_baseline_fidelity.yaml")
+    tables = set(config["extra_scores"])
+    assert tables <= set(benchmark_baselines.NAMES)
+    assert {n for pair in config["paired_differences"] for n in pair} <= tables
+    stored = {t for t in tables if t.endswith("_before_fixes")}
+    assert len(stored) == 9 and stored <= benchmark_baselines.NOT_MODELS
+    assert {t.removesuffix("_before_fixes") for t in stored} <= tables
+
+
 def test_the_bulk_only_lines_are_training_lines_when_the_config_says_so(tmp_path):
     """SL protocol §22: with ``bulk_training_lines`` the rows of a bulk-only line of
     the split file are training rows; without it they are outside the split."""

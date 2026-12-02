@@ -247,10 +247,18 @@ NAMES = {
         )
     },  # fmt: skip
 }
+# the stored runs of the baselines that the fidelity fixes changed (SL protocol §26)
+NAMES |= {
+    f"{name}_before_fixes": f"{NAMES[name]}, before the fidelity fixes"
+    for name in (
+        "promptcasl", "kebabci_paralog_predicted", "kebabci_paralog", "kg4sl",
+        "mvgcn_isl", "mit4sl", "slidr", "slidr_own_line", "paris",
+    )
+}  # fmt: skip
 #: Scorers that check the code or give a reference; never the best row.
 NOT_MODELS = {
     "measured_geneeffect", "kebabci_paralog", "labels", "random",
-    *(name for name in NAMES if name.endswith("_no_cells")),
+    *(name for name in NAMES if name.endswith(("_no_cells", "_before_fixes"))),
 }  # fmt: skip
 #: Scorers ranked beside each partial scorer on the rows it covers (Table 4).
 COVERED_WITH = ("pair_identity", "labels", "random")
