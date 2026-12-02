@@ -25,6 +25,7 @@ ROWS = pd.DataFrame(
         "gene_b": ["A", "C", "B", "A", "Z", "B"],
         "label": [1.0, 0.0, 0.0, 1.0, 0.0, None],
         "condition": ["genetic"] * 6,
+        "study_id": ["S1"] * 6,
     }
 )
 SPLIT = {

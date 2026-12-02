@@ -66,16 +66,17 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "hpc" / "paralog"))
 sys.path.insert(0, str(ROOT / "hpc" / "common"))
 
-import sl_common  # noqa: E402
 from dekegel_scores import entrez_symbols, table_s8  # noqa: E402
-
-from src.data.depmap import read_depmap_matrix  # noqa: E402
-from src.experiments.sl.slidr import (  # noqa: E402
+from sl_common import (  # noqa: E402
     FIT_SIDES,
     HELD_SIDES,
     SCORED_SIDES,
-    read_copy_number,
+    benchmark_rows,
+    line_pair_labels,
 )
+
+from src.data.depmap import read_depmap_matrix  # noqa: E402
+from src.experiments.sl.slidr import read_copy_number  # noqa: E402
 
 DEPMAP = ROOT / "data/sl_dependency_v0/raw/depmap"
 BASELINES = ROOT / "data/sl_baselines"
@@ -299,22 +300,6 @@ def mean_input(table: pd.DataFrame, fit_lines, held_lines) -> pd.DataFrame:
     return out
 
 
-def benchmark_rows(labels: Path, split: Path) -> pd.DataFrame:
-    sides = json.loads(split.read_text())
-    side = {m: s for s in FIT_SIDES + HELD_SIDES for m in sides[s]}
-    rows = pd.read_parquet(
-        labels,
-        columns=["model_id", "gene_a", "gene_b", "label", "condition", "study_id"],
-    )
-    rows = rows[rows["label"].notna() & rows["model_id"].isin(side)]
-    return rows.assign(
-        side=rows["model_id"].map(side),
-        label=rows["label"].astype(int),
-        gene_1=np.minimum(rows["gene_a"], rows["gene_b"]),
-        gene_2=np.maximum(rows["gene_a"], rows["gene_b"]),
-    )
-
-
 def main() -> None:
     from sklearn.ensemble import RandomForestClassifier
     from sklearn.metrics import roc_auc_score
@@ -390,7 +375,7 @@ def main() -> None:
         rows["gene_1"].isin(essential) | rows["gene_2"].isin(essential)
     )
     # one training sample per (line, pair): SL when half or more of its rows are SL
-    fit = sl_common.line_pair_labels(
+    fit = line_pair_labels(
         rows[eligible & rows["side"].isin(FIT_SIDES) & (rows["condition"] == "genetic")]
     )
     # the held-out rows, and the training lines' rows in sample

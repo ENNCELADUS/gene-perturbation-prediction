@@ -22,17 +22,17 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 from benchmark import NAMES, read_gene  # noqa: E402
 from common import (  # noqa: E402
     OFFICIAL_DATA,
-    SL_FIT_SIDES,
-    SL_HELD_SIDES,
     SL_LABELS,
+    SL_SPLIT,
     SYMBOL_MAP,
     configure,
     paths,
-    sl_split_sides,
 )
+from sl_common import FIT_SIDES, HELD_SIDES, split_sides  # noqa: E402
 
 
 def main() -> None:
@@ -52,7 +52,7 @@ def main() -> None:
     from fast_classifier import fast_pair_classifier, fast_via_film
     from net_layers import FiLMNet, SLNet
 
-    sides = sl_split_sides()
+    sides = split_sides(SL_SPLIT)
     files = sorted((p["perturb"] / "subtracted_embs").glob("*.csv"))
     with ProcessPoolExecutor(32) as pool:
         rows = pd.concat(pool.map(read_gene, files, chunksize=64), ignore_index=True)
@@ -61,8 +61,8 @@ def main() -> None:
     rows = rows[rows["gene"].isin(gene2vec)].reset_index(drop=True)
     side = rows["patient_id"].map(sides)
     columns = [str(i) for i in range(512)]
-    fit_mean = rows.loc[side.isin(SL_FIT_SIDES)].groupby("gene")[columns].mean()
-    held = rows[side.isin(SL_HELD_SIDES)].reset_index(drop=True)
+    fit_mean = rows.loc[side.isin(FIT_SIDES)].groupby("gene")[columns].mean()
+    held = rows[side.isin(HELD_SIDES)].reset_index(drop=True)
 
     def embedding(delta: np.ndarray, frame: pd.DataFrame, ve) -> pd.DataFrame:
         """V(line, gene) of benchmark.py's stage one for the rows of ``frame``."""
@@ -98,7 +98,7 @@ def main() -> None:
     columns_read = ["model_id", "gene_a", "gene_b", "label"]
     labels = pd.read_parquet(SL_LABELS, columns=columns_read)
     labels = labels[
-        labels["label"].notna() & labels["model_id"].map(sides).isin(SL_HELD_SIDES)
+        labels["label"].notna() & labels["model_id"].map(sides).isin(HELD_SIDES)
     ]
     every = labels[["model_id", "gene_a", "gene_b"]].drop_duplicates()
     every = every.assign(

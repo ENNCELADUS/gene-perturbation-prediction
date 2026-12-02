@@ -21,17 +21,19 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 from common import (  # noqa: E402
     DICTIONARIES,
     OFFICIAL_DATA,
     SL_LABELS,
+    SL_SPLIT,
     SYMBOL_MAP,
     configure,
     mark_done,
     paths,
     run_config,
-    sl_split_sides,
 )
+from sl_common import split_sides  # noqa: E402
 
 
 def main() -> None:
@@ -85,7 +87,7 @@ def main() -> None:
 
     if benchmark:
         labels = pd.read_parquet(SL_LABELS, columns=["model_id", "gene_a", "gene_b"])
-        labels = labels[labels["model_id"].isin(sl_split_sides())]
+        labels = labels[labels["model_id"].isin(split_sides(SL_SPLIT))]
         SL_genes = dict.fromkeys(sorted(set(labels["gene_a"]) | set(labels["gene_b"])))
     else:
         with open(OFFICIAL_DATA / "Human_SL_pairs.pkl", "rb") as f:
@@ -139,7 +141,7 @@ def main() -> None:
 
     adata_hvg = adata2[:, hvgs]
     if benchmark:
-        adata_hvg = adata_hvg[adata_hvg.obs_names.isin(sl_split_sides())]
+        adata_hvg = adata_hvg[adata_hvg.obs_names.isin(split_sides(SL_SPLIT))]
     p["tokenize_input"].mkdir(parents=True, exist_ok=True)
     adata_hvg.write_h5ad(p["sl_hvg_h5ad"])
 

@@ -13,12 +13,17 @@ pairs tie in the middle of the released scores (0.01-0.43; 0.5 would rank them f
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "hpc" / "common"))
+
+from sl_common import SCORED_SIDES, benchmark_rows  # noqa: E402
+
 #: SHA-256 of the downloaded Table S8 (2026-11-12).
 TABLE_S8_SHA256 = "8925be5cf847b201f986b2326507e6ec8204f174a03dcfd627e8d08879e9ca6f"
 
@@ -52,15 +57,6 @@ def table_s8(path: Path, symbols: dict[str, str]) -> pd.DataFrame:
     return out.drop_duplicates(["gene_1", "gene_2"])
 
 
-def benchmark_pairs(labels: Path, split: Path) -> pd.DataFrame:
-    """The labelled pairs of the training, validation and test lines."""
-    sides = json.loads(split.read_text())
-    lines = set(sides["train"]) | set(sides["val"]) | set(sides["test"])
-    rows = pd.read_parquet(labels, columns=["model_id", "gene_a", "gene_b", "label"])
-    rows = rows[rows["label"].notna() & rows["model_id"].isin(lines)]
-    return rows[["gene_a", "gene_b"]].drop_duplicates().reset_index(drop=True)
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
@@ -84,7 +80,9 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     cli = parser.parse_args()
     table = table_s8(cli.table, entrez_symbols(cli.gene_effect))
-    pairs = benchmark_pairs(cli.labels, cli.split)
+    rows = benchmark_rows(cli.labels, cli.split)
+    pairs = rows.loc[rows["side"].isin(SCORED_SIDES), ["gene_a", "gene_b"]]
+    pairs = pairs.drop_duplicates().reset_index(drop=True)
     key = pd.MultiIndex.from_arrays(
         [
             np.minimum(pairs["gene_a"], pairs["gene_b"]),

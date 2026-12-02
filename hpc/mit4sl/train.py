@@ -21,6 +21,7 @@ scores_mean_input.parquet, with the same fill.
 import argparse
 import json
 import pickle
+import sys
 import time
 from pathlib import Path
 
@@ -91,10 +92,12 @@ def _cell_graphs(self, data, device):
 official_model.CellLineGraphEncoder.forward = _cell_graphs
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "hpc" / "common"))
+from sl_common import HELD_SIDES  # noqa: E402
+
 OFFICIAL_CODE = ROOT / "third_party/mit4sl"
 OFFICIAL_DATA = ROOT / "data/mit4sl/official/MultiOmics_feature"
 NODE_COUNT = 27671  # util.Downstream_data_preprocess_cell: genes of the PrimeKG graph
-HELD = ("val", "test")
 
 
 def split_data(task: Path, name: str, node_type: dict):
@@ -206,9 +209,9 @@ def main() -> None:
         )  # fmt: skip
         scores = {
             n: predict(model, loader[n], parts[n][0], parts[n][2], parts[n][3], device)
-            for n in HELD
+            for n in HELD_SIDES
         }
-        auroc = {n: float(roc_auc_score(parts[n][0][3], scores[n])) for n in HELD}
+        auroc = {n: float(roc_auc_score(parts[n][0][3], scores[n])) for n in HELD_SIDES}
         history.append(
             {"epoch": epoch, "loss": log["loss"], "val_auroc": auroc["val"],
              "test_auroc": auroc["test"], "seconds": time.perf_counter() - start}
@@ -228,14 +231,14 @@ def main() -> None:
     train_auroc = float(roc_auc_score(train_part[0][3], best["scores"]["train"]))
     mean_id = json.loads((cli.data / "prepare.json").read_text())["mean_input_cell_id"]
     mean_scores = {}
-    for n in HELD:
+    for n in HELD_SIDES:
         data, _, num_nodes, ori = parts[n]
         data, ori = data.copy(), ori.copy()
         data[2] = ori[2] = mean_id  # every row on the mean-input graph
         mean_scores[n] = predict(model, loader[n], data, num_nodes, ori, device)
 
     sides = json.loads(cli.split.read_text())
-    held_lines = {m for s in HELD for m in sides[s]}
+    held_lines = {m for s in HELD_SIDES for m in sides[s]}
     scored_lines = held_lines | set(sides["train"])
     labels = pd.read_parquet(
         cli.labels, columns=["model_id", "gene_a", "gene_b", "label"]
@@ -258,8 +261,8 @@ def main() -> None:
             covered=out["score"].notna(), score=out["score"].fillna(fill)
         ), fill
 
-    out, fill = table(best["scores"], ("train", *HELD), scored_lines)
-    mean_out, _ = table(mean_scores, HELD, held_lines, fill)
+    out, fill = table(best["scores"], ("train", *HELD_SIDES), scored_lines)
+    mean_out, _ = table(mean_scores, HELD_SIDES, held_lines, fill)
     cli.out.mkdir(parents=True, exist_ok=True)
     out.to_parquet(cli.out / "scores.parquet", index=False)
     mean_out.to_parquet(cli.out / "scores_mean_input.parquet", index=False)

@@ -15,12 +15,18 @@ HELD_SIDES = ("val", "test")
 SCORED_SIDES = ("train", *HELD_SIDES)
 
 
+def split_sides(split: Path) -> dict[str, str]:
+    """ModelID -> side of the SL split, for the fit and the held-out lines."""
+    sides = json.loads(Path(split).read_text())
+    return {m: s for s in FIT_SIDES + HELD_SIDES for m in sides[s]}
+
+
 def benchmark_rows(labels: Path, split: Path) -> pd.DataFrame:
     """Labelled rows of the fit and held-out lines, with the pair in sorted order."""
-    sides = json.loads(Path(split).read_text())
-    side = {m: s for s in FIT_SIDES + HELD_SIDES for m in sides[s]}
+    side = split_sides(split)
     rows = pd.read_parquet(
-        labels, columns=["model_id", "gene_a", "gene_b", "label", "condition"]
+        labels,
+        columns=["model_id", "gene_a", "gene_b", "label", "condition", "study_id"],
     )
     rows = rows[rows["label"].notna() & rows["model_id"].isin(side)].reset_index(
         drop=True
