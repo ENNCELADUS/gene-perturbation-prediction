@@ -1286,3 +1286,52 @@ two test sets is the result, the 16 test lines decide.
 - **Not done.** The text with PIE's own encoder (`text-embedding-3-large`; it needs OpenAI credits), the newest
   releases of two files (26Q1 global signatures, DepMap's harmonized protein table; they need a browser download),
   and the second H20 container (port 30838 refused the login key, so every run used the four GPUs of port 30757).
+
+## 24. Every variant under the validation normalized AUPRC, and one text encoder (2026-12-02)
+
+- **What ran.** Each of the 49 `sl_embedding` configs was trained again at seed 0 with the selection rule of
+  2026-12-02 (§8: the validation normalized AUPRC chooses the epoch and the phase), run id `<config>_seed0_auprc`,
+  and the earlier logistic-regression model with its penalty chosen by the same metric
+  (`conditional_buffer_seed0_auprc`). One harness run scores them with the 14 published baselines, which keep their
+  scores (each keeps the selection rule of its paper): `configs/sl/benchmark_auprc_selection.yaml`, run
+  `benchmark_auprc_selection_seed0`, H20 ports 30757 and 30838, code `632fabd` to `5d6650d`; record
+  `results/sl_auprc_selection_seed0/`. The harness gives the four metrics of §20 (NDCG in the top 10% in place of
+  the recall at 10% false positives) and the paired line bootstrap for the normalized AUPRC and the recall.
+- **The default model** (linear pair head, Tx1-3B basal cell tokens, 80 training lines). Normalized AUPRC 0.298
+  validation / 0.335 on the 16 test lines / 0.324 on the 5 test lines without measured GeneEffect; AUROC 0.797 and
+  0.786 on the two test sets; recall in the top 10% 0.538 / 0.538 / 0.492; NDCG in the top 10% 0.500 and 0.465.
+  Under the rule of 2026-12-01 the test recall was 0.531 and 0.478. Minus PromptCASL on the 16 test lines:
+  normalized AUPRC +0.097 [+0.046, +0.151], recall +0.091 [+0.038, +0.144]; minus Kebabci on predicted GeneEffect
+  (the published baseline with the highest normalized AUPRC, 0.240): +0.095 [+0.057, +0.137].
+- **Head study.** Validation normalized AUPRC of the eleven arms: 0.289 to 0.311. The highest is the linear head
+  with the own expression of each gene (0.311); minus the linear head (0.298) it is +0.013 [+0.002, +0.025] on
+  validation and −0.009 [−0.025, +0.002] on test (recall +0.016 [+0.002, +0.029] and −0.004 [−0.030, +0.023]). By
+  the arm rule of §8 this arm is the choice. The default was not changed on 2026-12-02: the gain is on validation
+  only, and the difference between two seeds of one arm was larger than the spread of the arms in the runs of
+  2026-12-01. The user decides. No other head is above the linear head on validation beyond the interval, and on
+  test every other head is at or below it (−0.035 to −0.014 in normalized AUPRC).
+- **Context inputs.** The 21 arms of §23, each minus the linear head: validation normalized AUPRC −0.049 to
+  +0.013, test −0.066 to −0.003, test recall −0.063 to +0.000. Above the linear head on validation beyond the
+  interval: the Cellosaurus text as FiLM on the basal state (+0.013 [+0.005, +0.023]; test −0.009 [−0.030,
+  +0.008]) and the lineage as FiLM on the pair head (+0.012 [+0.003, +0.021]; test −0.003 [−0.022, +0.016]).
+  No arm is above it on test.
+- **One text encoder.** The Cellosaurus text is now embedded with the open encoder `Qwen/Qwen3-Embedding-8B` at
+  `1d8ad4ca` (Apache-2.0; 4,096 values, the state of the last token, no instruction before the text; read as 64
+  components) in place of `BAAI/bge-m3`, which is removed from the code. The five text arms above read it; their
+  `BAAI/bge-m3` runs under this rule were removed before the harness, so the two encoders have no comparison under
+  one rule. The arm
+  `configs/sl/text_qwen3.yaml` is the text arm with the added token and with the gene function text from the same
+  encoder (PIE's 31,684 gene texts; 17,607 of the 17,787 axis genes) in place of PIE's `text-embedding-3-large`
+  vectors. Minus the same arm with PIE's gene text: normalized AUPRC −0.009 [−0.030, +0.014] on validation and
+  −0.014 [−0.050, +0.015] on test. The gene text from Qwen3 gives no gain and no loss beyond the interval, so the
+  default model keeps PIE's vectors. The added token is one of the two lowest merge layers under this rule
+  (−0.037 [−0.076, −0.004] on validation against the linear head), so this arm is below the default (−0.046 on
+  validation, −0.078 on test).
+- **Names.** Since 2026-12-02 the scRNA-seq input of a line is its basal single-cell profile (basal cells, basal
+  cell tokens, basal mean token, basal state) and the other data of the line are context inputs (config keys
+  `model.context_inputs` and `model.gene_context_inputs`; before: `line_inputs`, `gene_inputs`). Run records before
+  that date hold the old keys.
+- **Not done.** A second seed (the user's decision: one seed in the development stage); the Qwen3 gene text in the
+  default model without the line text; Qwen3 with a task instruction before the text; Table 2 of
+  `model-status.html` (seen and new pairs) keeps its source of 2026-11-26.
+
