@@ -1,6 +1,6 @@
 <div align="center">
 
-  <h1>Generalizable Synthetic-Lethality Discovery by Virtual-Cell Composition</h1>
+  <h1>Generalizable Synthetic Lethality Prediction Across Unseen Contexts</h1>
 
   <h2>Context-specific synthetic-lethality ranking in held-out cancer cell lines.</h2>
 
@@ -21,8 +21,8 @@ Stage one predicts DepMap GeneEffect for held-out cell lines; stage two ranks SL
 ## Quick start
 
 ```bash
-git clone git@github.com:ENNCELADUS/context-specific-synthetic-lethality.git
-cd context-specific-synthetic-lethality
+git clone git@github.com:ENNCELADUS/generalizable-synthetic-lethality-prediction-across-unseen-contexts.git
+cd generalizable-synthetic-lethality-prediction-across-unseen-contexts
 uv sync                                                   # Python 3.11–3.12, project-local .venv
 uv run python -m pytest tests -q > pytest.txt 2>&1        # synthetic fixtures, no external data
 .venv/bin/ruff check .
