@@ -239,9 +239,8 @@ def main() -> None:
         mean_scores[n] = predict(model, loader[n], data, num_nodes, ori, device)
 
     def keyed(scores: dict, names: tuple) -> pd.Series:
-        """The scores of prepare.py's keys files, by (model_id, gene_1, gene_2): the
-        labels store each pair sorted, so the keys' gene_a, gene_b are gene_1,
-        gene_2."""
+        """The scores of prepare.py's keys files, by the stored (model_id, gene_a,
+        gene_b): the model reads the two genes in order."""
         keys = pd.concat(
             [pd.read_csv(task / f"keys_{n}_0.csv").assign(score=scores[n])
              for n in names],
@@ -251,13 +250,14 @@ def main() -> None:
 
     rows = benchmark_rows(cli.labels, cli.split)
     written = write_line_scores(
-        cli.out, rows, keyed(best["scores"], ("train", *HELD_SIDES))
+        cli.out, rows, keyed(best["scores"], ("train", *HELD_SIDES)), oriented=True
     )
     written_mean = write_line_scores(
         cli.out,
         rows[rows["side"].isin(HELD_SIDES)],
         keyed(mean_scores, HELD_SIDES),
         name="scores_mean_input",
+        oriented=True,
     )
     metrics = {
         "epochs": epochs,

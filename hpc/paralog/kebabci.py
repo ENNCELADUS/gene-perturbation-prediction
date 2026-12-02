@@ -392,16 +392,12 @@ def main() -> None:
     covered = x_held[REQUIRED].notna().all(axis=1)
     score = pd.Series(np.nan, index=held.index)
     score[covered.index[covered]] = forest.predict_proba(x_held[covered])[:, 1]
-    covered_rows = held[score.notna()]
+    # the features read the sorted pair, so both stored orders of a pair in a line
+    # have one score
+    by_pair = held.assign(score=score).dropna(subset=["score"])
+    by_pair = by_pair.drop_duplicates(["model_id", "gene_1", "gene_2"])
     written = write_line_scores(
-        cli.out,
-        rows,
-        pd.Series(
-            score.dropna().to_numpy(),
-            index=pd.MultiIndex.from_frame(
-                covered_rows[["model_id", "gene_1", "gene_2"]]
-            ),
-        ),
+        cli.out, rows, by_pair.set_index(["model_id", "gene_1", "gene_2"])["score"]
     )
     scored = held.assign(score=score).dropna(subset=["score"])
     scored = scored[scored["condition"] == "genetic"]

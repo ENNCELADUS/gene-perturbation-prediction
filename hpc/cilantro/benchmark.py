@@ -44,7 +44,6 @@ from sl_common import (  # noqa: E402
     HELD_SIDES,
     SCORED_SIDES,
     benchmark_rows,
-    line_pair_labels,
     split_sides,
     write_line_scores,
 )
@@ -126,7 +125,7 @@ def main() -> None:
         to_ensembl = pickle.load(f)
     labels = benchmark_rows(SL_LABELS, SL_SPLIT)
     labels = labels.assign(
-        ens_a=labels["gene_1"].map(to_ensembl), ens_b=labels["gene_2"].map(to_ensembl)
+        ens_a=labels["gene_a"].map(to_ensembl), ens_b=labels["gene_b"].map(to_ensembl)
     )
     have = set(v.index)
     labels["covered"] = [
@@ -135,15 +134,14 @@ def main() -> None:
     ]
 
     def pair_frame(chosen: pd.DataFrame) -> pd.DataFrame:
-        rate = line_pair_labels(chosen)
-        rate = rate.assign(
-            ens_a=rate["gene_1"].map(to_ensembl), ens_b=rate["gene_2"].map(to_ensembl)
-        )
+        """One row for each (line, stored gene order), SL when half or more of its rows
+        are: the classifier reads [V(a); V(b)] in that order."""
+        keys = ["model_id", "gene_a", "gene_b", "ens_a", "ens_b"]
+        rate = chosen.groupby(keys)["label"].mean().reset_index()
         va = v.reindex(pd.MultiIndex.from_arrays([rate["model_id"], rate["ens_a"]]))
         vb = v.reindex(pd.MultiIndex.from_arrays([rate["model_id"], rate["ens_b"]]))
         frame = pd.DataFrame(np.hstack([va.to_numpy(), vb.to_numpy()]))
-        frame["SL"] = rate["label"].to_numpy()
-        keys = ["model_id", "gene_1", "gene_2", "ens_a", "ens_b"]
+        frame["SL"] = (rate["label"] >= 0.5).to_numpy().astype(int)
         for i, (name, key) in enumerate(zip(NAMES, keys)):
             frame.insert(i, name, rate[key].to_numpy())
         return frame
@@ -168,6 +166,7 @@ def main() -> None:
             probs[:, 1],
             index=pd.MultiIndex.from_frame(held[["patient", "gene 1", "gene 2"]]),
         ),
+        oriented=True,
     )
     val_scores = held_scores.merge(
         val[["patient", "gene 1", "gene 2", "SL"]].set_axis(

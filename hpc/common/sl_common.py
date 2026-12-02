@@ -50,7 +50,7 @@ def benchmark_rows(labels: Path, split: Path) -> pd.DataFrame:
 
 def pair_labels(rows: pd.DataFrame, sides: tuple[str, ...]) -> pd.DataFrame:
     """One row for each pair of the sides' genetic rows: SL when at least half of its
-    rows are SL (the rule of hpc/kg4sl/train.py)."""
+    rows are SL."""
     chosen = rows[rows["side"].isin(sides) & (rows["condition"] == "genetic")]
     rate = chosen.groupby(["gene_1", "gene_2"])["label"].mean()
     return (rate >= 0.5).astype(int).rename("label").reset_index()
@@ -80,15 +80,23 @@ def drop_pair_edges(edges: pd.DataFrame, rows: pd.DataFrame) -> pd.DataFrame:
 
 
 def _write(
-    out: Path, name: str, rows: pd.DataFrame, scores: pd.Series, keys: list[str]
+    out: Path,
+    name: str,
+    rows: pd.DataFrame,
+    scores: pd.Series,
+    keys: list[str],
+    oriented: bool,
 ) -> dict:
     """One table row for each stored orientation of each scored row. A row without a
-    score ties at the median of the covered held-out rows (``covered`` false)."""
+    score ties at the median of the covered held-out rows (``covered`` false).
+    ``scores`` is indexed by the sorted pair (gene_1, gene_2), or by the stored
+    orientation (gene_a, gene_b) when ``oriented``."""
+    if scores.index.has_duplicates:
+        repeated = scores.index[scores.index.duplicated()][:3].tolist()
+        raise ValueError(f"scores has repeated keys, for example {repeated}")
     scored = rows[rows["side"].isin(SCORED_SIDES)]
-    lookup = [
-        k if k == "model_id" else {"gene_a": "gene_1", "gene_b": "gene_2"}[k]
-        for k in keys
-    ]
+    sorted_keys = {"gene_a": "gene_1", "gene_b": "gene_2"}
+    lookup = keys if oriented else [sorted_keys.get(k, k) for k in keys]
     value = scores.reindex(pd.MultiIndex.from_frame(scored[lookup])).to_numpy(float)
     covered = ~np.isnan(value)
     held = scored["side"].isin(HELD_SIDES).to_numpy()
@@ -109,15 +117,24 @@ def _write(
     }
 
 
-def write_pair_scores(out: Path, rows: pd.DataFrame, scores: pd.Series) -> dict:
-    """``scores`` indexed by (gene_1, gene_2): ``out/scores.parquet`` with gene_a,
+def write_pair_scores(
+    out: Path, rows: pd.DataFrame, scores: pd.Series, oriented: bool = False
+) -> dict:
+    """``scores`` indexed by (gene_1, gene_2), or by (gene_a, gene_b) for a model whose
+    score depends on the gene order (``oriented``): ``out/scores.parquet`` with gene_a,
     gene_b, score, covered."""
-    return _write(out, "scores", rows, scores, ["gene_a", "gene_b"])
+    return _write(out, "scores", rows, scores, ["gene_a", "gene_b"], oriented)
 
 
 def write_line_scores(
-    out: Path, rows: pd.DataFrame, scores: pd.Series, name: str = "scores"
+    out: Path,
+    rows: pd.DataFrame,
+    scores: pd.Series,
+    name: str = "scores",
+    oriented: bool = False,
 ) -> dict:
-    """``scores`` indexed by (model_id, gene_1, gene_2): ``out/<name>.parquet`` with
-    model_id, gene_a, gene_b, score, covered."""
-    return _write(out, name, rows, scores, ["model_id", "gene_a", "gene_b"])
+    """``scores`` indexed by (model_id, gene_1, gene_2), or by (model_id, gene_a,
+    gene_b) for a model whose score depends on the gene order (``oriented``):
+    ``out/<name>.parquet`` with model_id, gene_a, gene_b, score, covered."""
+    keys = ["model_id", "gene_a", "gene_b"]
+    return _write(out, name, rows, scores, keys, oriented)
