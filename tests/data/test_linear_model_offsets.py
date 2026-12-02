@@ -1,5 +1,4 @@
-"""The linear model offset: export checks, identity, and the stack in loss and
-evaluation."""
+"""The linear model offset: export checks and identity."""
 
 from __future__ import annotations
 
@@ -8,9 +7,7 @@ import json
 import numpy as np
 import pandas as pd
 import pytest
-import torch
 
-from src.data.datasets import DependencyDataset
 from src.data.prepared import load_inputs
 from src.data.linear_model_offsets import (
     LinearModelOffsets,
@@ -22,9 +19,7 @@ from tests.fixtures.joint import (
     GENES,
     TRAIN,
     VAL,
-    make_config,
     make_inputs,
-    with_linear_model,
 )
 from tests.fixtures.prepared import make_prepared_fixture
 
@@ -129,66 +124,3 @@ def test_load_inputs_attaches_the_export_and_records_its_identity(tmp_path):
     load_inputs(config, preprocessing=state)  # same linear model: accepted
     with pytest.raises(ValueError, match="lacks lines"):
         load_inputs(config, include_test=True)  # the export has no test lines
-
-
-def test_dataset_rows_carry_the_offset_in_residual_units():
-    inputs = with_linear_model(make_inputs(), {m: 0.25 for m in (*TRAIN, *VAL)})
-    dataset = DependencyDataset(inputs, "val")
-    expected = 0.25 * inputs.residual_scale.loc[dataset.genes].to_numpy()
-    np.testing.assert_allclose(dataset.linear_model.numpy(), expected, rtol=1e-6)
-    batch = dataset.collate(range(4))
-    np.testing.assert_allclose(batch.linear_model.numpy(), expected[:4], rtol=1e-6)
-    plain = DependencyDataset(make_inputs(), "val")
-    assert torch.equal(plain.linear_model, torch.zeros(len(plain)))
-
-
-@pytest.mark.usefixtures("cpu")
-def test_training_loss_and_evaluation_score_the_stack(tmp_path):
-    from accelerate import Accelerator
-
-    from src.eval.accuracy import evaluate_model
-    from src.model.initialization import build_joint_model
-    from src.model.losses import geneeffect_loss
-    from src.model.normalization import fit_startup_standardizer
-    from src.training.trainer import make_optimizer, make_scheduler, train_update
-
-    config = make_config(tmp_path, state=False)
-    config["model"]["dropout"] = 0.0
-    plain = make_inputs()
-    offsets = {m: 0.1 * i for i, m in enumerate((*TRAIN, *VAL))}
-    inputs = with_linear_model(plain, offsets)
-    torch.manual_seed(0)
-    model = build_joint_model(config, inputs)
-    fit_startup_standardizer(model, inputs, batch_size=8)
-
-    alone = evaluate_model(model, plain, config, split="val").predictions
-    stacked = evaluate_model(model, inputs, config, split="val").predictions
-    shift = stacked.model_id.map(offsets) * stacked.gene_symbol.map(
-        plain.residual_scale
-    )
-    np.testing.assert_allclose(
-        stacked.residual_prediction, alone.residual_prediction + shift, atol=1e-5
-    )
-
-    batch = DependencyDataset(inputs, "train").collate(range(8))
-    with torch.no_grad():
-        head = model(batch.conditions)
-    expected = geneeffect_loss(
-        head + batch.linear_model,
-        batch.residual,
-        batch.residual_scale,
-        objective=config["train"]["objective"],
-        gene_index=batch.conditions.gene_index,
-        selective=batch.selective,
-        gene_mean=batch.gene_mean,
-    )
-    optimizer = make_optimizer(model, config)
-    metrics = train_update(
-        model,
-        optimizer,
-        make_scheduler(optimizer, config, 1),
-        batch,
-        config,
-        Accelerator(cpu=True),
-    )
-    assert metrics["train_geneeffect_loss"] == pytest.approx(expected.item(), rel=1e-5)

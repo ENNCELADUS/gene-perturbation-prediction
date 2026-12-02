@@ -4,7 +4,6 @@ import json
 
 import pandas as pd
 
-from src.baselines.residual import run_r1_ladder
 from src.data.splits import load_geneeffect_split
 from src.experiments.run_dir import REPO_ROOT
 
@@ -46,25 +45,3 @@ def test_audit_label_boundary() -> None:
         "ACH-000779",
         "ACH-001086",
     ]
-
-
-def test_exact_authority_runs_with_two_unlabeled_train_members() -> None:
-    split = load_geneeffect_split(SPLIT)
-    unlabeled = {"ACH-000779", "ACH-001086"}
-    labeled_ids = sorted(
-        (set(split.train) | set(split.val) | set(split.test)) - unlabeled
-    )
-    labels = pd.DataFrame(
-        [
-            {
-                "model_id": model_id,
-                "gene_symbol": f"G{gene}",
-                "gene_effect": -1.0 - 0.01 * gene - 0.0001 * index,
-            }
-            for index, model_id in enumerate(labeled_ids)
-            for gene in range(6)
-        ]
-    )
-    predictions = run_r1_ladder(labels, {}, None, split=split)
-    assert set(predictions["slice"]) == {"val", "test"}
-    assert set(predictions["model_id"]) == set(split.val) | set(split.test)

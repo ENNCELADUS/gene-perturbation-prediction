@@ -108,8 +108,6 @@ def make_prepared_fixture(root: Path, *, hvg_width: int = 2) -> dict:
             "selective_max_fraction": 0.9,
             "residual_sd_floor_percentile": 10,
         },
-        "train": {"dependency_batch_size": 2, "response_batch_size": 8},
-        "seeds": {"train": 0, "collator": 0, "projection": 0},
         # Every Tx1 dimension of a fixture cell is equal: the contexts have rank one.
         "model": {"context_components": 1},
     }

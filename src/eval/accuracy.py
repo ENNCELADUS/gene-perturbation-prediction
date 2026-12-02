@@ -1,4 +1,4 @@
-"""GeneEffect scoring: the joint model on one split, and wide residual-SD predictions.
+"""GeneEffect scoring of wide residual-SD predictions.
 
 Targets are residuals centred on the fold-fit gene mean, absolute predictions add the
 fixed training mean, and a constant prediction's correlation is undefined (NaN,
@@ -8,19 +8,14 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from contextlib import nullcontext
-from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
 import torch
-from torch import nn
 from torch.nn import functional as F
 
-from src.data.datasets import DependencyDataset
 from src.data.labels import DEPENDENCY_THRESHOLD
-from src.data.prepared import PreparedInputs
 from src.eval.metrics import (
     MIN_OBSERVATIONS,
     average_precision,
@@ -41,17 +36,6 @@ METRICS = (
     "residual_sd_ratio_macro_per_gene",
 )
 BOOTSTRAP_SEED = 0
-BOOTSTRAP_REPEATS = 1000
-
-
-@dataclass
-class EvalResult:
-    metrics: dict[str, float | int | None]
-    predictions: pd.DataFrame
-    per_line: pd.DataFrame
-    per_gene: pd.DataFrame
-    # Kept for the readout and Tx1 GMM-ridge evaluators, which pass it positionally.
-    response: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def _unit_rows(
@@ -232,141 +216,6 @@ def aggregate_geneeffect(
             defined
         )
     return metrics, per_line, per_gene
-
-
-def _predict(
-    model: nn.Module,
-    dataset: DependencyDataset,
-    batch_size: int,
-    accelerator,
-) -> tuple[np.ndarray, np.ndarray]:
-    """This rank's row positions and float32 residual predictions of the stack
-    (linear model offset plus head).
-
-    Batches are consecutive ``batch_size`` rows in dataset order; rank ``r`` of
-    ``W`` takes batches ``r, r + W, ...``.
-    """
-    rank, world = (
-        (0, 1)
-        if accelerator is None
-        else (accelerator.process_index, accelerator.num_processes)
-    )
-    positions, predictions = [], []
-    for start in range(rank * batch_size, len(dataset), world * batch_size):
-        rows = range(start, min(start + batch_size, len(dataset)))
-        batch = dataset.collate(rows)
-        with accelerator.autocast() if accelerator else nullcontext():
-            predicted = model(batch.conditions).float() + batch.linear_model
-        positions.append(np.asarray(rows, dtype=np.int64))
-        predictions.append(predicted.cpu().numpy())
-    if not positions:
-        return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float32)
-    return np.concatenate(positions), np.concatenate(predictions)
-
-
-def _assemble(
-    gathered: Sequence[tuple[np.ndarray, np.ndarray]], rows: int
-) -> np.ndarray:
-    """Every rank's predictions placed at their row positions, each row exactly once."""
-    positions = np.concatenate([rank_positions for rank_positions, _ in gathered])
-    if not np.array_equal(np.sort(positions), np.arange(rows)):
-        raise RuntimeError("ranks did not predict every evaluation row exactly once")
-    predicted = np.empty(rows, dtype=np.float32)
-    predicted[positions] = np.concatenate([values for _, values in gathered])
-    return predicted
-
-
-def _prediction_frame(
-    dataset: DependencyDataset, predicted: np.ndarray
-) -> pd.DataFrame:
-    """One row per dataset row; float32 targets and predictions widened to float64."""
-    mean = dataset.gene_mean.cpu().numpy().astype(np.float64)
-    residual_prediction = predicted.astype(np.float64)
-    return pd.DataFrame(
-        {
-            "model_id": dataset.model_ids,
-            "gene_symbol": dataset.genes,
-            "gene_effect": dataset.gene_effect.cpu().numpy().astype(np.float64),
-            "residual": dataset.residual.cpu().numpy().astype(np.float64),
-            "geneeffect_prediction": residual_prediction + mean,
-            "residual_prediction": residual_prediction,
-        }
-    )
-
-
-def evaluate_model(
-    model: nn.Module,
-    inputs: PreparedInputs,
-    config: Mapping[str, Any],
-    *,
-    split: str,
-    accelerator=None,
-    lines: Sequence[str] | None = None,
-) -> EvalResult:
-    """Score every labelled row of ``split`` once, leaving training state untouched.
-
-    ``lines`` restricts scoring to a subset of the split's lines. Metrics are
-    prefixed ``{split}_``; the training-split diagnostic uses ``train_eval_`` so it
-    never collides with per-update training losses. Module modes and the torch
-    RNG are restored on exit.
-
-    Under several processes each rank predicts its share of the batches, rank
-    zero gathers the predictions with their row positions, builds the tables and
-    metrics alone and broadcasts the metrics. Every rank returns the metrics; only
-    rank zero's result carries the tables, the others carry empty frames.
-    """
-    if accelerator is not None:
-        model = accelerator.unwrap_model(model)
-    device = next(model.parameters()).device
-    dataset = DependencyDataset(inputs, split, device=device, lines=lines)
-    modes = [(module, module.training) for module in model.modules()]
-    devices = [device.index or 0] if device.type == "cuda" else []
-    try:
-        with torch.random.fork_rng(devices=devices), torch.no_grad():
-            model.eval()
-            local = _predict(
-                model, dataset, config["train"]["dependency_batch_size"], accelerator
-            )
-    finally:
-        for module, training in modes:
-            module.training = training
-    distributed = accelerator is not None and accelerator.num_processes > 1
-    gathered = [local]
-    if distributed:
-        gathered = (
-            [None] * accelerator.num_processes if accelerator.is_main_process else None
-        )
-        torch.distributed.gather_object(local, gathered, dst=0)
-    prefix = "train_eval" if split == "train" else split
-    payload: list[Any] = [None]
-    failure: Exception | None = None
-    empty = pd.DataFrame()
-    predictions, per_line, per_gene = empty, empty, empty
-    if not distributed or accelerator.is_main_process:
-        try:
-            predictions = _prediction_frame(dataset, _assemble(gathered, len(dataset)))
-            metrics, per_line, per_gene = aggregate_geneeffect(
-                predictions,
-                model_ids=dataset.lines,
-                genes=inputs.genes,
-                variable_genes=[
-                    gene for gene in inputs.genes if gene in inputs.variable_genes
-                ],
-                selective_genes=[
-                    gene for gene in inputs.genes if gene in inputs.selective_genes
-                ],
-            )
-            payload[0] = {f"{prefix}_{key}": value for key, value in metrics.items()}
-        except Exception as error:  # the other ranks must not wait at the broadcast
-            failure = error
-            payload[0] = f"{type(error).__name__}: {error}"
-    if distributed:
-        torch.distributed.broadcast_object_list(payload, src=0)
-    if failure is not None:
-        raise failure
-    if isinstance(payload[0], str):
-        raise RuntimeError(f"rank zero evaluation failed: {payload[0]}")
-    return EvalResult(payload[0], predictions, per_line, per_gene)
 
 
 # A wide prediction table is lines x genes in units of the per-gene residual SD,

@@ -7,9 +7,7 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 ### `data/`
 
 - `basal`: Raw-count helpers and memory-bounded readers of Perturb-seq sources.
-- `batches`: Batch records shared by the joint GeneEffect data, model and training code.
 - `context_pca`: Train-fit, eigen-scaled principal components of the Tx1 line context ``z_c`` (numpy only: preparation workers import this module without torch).
-- `datasets`: GeneEffect rows and anchor response conditions over prepared inputs.
 - `depmap`: Pinned DepMap matrices as ModelID x gene-symbol frames, Model.csv, and the reviewed identity table of the lines without a ModelID (`configs/benchmarks/sl_line_identities.csv`).
 - `embeddings`: Precomputed ESM2 gene embeddings keyed by upper-case symbol.
 - `expression`: STATE's expression space, as arc-state's ``preprocess_train``.
@@ -53,37 +51,20 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 
 ### `model/`
 
-- `features`: Response features of one condition.
-- `head`: The GeneEffect heads (protocol §4).
-- `initialization`: Build the joint GeneEffect model fresh from released STATE, or restore it.
-- `joint`: Joint GeneEffect model.
 - `losses`: GeneEffect training objectives on residual-unit predictions.
-- `normalization`: Train-only standardization of the head's feature blocks.
-- `perturbation`: Fixed per-gene ESM2 vectors mapped to STATE perturbation vectors by an adapter.
-- `response`: Response prediction over STATE sentences and the response losses.
-- `response_mlp`: STATE-free response model.
 - `stage_one`: Stage-one architecture arms (PIE stage-one design §3.3; protocol §16) and the per-gene reader (protocol §18).
-- `state`: STATE driven by ESM2 perturbation tokens on log-space basal HVG cells (2000 genes in STATE's own order, through its released 2000->328 basal encoder); Tx1 embeddings never reach STATE, only the GeneEffect head's context.
 - `tx1`: Tx1-3B (Tahoe-x1) loaded from its released safetensors without flash-attn, its basal-cell ``EncoderFn``, and its encoder of each gene's mean contextual embedding.
 
 ### `training/`
 
 - `checkpoint`: Epoch-boundary training state, selective-gene Spearman selection and checkpoints.
-- `sampling`: Training epochs.
-- `schedule`: The learning-rate schedule shared by the joint and stage-one trainers, apart from ``src.training.trainer`` (which imports accelerate) so ``.venv-pie`` can import it.
+- `schedule`: The learning-rate schedule of the stage-one trainer: linear warmup, then cosine to zero.
 - `stage_one_trainer`: The stage-one training loop (PIE stage-one design §4.1; protocol §16), plain torch on one device for ``.venv-pie``.
-- `trainer`: Joint training loop.
 
 ### `eval/`
 
 - `accuracy`: GeneEffect scoring.
 - `metrics`: Per-unit correlations (NaN, never 0, where undefined), the paired line bootstrap of the selective Spearman, and the calibration slope.
-
-### `baselines/`
-
-- `linear_model_controls`: Controls built on the linear model.
-- `residual`: The residual control ladder (gene mean, copy baseline, nearest line, context-PCA ridge), fitted once on a fixed split's supervised training lines and scored on its validation and test lines.
-- `tx1_gmm`: Basal Tx1 population distributions with train-only per-gene ridge readouts.
 
 ### `linear_model/`
 
@@ -105,29 +86,9 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 ### `experiments/`
 
 - `config`: What every track's strict config loader shares.
-- `joint_config`: The joint config (``all``, ``revision``, ``test``): data paths, features and preparation that every track reads through its ``joint_config`` key.
+- `joint_config`: The joint config (`configs/geneeffect_joint.yaml`): data paths, features and preparation that every track reads through its ``joint_config`` key.
 - `prepare`: Prepare fixed joint-training inputs once, in STATE's log expression space (``log1p(x * T / L_cell)``, Tx1 on raw UMI); the only reader of raw data; also the co-detection cache of the SL pairs (`--codetection`).
 - `run_dir`: What every experiment command does with its run directory.
-
-### `experiments/joint/`
-
-- `all`: One automatic run.
-- `baselines`: Evaluate train-fitted residual baselines on the prepared common panel.
-- `compare_runs`: Paired line bootstrap of selective Spearman between two runs of one split.
-- `evaluate`: Score a saved joint checkpoint on one split with its saved preprocessing, never fitting (``hpc/run.sh test``).
-- `pipeline`: What the joint model's runs (``all`` and ``revision``) share.
-- `response_arms`: The six response-model arms the comparison scores in STATE's log expression space.
-- `response_comparison`: Six-arm response-model comparison in STATE's log expression space.
-- `revision`: One revision run.
-- `train`: Train the joint GeneEffect model into a run directory (resumes from ``last.pt``), as one process or under ``accelerate launch``.
-- `tx1_gmm_ridge`: Fit a basal-only Tx1 GMM64-ridge baseline and evaluate saved models.
-
-### `experiments/joint/readout/` (`python -m` runs `run`)
-
-- `cache`: Compact, immutable raw feature cache and train-only readout-head preprocessing.
-- `compare`: Pair-aligned diagnostic differences and context-cluster uncertainty.
-- `heads`: The readout head on the frozen joint backbone's cached features.
-- `run`: The readout-head run (``all``'s last step).
 
 ### `experiments/linear_model/`
 

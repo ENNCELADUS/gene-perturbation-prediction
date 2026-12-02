@@ -1,25 +1,5 @@
-# Objective screen: STATE frozen, objective huber.
-seeds: {train: 0, collator: 0, projection: 0}
-train:
-  max_epochs: 30
-  patience: 5
-  dependency_batch_size: 1024
-  state_learning_rate: 0.00001
-  adapter_learning_rate: 0.0001
-  head_learning_rate: 0.001
-  weight_decay: 0.05
-  objective: huber
-  state_mode: frozen
-  warmup_epochs: 1
-  genes_per_block: 6
-comparison:
-  epochs: 50
-  hidden: 512
-  learning_rate: 0.0001
-  state_learning_rate: 0.00001
-  batch_size: 64
-  shuffles: 10
-  bootstrap: 1000
+# The joint config of the linear model configs: configs/geneeffect_joint.yaml with another output_root.
+# It stays because the linear model run directories record this path in run_config.json.
 output_root: outputs/geneeffect_revision
 prepared_root: data/geneeffect_joint/v2
 features: {cells_per_context: 128, variable_gene_min_observations: 5, variable_gene_percentile: 75, selective_min_lines: 5, selective_max_fraction: 0.9, residual_sd_floor_percentile: 10}

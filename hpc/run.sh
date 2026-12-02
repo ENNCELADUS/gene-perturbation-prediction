@@ -3,10 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: hpc/run.sh all CONFIG [--run-id ID] [--gpus 0,1,2,3]
-       hpc/run.sh revision CONFIG [--run-id ID] [--gpus 0,1,2,3]
-       hpc/run.sh test CHECKPOINT
-       hpc/run.sh linear-model CONFIG [--run-id ID] [--experiments A,B]   (linear model, CPU)
+Usage: hpc/run.sh linear-model CONFIG [--run-id ID] [--experiments A,B]   (linear model, CPU)
        hpc/run.sh pie-reproduce --run-id ID [--device cuda] [--steps fetch,download,evaluate,compare]   (PIE's released checkpoints, GPU)
        hpc/run.sh ladder-inputs CONFIG [--steps lines,cells,mean,programs,summaries|tx1] [--shard I/N]   (stage-one inputs; tx1 on a GPU)
        hpc/run.sh pie-precompute CONFIG --steps rescore|pilot|basis|full|assemble [--shard I/N] [--device cuda]   (frozen-PIE deltas, GPU)
@@ -31,10 +28,6 @@ Usage: hpc/run.sh all CONFIG [--run-id ID] [--gpus 0,1,2,3]
 PYTHON_BIN overrides the H20 .venv-tx1/bin/python environment; pie-reproduce,
 pie-precompute and the stage-one commands except stage-one-linear-model always run in
 .venv-pie.
-`all` uses every visible GPU (CUDA_VISIBLE_DEVICES is respected) for every
-GPU step; --gpus restricts it to the listed ids among the visible ones.
-`revision` runs training, validation evaluation and baselines for one config
-(no response comparison, no readout) and writes summary.md and revision.json.
 `linear-model` runs the named experiments (default: all) of a linear model
 config: every bridge setting, block set and penalty, scored on validation and
 test, into outputs/linear_model/<id>/ (rows/, results.md).
@@ -67,7 +60,7 @@ if [[ $# == 0 || $1 == --help || $1 == -h ]]; then
 fi
 command=$1
 shift
-case "$command" in all|revision|test|linear-model|pie-reproduce|ladder-inputs|pie-precompute|gene-sources|stage-one|stage-one-queue|stage-one-report|stage-one-linear-model|sl-paris|sl-slidr|sl-stage-two|sl-baselines|sl-conditional|sl-embedding|sl-embedding-queue|sl-codetection|sl-line-specificity|sl-target-options|sl-pie-pass|sl-pie-editor|sl-gene-in-line) ;; *) usage >&2; exit 2 ;; esac
+case "$command" in linear-model|pie-reproduce|ladder-inputs|pie-precompute|gene-sources|stage-one|stage-one-queue|stage-one-report|stage-one-linear-model|sl-paris|sl-slidr|sl-stage-two|sl-baselines|sl-conditional|sl-embedding|sl-embedding-queue|sl-codetection|sl-line-specificity|sl-target-options|sl-pie-pass|sl-pie-editor|sl-gene-in-line) ;; *) usage >&2; exit 2 ;; esac
 if [[ $# == 0 ]]; then usage >&2; exit 2; fi
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
@@ -83,8 +76,6 @@ pie_environment() {
   export HF_HUB_DOWNLOAD_TIMEOUT=${HF_HUB_DOWNLOAD_TIMEOUT:-60} HF_HUB_ETAG_TIMEOUT=${HF_HUB_ETAG_TIMEOUT:-60}
 }
 case "$command" in
-  all) exec "$python_bin" -m src.experiments.joint.all "$@" ;;
-  revision) exec "$python_bin" -m src.experiments.joint.revision "$@" ;;
   linear-model) exec "$python_bin" -m src.experiments.linear_model.linear_model "$@" ;;
   pie-reproduce)
     pie_environment
@@ -130,5 +121,4 @@ case "$command" in
       text) exec "$python_bin" -m src.data.builders.embed_texts "$@" ;;
       *) usage >&2; exit 2 ;;
     esac ;;
-  test) checkpoint=$1; shift; exec "$python_bin" -m src.experiments.joint.evaluate --checkpoint "$checkpoint" --split test "$@" ;;
 esac
