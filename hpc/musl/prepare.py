@@ -346,11 +346,8 @@ def main() -> None:
     rng = np.random.default_rng(0)
     fit = line_samples(usable[usable["side"] == "train"], rng).assign(fit=True)
     val = line_samples(usable[usable["side"] == "val"], rng).assign(val=True)
-    held = (
-        scored[scored["side"].isin(sl.HELD_SIDES)]
-        .groupby(["model_id", "gene_1", "gene_2"], as_index=False)["label"]
-        .mean()
-        .assign(score=True, label=lambda d: (d["label"] >= 0.5).astype(int))
+    held = sl.line_pair_labels(scored[scored["side"].isin(sl.HELD_SIDES)]).assign(
+        score=True
     )
     flags = ["fit", "val", "score"]
     table = pd.concat(
