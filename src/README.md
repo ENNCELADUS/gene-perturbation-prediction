@@ -42,6 +42,7 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `cellosaurus_context`: Cellosaurus text of the labelled lines as PIE's ``context_text``, keyed by ModelID.
 - `demultiplex`: Naming each called cell's line in a deposited library.
 - `embed_protein_sources`: Protein gene sources for the stage-one gene encoder (ladder design §4.4).
+- `embed_texts`: Text vectors from an open causal text encoder of Hugging Face (Qwen/Qwen3-Embedding-8B): one normalised vector for each text, written as a PIE dense source dir that `src.data.gene_sources` reads.
 - `plan_second_sources`: Plan one second deposit per labelled single-cell training line for the noise diagnosis's deposit swap (protocol §14), from tracked files only; the plan is what ``build_extra_single_cell_sources --second-source`` builds.
 - `prepare_cell_line_atlas_raw_umi`: Convert the 27 Breast/CCLA raw-UMI lines to audited Tx1-contract h5ad.
 - `prepare_kinker_umi_h5ad`: Build per-line raw-UMI Kinker h5ads that pass the Tx1 input contract from Broad SCP542's ``UMIcount_data.txt``, since published CPM cannot be turned back into counts.
@@ -51,6 +52,7 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 ### `model/`
 
 - `losses`: GeneEffect training objectives on residual-unit predictions.
+- `sl_embedding`: The gene-knowledge, cell-set model (SL protocol §18): a gene vector from frozen gene sources plus a free deviation, a line as its basal mean token plus a set of basal cell tokens, a reading in which each gene weights the line's cells in its own way, and a pair head on the gene-in-line embeddings.
 - `stage_one`: Stage-one architecture arms (PIE stage-one design §3.3; protocol §16) and the per-gene reader (protocol §18).
 - `tx1`: Tx1-3B (Tahoe-x1) loaded from its released safetensors without flash-attn, its basal-cell ``EncoderFn``, and its encoder of each gene's mean contextual embedding.
 
@@ -71,7 +73,7 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `folds`: Patient-grouped, seeded folds of training-side lines.
 - `gene_features`: Features of gene g in line c.
 - `noise`: Statistics that the stage-one inputs and report use (program features, cell-cluster shares, within-gene R²).
-- `linear-model`: The linear model.
+- `linear_model`: The linear model.
 - `reference`: The pinned reference tables of the linear model.
 - `ridge`: Closed-form ridge stages of the linear model, each with a per-gene intercept.
 - `space`: One expression space for bulk and pseudo-bulk.
@@ -111,7 +113,7 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `benchmark_baselines`: Baselines on the multi-study SL benchmark: pair identity, pan-essentiality, stage one's predicted GeneEffect, the measured GeneEffect (lines with GeneEffect only) and other harnesses' scores; headline recall in the top 10% of each list, reported for all lines, each GeneEffect group, cancer and non-cancer lines, each stratum and subset (partner pairs, no gene a dependency alone), with the paired differences named in the config and the label-agreement ceiling; also the benchmark metrics of one score (`sl_metrics`) that the SL models select and report with.
 - `line_specificity`: Line-specific signal in the multi-study SL benchmark's labels, before any model: the share of a study's score variance between pairs, and for each two studies that share a line, the agreement of a pair's score in the same line against another line and the repeat of the line-specific part (bootstrap over pairs, one process per study pair).
 - `target_options`: Four ways to make the SL training target less noisy (the continuous score, the mean of several measurements, a weight from the measurement error, one score definition), compared by the repeat of the line-specific part between two independent measurements; reads the raw tables of Ito 2021, Klingbeil 2024 and Harle 2025, whose replicates give the repeat inside one study.
-- `embedding`: The gene-knowledge, cell-set model (SL protocol §18, §19; `src/model/sl_embedding.py`): stage one pretrains it on GeneEffect itself (one centre and one scale for every gene) of the training-side lines without an SL label (early stop on the SL training lines), stage two trains the pair head on its gene-in-line embeddings and then the whole model, and the line term (`line_term`) trains last: a line head on the gene-in-line features (the line's own expression and the caches of `gene_in_line`), added to the model's own score in the line as a deviation from its mean over the SL training lines; validation recall in the top 10% selects, and the score table goes to the benchmark harness, with two tables of the same weights on a replaced basal input (the fit lines' mean; another line) and, with a line term, the score with the line term in the line and with the model and the line term read in another line.
+- `embedding`: The gene-knowledge, cell-set model (SL protocol §18, §19; `src/model/sl_embedding.py`): stage one pretrains it on GeneEffect itself (one centre and one scale for every gene) of the training-side lines without an SL label (early stop on the SL training lines), stage two trains the pair head on its gene-in-line embeddings and then the whole model, and the line term (`line_term`) trains last: a line head on the gene-in-line features (the line's own expression and the caches of `gene_in_line`), added to the model's own score in the line as a deviation from its mean over the SL training lines; the validation normalized AUPRC selects (`SELECT`), and the score table goes to the benchmark harness, with two tables of the same weights on a replaced basal input (the fit lines' mean; another line) and, with a line term, the score with the line term in the line and with the model and the line term read in another line.
 - `embedding_queue`: A queue of `embedding` runs, one process for each listed GPU; a finished run is skipped, and `--shard I/N` splits one list between two containers.
 - `conditional`: The modular SL backbone (SL protocol §11, §12): the reader of a linear model config (the default linear expression model, or the buffer-aware reader with the partner block) fitted on the SL split's training side, the conditional score (B's predicted change when A is lost, read from each line's edited rows), its context-ablated version, a logistic head, the partner flag and the stage-one ceiling of two DepMap screens; also the score-table writer and the training rows that both SL models use.
 - `pie_pass`: PIE's side of the PIE editor, in ``.venv-pie``: the PIE root's tables for the screened SL lines, the frozen PIE's predicted change after each lost gene, which the `pie_change` step of `gene_in_line` reads.
