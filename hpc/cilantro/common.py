@@ -83,8 +83,6 @@ def paths(run_dir: Path) -> dict[str, Path]:
         "genes_to_perturb": run_dir / "tokenized" / "genes_to_perturb.pkl",
         "orig_embs": run_dir / "original_embeddings" / "orig_embedding_pretrained.csv",
         "perturb": run_dir / "perturb",
-        "generated": run_dir / "generated_df",
-        "pairs": run_dir / "pairs" / "all_pairs_NSM_EXP.pkl",
         "models": run_dir / "models",
         "metrics": run_dir / "metrics",
     }

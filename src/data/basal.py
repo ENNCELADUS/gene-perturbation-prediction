@@ -7,7 +7,7 @@ import logging
 import re
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Final, NamedTuple, Sequence
+from typing import Final, Sequence
 
 import anndata as ad
 import numpy as np
@@ -25,18 +25,8 @@ _SYMBOL_COLUMNS: Final[tuple[str, ...]] = ("gene_symbol", "gene_symbols", "gene_
 # X-Atlas-Orion parquet schema: one row per cell, parallel token/value arrays.
 _XATLAS_GENE_TOKEN_COL: Final[str] = "gene_token_id"
 _XATLAS_EXPRESSION_COL: Final[str] = "gene_expression"
-_XATLAS_CELL_BARCODE_COL: Final[str] = "cell_barcode"
-_XATLAS_SAMPLE_COL: Final[str] = "sample"
 _XATLAS_PERTURBATION_COL: Final[str] = "gene_target"
 _XATLAS_PASS_GUIDE_FILTER_COL: Final[str] = "pass_guide_filter"
-_XATLAS_READ_COLUMNS: Final[tuple[str, ...]] = (
-    _XATLAS_GENE_TOKEN_COL,
-    _XATLAS_EXPRESSION_COL,
-    _XATLAS_CELL_BARCODE_COL,
-    _XATLAS_SAMPLE_COL,
-    _XATLAS_PERTURBATION_COL,
-    _XATLAS_PASS_GUIDE_FILTER_COL,
-)
 XATLAS_GENE_METADATA_TOKEN_COL: Final[str] = "gene_token_id"
 
 #: Rows per backed read; one huge fancy index over a dense unchunked HDF5
@@ -154,104 +144,13 @@ def row_chunks(
         yield chunk
 
 
-def materialize_rows(
-    matrix: object,
-    row_indices: np.ndarray,
-    *,
-    chunk_size: int = _MATERIALIZE_CHUNK_ROWS,
-    sparsify_chunks: bool = False,
-) -> np.ndarray | csr_matrix:
-    """Read ``row_indices`` (any order) from a backed matrix in sorted chunks.
-
-    Returns the rows in the caller's order. ``sparsify_chunks`` converts each
-    dense chunk to CSR as it is read, bounding the dense footprint.
-    """
-    order = np.argsort(row_indices)
-    sorted_indices = row_indices[order]
-    inverse = np.argsort(order)
-    if not sorted_indices.size:
-        stacked = matrix[sorted_indices, :]
-    else:
-        chunks = list(
-            row_chunks(
-                matrix,
-                sorted_indices,
-                chunk_size=chunk_size,
-                sparsify_chunks=sparsify_chunks,
-            )
-        )
-        if sparse.issparse(chunks[0]):
-            stacked = sparse.vstack(chunks, format="csr")
-        else:
-            stacked = np.concatenate([np.asarray(chunk) for chunk in chunks], axis=0)
-    if sparse.issparse(stacked):
-        return stacked.tocsr()[inverse, :]
-    return np.asarray(stacked)[inverse]
-
-
-class _XatlasCell(NamedTuple):
-    """One X-Atlas-Orion cell, filtered to positive-value gene tokens."""
-
-    genes: np.ndarray
-    values: np.ndarray
-    cell_barcode: str
-    sample: str
-
-
-def filter_xatlas_shard(
-    path: Path,
-    control_label: str,
-    pass_guide_filter_value: int,
-    *,
-    perturbed: bool = False,
-) -> tuple[pd.DataFrame, np.ndarray]:
-    """Read one shard; keep control (or perturbed) rows passing guide QC.
-
-    Returns the frame and ``[total, after_label_filter, after_guide_filter]``.
-    """
-    frame = pd.read_parquet(path, columns=list(_XATLAS_READ_COLUMNS))
-    total = len(frame)
-    is_control = frame[_XATLAS_PERTURBATION_COL].astype(str) == control_label
-    frame = frame[~is_control if perturbed else is_control]
-    after_label = len(frame)
-    frame = frame[
-        frame[_XATLAS_PASS_GUIDE_FILTER_COL].astype(int) == pass_guide_filter_value
-    ]
-    return frame, np.array([total, after_label, len(frame)], dtype=np.int64)
-
-
-def row_to_xatlas_cell(row: object) -> _XatlasCell:
-    """X-Atlas tokens reserve no special ids; only positive values are kept."""
-    genes = np.asarray(getattr(row, _XATLAS_GENE_TOKEN_COL), dtype=np.int64)
-    values = np.asarray(getattr(row, _XATLAS_EXPRESSION_COL), dtype=np.float32)
-    valid = values > 0
-    return _XatlasCell(
-        genes=genes[valid],
-        values=values[valid],
-        cell_barcode=str(row.cell_barcode),
-        sample=str(getattr(row, _XATLAS_SAMPLE_COL)),
-    )
-
-
 def assemble_tahoe_matrix(
     reservoir: list[tuple[np.ndarray, np.ndarray]], metadata: pd.DataFrame
 ) -> tuple[csr_matrix, pd.DataFrame]:
-    """CSR matrix and Ensembl ``var`` for Tahoe-100M token/value cells."""
-    return assemble_token_matrix(
-        reservoir, metadata, metadata_var_columns=("ensembl_id", "gene_symbol")
-    )
+    """CSR matrix and Ensembl ``var`` for Tahoe-100M token/value cells.
 
-
-def assemble_token_matrix(
-    reservoir: list[tuple[np.ndarray, np.ndarray]],
-    metadata: pd.DataFrame,
-    *,
-    metadata_var_columns: Sequence[str],
-) -> tuple[csr_matrix, pd.DataFrame]:
-    """CSR matrix from per-cell token/value arrays via a token-indexed table.
-
-    Tokens absent from ``metadata`` are dropped with a warning; the first of
-    ``metadata_var_columns`` (the Ensembl id) becomes ``var.index``.
+    Tokens absent from ``metadata`` are dropped with a warning; ``ensembl_id``
+    becomes ``var.index``.
     """
     valid_tokens = {int(token) for genes, _ in reservoir for token in genes.tolist()}
     tokens = sorted(token for token in valid_tokens if token in metadata.index)
@@ -276,8 +175,8 @@ def assemble_token_matrix(
                 columns.append(position)
                 values.append(count)
     matrix = csr_matrix((values, (rows, columns)), shape=(len(reservoir), len(tokens)))
-    var = metadata.loc[tokens, list(metadata_var_columns)].copy()
-    var.index = var[metadata_var_columns[0]].astype(str)
+    var = metadata.loc[tokens, ["ensembl_id", "gene_symbol"]].copy()
+    var.index = var["ensembl_id"].astype(str)
     return matrix, var
 
 
@@ -286,7 +185,8 @@ def read_xatlas_shard(
 ) -> tuple[list[str], np.ndarray, pa.Table, np.ndarray]:
     """Perturbed, guide-QC-passing rows of one shard, token lists left in Arrow.
 
-    Applies :func:`filter_xatlas_shard`'s filters to the label and QC columns
+    Keeps rows whose perturbation label is not ``control_label`` and whose guide
+    QC equals ``pass_guide_filter_value``, reading the label and QC columns
     only. Returns ``(labels, rows, table, [total, after_label_filter,
     after_guide_filter])``: ``rows[i]`` is the ``table`` row (token and value
     lists) of ``labels[i]``.
