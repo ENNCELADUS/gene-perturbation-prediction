@@ -1,5 +1,6 @@
-"""The linear model's configs: the linear model itself, the single-cell statistics
-stack and the noise diagnosis. Every key explicit, unknown keys rejected."""
+"""The linear model's configs: the linear model itself and the noise diagnosis
+(the stage-one setup reads its ``cell_states`` block). Every key explicit,
+unknown keys rejected."""
 
 from collections.abc import Mapping
 from pathlib import Path
@@ -65,41 +66,6 @@ def validate_linear_model_config(config: Mapping[str, Any]) -> dict[str, Any]:
 
 def load_linear_model_config(path: Path) -> dict[str, Any]:
     return validate_linear_model_config(read_yaml(path))
-
-
-_STACK_TOP_LEVEL = (
-    "seed output_root linear_model_run bootstrap_repeats selected_genes penalties arms"
-)
-_STACK_PENALTIES = "own selected"
-_STACK_STATISTICS = ("mean", "detected", "variance")
-
-
-def validate_stack_config(config: Mapping[str, Any]) -> dict[str, Any]:
-    """Keys of a single-cell statistics stack config: the linear model run whose export
-    it stacks on, the penalty grids, and arms naming the statistics they read."""
-    require_keys(config, set(_STACK_TOP_LEVEL.split()), "config")
-    require_keys(config["penalties"], set(_STACK_PENALTIES.split()), "penalties")
-    if not all(p > 0 for p in config["penalties"]["own"]):
-        raise ValueError("penalties.own must be positive (.inf: pooled weights only)")
-    if not all(0 < p < float("inf") for p in config["penalties"]["selected"]):
-        raise ValueError("penalties.selected must be positive and finite")
-    if not config["arms"]:
-        raise ValueError("arms must name at least one arm")
-    for name, chosen in config["arms"].items():
-        if (
-            not chosen
-            or set(chosen) - set(_STACK_STATISTICS)
-            or len(set(chosen)) != len(chosen)
-        ):
-            raise ValueError(
-                f"arms.{name}: distinct statistics from {_STACK_STATISTICS}, "
-                f"got {chosen}"
-            )
-    return dict(config)
-
-
-def load_stack_config(path: Path) -> dict[str, Any]:
-    return validate_stack_config(read_yaml(path))
 
 
 _NOISE_GROUPS = {

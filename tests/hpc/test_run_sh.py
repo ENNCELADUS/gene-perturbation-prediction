@@ -52,25 +52,6 @@ with open(os.environ["ARG_LOG"], "a") as handle:
             ],
         ),
         (
-            [
-                "linear-model-noise",
-                "a b.yaml",
-                "--run-id",
-                "r",
-                "--sections",
-                "cell_states",
-            ],
-            [
-                "-m",
-                "src.experiments.linear_model.noise_diagnosis",
-                "a b.yaml",
-                "--run-id",
-                "r",
-                "--sections",
-                "cell_states",
-            ],
-        ),
-        (
             ["sl-slidr", "a b.yaml", "--run-id", "r"],
             ["-m", "src.experiments.sl.slidr", "a b.yaml", "--run-id", "r"],
         ),

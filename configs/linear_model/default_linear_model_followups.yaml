@@ -1,8 +1,7 @@
 # Follow-ups on the default linear model (the affine bridge, expression components at penalty 1,
 # then own expression, partners and data-selected genes at gene penalty 10; chosen on
 # 2026-10-07 from bridge_remedies_penalty_grid.yaml). Gains are measured against it.
-# Block sets separate own expression from partners once data-selected genes are in;
-# src.experiments.linear_model.data_selected_analysis reads the reference row's data-selected stage.
+# Block sets separate own expression from partners once data-selected genes are in.
 seed: 0
 joint_config: configs/revision/frozen_huber.yaml
 output_root: outputs/linear_model

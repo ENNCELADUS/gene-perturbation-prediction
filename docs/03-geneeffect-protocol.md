@@ -672,7 +672,8 @@ and how heavily it is selected, whether it is a partner of its target and how mu
 lineage and the expression components explain (`features.csv`); per selective gene, its
 validation and test Spearman with and without the stage (`targets.csv`); and the scores with the
 stage's weights masked to its top 10, 50, 200 and 1,000 features or without them
-(`ablation.json`, `summary.md`). The masking does not refit, so correlated features share credit.
+(`ablation.json`, `summary.md`). The masking does not refit, so correlated features share credit. This code is
+removed (`git show c15f2c9:src/experiments/linear_model/data_selected_analysis.py`).
 
 `hpc/run.sh linear-model-export CONFIG --run-id ID` (`src/experiments/linear_model/linear_model_export.py`) writes the
 config's reference row into `outputs/linear_model/<run_id>/export/` for the single-cell
@@ -684,7 +685,8 @@ bridge and every stage are refitted without the line's patient-grouped fold (the
 2); a bulk-only line sharing a patient with a line of that fold is held out with it, and every other
 bulk-only line is always fitted on. `load_inputs` refuses an export lacking a line the run exposes,
 so a correction needs an export of its own split. The export is written once; an existing export is never replaced, because a
-correction checkpoint may have recorded it. The export runs for the affine bridge only.
+correction checkpoint may have recorded it. The export runs for the affine bridge only. This code is removed
+(`git show c15f2c9:src/experiments/linear_model/linear_model_export.py`).
 
 Each setting writes `rows/<experiment>__<n>.json` and is skipped when the file exists, so a
 rerun with the same run id resumes; `--experiments` restricts a process to the named
@@ -814,7 +816,8 @@ The first test of whether single-cell resolution adds to pseudo-bulk (blueprint 
 stack of per-gene statistics of a line's basal cells on the default linear model's out-of-fold export, run on
 CPU before any distributional model. `configs/linear_model/single_cell_stack.yaml`, run with
 `hpc/run.sh linear-model-stack CONFIG --run-id <id>` (`src/experiments/linear_model/single_cell_stack.py`), writes
-`outputs/linear_model/<id>/single_cell_stack/` (`rows/<arm>.json`, `facts.json`, `results.md`).
+`outputs/linear_model/<id>/single_cell_stack/` (`rows/<arm>.json`, `facts.json`, `results.md`). This code is removed
+(`git show c15f2c9:src/experiments/linear_model/single_cell_stack.py`, `git show c15f2c9:src/linear_model/single_cell.py`).
 
 - **Statistics.** The `q_sc` summaries preparation caches for every line (§3.4 space, over all of a
   line's source cells): log-space mean, detected fraction and log-space variance of each panel gene.
@@ -861,7 +864,9 @@ the number of training lines, the deposit a line's cells come from, and cell-sta
 `configs/linear_model/noise_diagnosis.yaml`, run with `hpc/run.sh linear-model-noise CONFIG --run-id <id> [--sections A,B]`
 (`src/experiments/linear_model/noise_diagnosis.py`), reads the linear model run named by `linear_model_run` (its bound config and export) and writes
 `outputs/linear_model/<id>/noise/<section>.json`, skipping a section whose file exists, then `results.md`. Every score is
-on that run's metric; gains carry 95% paired line-bootstrap intervals.
+on that run's metric; gains carry 95% paired line-bootstrap intervals. The diagnosis code is removed
+(`git show c15f2c9:src/experiments/linear_model/noise_diagnosis.py`, with `diagnosis.py`, `noise_sections.py` and
+`noise_report.py` beside it); the config and the preparation of `noise/` stay, because the stage-one inputs read them.
 
 - **Preparation.** The first section that needs them prepares, from each split line's raw cells, `noise/subsamples.parquet`:
   pseudo-bulk (the §10 transform) of half A and half B of the line's cells (even and odd ranks of `sha256(ModelID|cell)`,

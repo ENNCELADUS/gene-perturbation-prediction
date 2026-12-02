@@ -12,7 +12,7 @@ prints every command's arguments.
 | `all CONFIG` | the joint pipeline to `summary.md` (`joint.all`) | every chosen GPU | [`all`](#the-all-command) |
 | `revision CONFIG` | one joint variant: training, then validation and test (`joint.revision`) | chosen GPUs | [`revision`](#the-revision-command) |
 | `test CHECKPOINT` | one checkpoint on test (`joint.evaluate`) | one GPU | [`revision`](#the-revision-command) |
-| `linear-model`, `linear-model-selected`, `linear-model-export`, `linear-model-stack`, `linear-model-noise` | the linear model and its analyses (`linear_model.*`) | CPU | [`linear-model`](#the-linear-model-command) |
+| `linear-model` | the linear model (`linear_model.linear_model`) | CPU | [`linear-model`](#the-linear-model-command) |
 | `pie-reproduce` | PIE's released checkpoints re-scored (`stage_one.pie_reproduction`) | one GPU, `.venv-pie` | [PIE harness](#the-pie-harness) |
 | `ladder-inputs`, `gene-sources`, `pie-precompute` | the stage-one inputs and the frozen PIE's deltas | CPU; Tx1, ESM and PIE on GPUs | [Stage-one inputs](#the-stage-one-inputs) |
 | `stage-one`, `stage-one-queue`, `stage-one-report`, `stage-one-linear-model` | stage-one runs, their queue and report, the linear model reference | one GPU per run (`.venv-pie`); the linear model on CPU | [Stage-one model](#the-stage-one-model) |
@@ -913,45 +913,12 @@ setting builds the bridged inputs, fits the linear model for every block set and
 (and the bulk-input oracle on validation). It decides nothing: gains are measured against the reference row the config
 pins, and the table is read by a person. `configs/linear_model/default_linear_model.yaml` holds the default linear model alone;
 it reads the final split through its joint config (single-cell training lines, then the bulk-only lines; lymphoid and
-myeloid lines of either kind leave its training side). Run it with `linear-model`, then `linear-model-export`, then the two stacks:
+myeloid lines of either kind leave its training side). Run it with `linear-model`:
 
 ```bash
 R=default_linear_model_final_split_20261012
-OMP_NUM_THREADS=32 nohup bash -c "hpc/run.sh linear-model configs/linear_model/default_linear_model.yaml --run-id $R \
-  && hpc/run.sh linear-model-export configs/linear_model/default_linear_model.yaml --run-id $R" > outputs/launches/$R.log 2>&1 &
-OMP_NUM_THREADS=32 nohup hpc/run.sh linear-model-stack configs/linear_model/single_cell_stack.yaml \
-  --run-id single_cell_stack_final_split_20261012 > outputs/launches/single_cell_stack_final_split_20261012.log 2>&1 &
-```
-
-`hpc/run.sh linear-model-selected CONFIG --run-id <id>` fits the config's reference row (its last stage must be the
-data-selected genes) and writes `data_selected/{features.csv, targets.csv, ablation.json, summary.md}` into the same run
-directory: feature use, per-target gains of the stage, and scores with the stage masked to or without its top features.
-
-`hpc/run.sh linear-model-export CONFIG --run-id <id>` writes the config's reference row for the single-cell correction into
-`outputs/linear_model/<run_id>/export/{linear_model.npz, linear_model.json}`: validation and test from the reference fit, and every
-labelled single-cell training line out of fold (the bridge and every stage refitted without the line's patient-grouped
-fold), all 377 on the final split; `load_inputs` refuses an export lacking a line the run exposes. An existing export is never replaced; a correction checkpoint records the export's run id, so a new export
-needs a new run id. It runs on CPU (set `OMP_NUM_THREADS` and `MKL_NUM_THREADS`); `linear_model.json` holds its own
-validation and test scores, which reproduce the reference row of the `linear-model` run.
-
-`hpc/run.sh linear-model-stack CONFIG --run-id <id>` stacks per-gene single-cell statistics (the prepared `q_sc` caches)
-on the export of the config's `linear_model_run` (GeneEffect protocol §13) and writes
-`outputs/linear_model/<run_id>/{run_config.json, single_cell_stack/{rows/<arm>.json, facts.json, results.md}}`. It
-reads the linear model run's bound config, so its genes, residual SD and lines are the export's, and refuses an export that
-does not match them. It runs on CPU in one process (set `OMP_NUM_THREADS` and `MKL_NUM_THREADS`); a finished run
-directory is refused, so a rerun needs a new run id.
-
-`hpc/run.sh linear-model-noise CONFIG --run-id <id> [--sections A,B]` runs the noise diagnosis (GeneEffect protocol §14;
-`configs/linear_model/noise_diagnosis.yaml`) against the config's `linear_model_run` and writes
-`outputs/linear_model/<run_id>/{run_config.json, noise/{<section>.json, cell_sampling_genes.csv, results.md}}`; a
-finished section is skipped, so a rerun with the same run id resumes. The first section that needs them prepares
-`noise/subsamples.parquet` and `noise/programs/` under `prepared_root` from every line's raw cells (CPU, 16 processes);
-Sections run in the order `--sections` lists them, so the two that read no raw cells go first. `deposit_swap` first needs
-the second-deposit builds (Extra single-cell lines, below).
-
-```bash
-OMP_NUM_THREADS=32 nohup hpc/run.sh linear-model-noise configs/linear_model/noise_diagnosis.yaml --run-id noise_20261012 \
-  --sections learning_curve,deposit_confound,cell_sampling,cell_states > outputs/launches/noise_20261012.log 2>&1 &
+OMP_NUM_THREADS=32 nohup hpc/run.sh linear-model configs/linear_model/default_linear_model.yaml --run-id $R \
+  > outputs/launches/$R.log 2>&1 &
 ```
 
 The run directory is `outputs/linear_model/<run_id>/{run_config.json, rows/<experiment>__<n>.json, results.md}`.
