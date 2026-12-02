@@ -1,0 +1,3 @@
+[submodule "docs/ISMB-ECCB-2027"]
+	path = docs/ISMB-ECCB-2027
+	url = https://github.com/ENNCELADUS/ISMB-ECCB-2027.git
