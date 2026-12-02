@@ -14,7 +14,8 @@ refitted on the SL split's lines (run.json "benchmark": true; after the deletion
   copies one global SynLethDB label to every line; here each line has its own.
 - Output: the SL probability of each (line, gene a, gene b) of the validation, test
   and (in sample) training lines; a pair whose genes are not both among the line's
-  deleted genes (its top 2,048 tokens) gets 0.5 and ties.
+  deleted genes (its top 2,048 tokens) gets the median score of the covered held-out
+  rows and ties.
 """
 
 from __future__ import annotations
@@ -26,19 +27,26 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 from common import (  # noqa: E402
     OFFICIAL_DATA,
-    SL_FIT_SIDES,
-    SL_HELD_SIDES,
     SL_LABELS,
-    SL_SCORED_SIDES,
+    SL_SPLIT,
     SYMBOL_MAP,
     configure,
     mark_done,
     pandarallel_over_pipes,
     paths,
     seed_everything,
-    sl_split_sides,
+)
+from sl_common import (  # noqa: E402
+    FIT_SIDES,
+    HELD_SIDES,
+    SCORED_SIDES,
+    benchmark_rows,
+    line_pair_labels,
+    split_sides,
+    write_line_scores,
 )
 
 NAMES = ["patient", "gene 1", "gene 2", "gene 1 ensembl", "gene 2 ensembl"]
@@ -77,7 +85,7 @@ def main() -> None:
     from sklearn.metrics import roc_auc_score
 
     pandarallel_over_pipes()
-    sides = sl_split_sides()
+    sides = split_sides(SL_SPLIT)
 
     files = sorted((p["perturb"] / "subtracted_embs").glob("*.csv"))
     with ProcessPoolExecutor(32) as pool:
@@ -91,14 +99,14 @@ def main() -> None:
     side = rows["patient_id"].map(sides)
 
     # stage one
-    fit = side.isin(SL_FIT_SIDES) & rows["viability"].notna()
+    fit = side.isin(FIT_SIDES) & rows["viability"].notna()
     ve = fast_via_film(
         features[fit].assign(viability=rows.loc[fit, "viability"]), input_length=640
     )
     ve.init_regression(batch_size=512, lr=0.001, num_epochs=args.epochs)
     ve.train_and_test(0.0, str(p["models"] / "benchmark_stage_one.pth"))
     predicted, embedding = ve.extract_nn_second_last(features)
-    held_ge = side.isin(SL_HELD_SIDES) & rows["viability"].notna()
+    held_ge = side.isin(HELD_SIDES) & rows["viability"].notna()
     stage_one = {
         name: {
             "rows": int(mask.sum()),
@@ -116,14 +124,9 @@ def main() -> None:
     # classifier
     with open(SYMBOL_MAP, "rb") as f:
         to_ensembl = pickle.load(f)
-    labels = pd.read_parquet(
-        SL_LABELS, columns=["model_id", "gene_a", "gene_b", "label", "condition"]
-    )
-    labels = labels[labels["label"].notna() & labels["model_id"].isin(sides)]
+    labels = benchmark_rows(SL_LABELS, SL_SPLIT)
     labels = labels.assign(
-        side=labels["model_id"].map(sides),
-        ens_a=labels["gene_a"].map(to_ensembl),
-        ens_b=labels["gene_b"].map(to_ensembl),
+        ens_a=labels["gene_1"].map(to_ensembl), ens_b=labels["gene_2"].map(to_ensembl)
     )
     have = set(v.index)
     labels["covered"] = [
@@ -132,20 +135,23 @@ def main() -> None:
     ]
 
     def pair_frame(chosen: pd.DataFrame) -> pd.DataFrame:
-        keys = ["model_id", "gene_a", "gene_b", "ens_a", "ens_b"]
-        rate = chosen.groupby(keys)["label"].mean().reset_index()
+        rate = line_pair_labels(chosen)
+        rate = rate.assign(
+            ens_a=rate["gene_1"].map(to_ensembl), ens_b=rate["gene_2"].map(to_ensembl)
+        )
         va = v.reindex(pd.MultiIndex.from_arrays([rate["model_id"], rate["ens_a"]]))
         vb = v.reindex(pd.MultiIndex.from_arrays([rate["model_id"], rate["ens_b"]]))
         frame = pd.DataFrame(np.hstack([va.to_numpy(), vb.to_numpy()]))
-        frame["SL"] = (rate["label"] >= 0.5).to_numpy().astype(int)
+        frame["SL"] = rate["label"].to_numpy()
+        keys = ["model_id", "gene_1", "gene_2", "ens_a", "ens_b"]
         for i, (name, key) in enumerate(zip(NAMES, keys)):
             frame.insert(i, name, rate[key].to_numpy())
         return frame
 
     genetic = labels[labels["covered"] & (labels["condition"] == "genetic")]
-    train = pair_frame(genetic[genetic["side"].isin(SL_FIT_SIDES)])
+    train = pair_frame(genetic[genetic["side"].isin(FIT_SIDES)])
     val = pair_frame(genetic[genetic["side"] == "val"])
-    held = labels[labels["side"].isin(SL_SCORED_SIDES) & labels["covered"]]
+    held = labels[labels["side"].isin(SCORED_SIDES) & labels["covered"]]
     held = pair_frame(held)
     pc = fast_pair_classifier(train.copy(), model_type=pc_module.ModelType.COMBINED)
     pc.init_classification(batch_size=128, lr=0.0001, num_epochs=args.epochs)
@@ -155,19 +161,20 @@ def main() -> None:
     held_scores = held[["patient", "gene 1", "gene 2"]].assign(score=probs[:, 1])
     held_scores.columns = ["model_id", "gene_a", "gene_b", "score"]
 
-    every = labels[labels["side"].isin(SL_SCORED_SIDES)]
-    every = every[["model_id", "gene_a", "gene_b"]].drop_duplicates()
-    scores = every.merge(held_scores, how="left", on=["model_id", "gene_a", "gene_b"])
-    scores = scores.assign(
-        covered=scores["score"].notna(), score=scores["score"].fillna(0.5)
+    written = write_line_scores(
+        out,
+        labels,
+        pd.Series(
+            probs[:, 1],
+            index=pd.MultiIndex.from_frame(held[["patient", "gene 1", "gene 2"]]),
+        ),
     )
-    scores.to_parquet(out / "scores.parquet", index=False)
     val_scores = held_scores.merge(
         val[["patient", "gene 1", "gene 2", "SL"]].set_axis(
             ["model_id", "gene_a", "gene_b", "SL"], axis=1
         )
     )
-    held_rows = labels[labels["side"].isin(SL_HELD_SIDES)]
+    held_rows = labels[labels["side"].isin(HELD_SIDES)]
     report = {
         "deletion_rows": len(rows),
         "lines": int(rows["patient_id"].nunique()),
@@ -181,7 +188,7 @@ def main() -> None:
             roc_auc_score(val_scores["SL"].astype(int), val_scores["score"])
         ),
         "held_rows": len(held_rows),
-        "held_rows_covered_share": float(held_rows["covered"].mean()),
+        **written,
         "held_genetic_rows_covered_share": float(
             held_rows.loc[held_rows["condition"] == "genetic", "covered"].mean()
         ),

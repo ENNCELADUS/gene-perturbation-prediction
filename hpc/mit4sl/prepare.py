@@ -36,11 +36,19 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "hpc" / "common"))
+
+from sl_common import (  # noqa: E402
+    FIT_SIDES,
+    HELD_SIDES,
+    benchmark_rows,
+    line_pair_labels,
+    split_sides,
+)
 
 from src.data.depmap import read_depmap_matrix  # noqa: E402
 
 OFFICIAL = ROOT / "data/mit4sl/official/MultiOmics_feature"
-FIT_SIDES, HELD_SIDES = ("train", "bulk_labelled"), ("val", "test")
 TPM_THRESHOLD, K_NEIGHBORS = 400, 32
 GENE = "gene/protein"
 
@@ -156,13 +164,8 @@ def main() -> None:
         s for s, i in name_to_index.items() if i in sequence_index and i in type_index
     }
 
-    sides = json.loads(cli.split.read_text())
-    side = {m: s for s in FIT_SIDES + HELD_SIDES for m in sides[s]}
-    rows = pd.read_parquet(
-        cli.labels, columns=["model_id", "gene_a", "gene_b", "label", "condition"]
-    )
-    rows = rows[rows["label"].notna() & rows["model_id"].isin(side)]
-    rows = rows.assign(side=rows["model_id"].map(side), label=rows["label"].astype(int))
+    side = split_sides(cli.split)
+    rows = benchmark_rows(cli.labels, cli.split)
     expression = read_depmap_matrix(cli.expression)
     # every benchmark pair's edges go, the held-out ones included
     all_pairs = rows[rows["gene_a"].isin(known) & rows["gene_b"].isin(known)]
@@ -238,15 +241,15 @@ def main() -> None:
     files = {"train": FIT_SIDES, "val": ("val",), "test": ("test",)}
     counts = {}
     for name, members in files.items():
-        part = rows[rows["side"].isin(members)]
-        part = part.groupby(["model_id", "gene_a", "gene_b"], as_index=False)[
-            "label"
-        ].mean()
+        # the labels store each pair sorted: gene_1, gene_2 are gene_a, gene_b
+        part = line_pair_labels(rows[rows["side"].isin(members)]).rename(
+            columns={"gene_1": "gene_a", "gene_2": "gene_b"}
+        )
         table = pd.DataFrame(
             {"0": part["gene_a"].map(name_to_index),
              "1": part["gene_b"].map(name_to_index),
              "2": part["model_id"].map(cell_ids),
-             "3": part["label"].ge(0.5).astype(int)}
+             "3": part["label"]}
         )  # fmt: skip
         table.to_csv(out / "task" / f"sl_{name}_0.csv", index=False)
         part.drop(columns="label").to_csv(

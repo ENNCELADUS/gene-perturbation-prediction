@@ -2,6 +2,7 @@
 pair-level labels and the score tables that src/experiments/sl/benchmark_baselines.py
 reads. pandas, numpy and pyarrow only, so that every harness environment imports it."""
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -15,12 +16,26 @@ HELD_SIDES = ("val", "test")
 SCORED_SIDES = ("train", *HELD_SIDES)
 
 
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 24), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def split_sides(split: Path) -> dict[str, str]:
+    """ModelID -> side of the SL split, for the fit and the held-out lines."""
+    sides = json.loads(Path(split).read_text())
+    return {m: s for s in FIT_SIDES + HELD_SIDES for m in sides[s]}
+
+
 def benchmark_rows(labels: Path, split: Path) -> pd.DataFrame:
     """Labelled rows of the fit and held-out lines, with the pair in sorted order."""
-    sides = json.loads(Path(split).read_text())
-    side = {m: s for s in FIT_SIDES + HELD_SIDES for m in sides[s]}
+    side = split_sides(split)
     rows = pd.read_parquet(
-        labels, columns=["model_id", "gene_a", "gene_b", "label", "condition"]
+        labels,
+        columns=["model_id", "gene_a", "gene_b", "label", "condition", "study_id"],
     )
     rows = rows[rows["label"].notna() & rows["model_id"].isin(side)].reset_index(
         drop=True
@@ -38,6 +53,13 @@ def pair_labels(rows: pd.DataFrame, sides: tuple[str, ...]) -> pd.DataFrame:
     rows are SL (the rule of hpc/kg4sl/train.py)."""
     chosen = rows[rows["side"].isin(sides) & (rows["condition"] == "genetic")]
     rate = chosen.groupby(["gene_1", "gene_2"])["label"].mean()
+    return (rate >= 0.5).astype(int).rename("label").reset_index()
+
+
+def line_pair_labels(rows: pd.DataFrame) -> pd.DataFrame:
+    """One row for each (model_id, gene_1, gene_2) of ``rows``: SL when at least half of
+    the line's rows for the pair are SL."""
+    rate = rows.groupby(["model_id", "gene_1", "gene_2"])["label"].mean()
     return (rate >= 0.5).astype(int).rename("label").reset_index()
 
 

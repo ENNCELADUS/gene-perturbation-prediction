@@ -3,26 +3,12 @@ three-column pair files, and the score table read back from the official test pa
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-
 import pandas as pd
 
-from src.experiments.run_dir import REPO_ROOT
+from tests.hpc import load
 
-sys.path.insert(0, str(REPO_ROOT / "hpc" / "common"))
-
-
-def load(name):
-    spec = importlib.util.spec_from_file_location(
-        name, REPO_ROOT / "hpc" / "esm4sl" / f"{name}.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-prepare, collect = load("prepare"), load("collect")
+prepare = load("esm4sl_prepare", "esm4sl/prepare.py")
+collect = load("esm4sl_collect", "esm4sl/collect.py")
 
 
 def test_gene_takes_its_longest_reviewed_sequence_cut_to_the_limit():

@@ -4,19 +4,13 @@ lines can read predicted GeneEffect."""
 
 from __future__ import annotations
 
-import importlib.util
-
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.experiments.run_dir import REPO_ROOT
+from tests.hpc import load
 
-spec = importlib.util.spec_from_file_location(
-    "kebabci", REPO_ROOT / "hpc" / "paralog" / "kebabci.py"
-)
-kebabci = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(kebabci)
+kebabci = load("kebabci", "paralog/kebabci.py")
 
 PAIRS = pd.DataFrame({"gene_1": ["A", "A"], "gene_2": ["B", "C"]})
 VALUES = pd.DataFrame(

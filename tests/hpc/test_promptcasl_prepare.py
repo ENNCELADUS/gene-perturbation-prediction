@@ -5,13 +5,14 @@ the fixture swaps it in for the duration of the module."""
 
 from __future__ import annotations
 
-import importlib.util
 import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
+
+from tests.hpc import load
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VENDORED = REPO_ROOT / "third_party" / "promptcasl"
@@ -26,11 +27,7 @@ def prepare():
     sys.path.insert(0, str(VENDORED))
     sys.path.insert(0, str(REPO_ROOT / "hpc" / "common"))
     try:
-        spec = importlib.util.spec_from_file_location(
-            "promptcasl_prepare", REPO_ROOT / "hpc" / "promptcasl" / "prepare.py"
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load("promptcasl_prepare", "promptcasl/prepare.py")
         module.verbalizer()  # imports the vendored src.data_prepare now
         yield module
     finally:

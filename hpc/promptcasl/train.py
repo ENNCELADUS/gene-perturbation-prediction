@@ -64,14 +64,6 @@ GENEPT = OFFICIAL / "GenePT_gene_protein_embedding_model_3_text.pickle"
 _ADJ = None
 
 
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 24), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 # --- shared inputs --------------------------------------------------------
 
 
@@ -399,9 +391,9 @@ def main() -> None:
     )
     best = pd.read_csv(save / "final_results.csv").iloc[-1].to_dict()
     inputs = {
-        "genept": sha256(GENEPT),
+        "genept": sl_common.sha256(GENEPT),
         **{
-            p: sha256(data / p)
+            p: sl_common.sha256(data / p)
             for p in (
                 "ccle/GE.csv", "ccle/CNGene.csv", "ccle/MU.csv", "kg/train_triples.npy",
                 "kg/conv_primekg_entity_emb768.npy", "labels/fit_full.csv",

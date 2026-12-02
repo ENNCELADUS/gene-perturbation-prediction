@@ -26,17 +26,6 @@ RUNS = ROOT / "outputs" / "cilantro_reproduction"
 # SynLethDB genes in the token universe, and only its split's lines are tokenized.
 SL_LABELS = ROOT / "data" / "sl_studies" / "benchmark_v2" / "labels.parquet"
 SL_SPLIT = ROOT / "configs" / "benchmarks" / "cell_line_sl_split.json"
-#: Sides of the SL split whose lines may be fitted (GeneEffect); the held-out sides.
-SL_FIT_SIDES = ("train", "bulk_labelled")
-SL_HELD_SIDES = ("val", "test")
-SL_SCORED_SIDES = ("train", *SL_HELD_SIDES)  # the training lines in sample
-
-
-def sl_split_sides() -> dict[str, str]:
-    """ModelID -> side of the SL split, for the fitted and the held-out sides."""
-    split = json.loads(SL_SPLIT.read_text())
-    return {m: s for s in SL_FIT_SIDES + SL_HELD_SIDES for m in split[s]}
-
 
 DICTIONARIES = {
     # What the fork loads by default and the notebooks never override (as released).

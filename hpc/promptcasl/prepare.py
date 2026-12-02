@@ -185,16 +185,14 @@ def prompts(line, name, ge, cn, mu, genes) -> dict[str, str]:
 def label_table(rows: pd.DataFrame) -> pd.DataFrame:
     """The official fold-table columns (data/folds_assignment/*_full.csv), one row for
     each (line, pair): SL when half or more of its labels are SL. One fold."""
-    pairs = rows.groupby(["model_id", "gene_1", "gene_2"], as_index=False)[
-        "label"
-    ].mean()
+    pairs = sl_common.line_pair_labels(rows)
     return pd.DataFrame(
         {
             "gene_pair": pairs["gene_1"] + "|" + pairs["gene_2"],
             "cell_line_origin": pairs["model_id"],
             "gene_1": pairs["gene_1"],
             "gene_2": pairs["gene_2"],
-            "SL_or_not": np.where(pairs["label"] >= 0.5, "SL", "Not SL"),
+            "SL_or_not": np.where(pairs["label"] == 1, "SL", "Not SL"),
             "fold": 1,
         }
     )
@@ -204,10 +202,7 @@ def fit_samples(rows: pd.DataFrame, sides, rng: np.random.Generator) -> pd.DataF
     """For each line of ``sides``, its genetic SL pairs and as many of its non-SL pairs
     (the official balanced setting), drawn once."""
     chosen = rows[rows["side"].isin(sides) & (rows["condition"] == "genetic")]
-    pairs = chosen.groupby(["model_id", "gene_1", "gene_2"], as_index=False)[
-        "label"
-    ].mean()
-    pairs["label"] = (pairs["label"] >= 0.5).astype(int)
+    pairs = sl_common.line_pair_labels(chosen)
     parts = [
         sl_common.balanced(part.reset_index(drop=True), rng)
         for _, part in pairs.groupby("model_id")

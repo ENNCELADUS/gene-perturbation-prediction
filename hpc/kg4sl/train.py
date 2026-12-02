@@ -14,7 +14,7 @@ data are SynLethDB SL pairs and as many random pairs). The epoch is the one with
 best AUROC on the validation lines' pairs (the official rule, read on our validation
 lines), with the official early stop on the training loss. Output: one score per
 (gene_a, gene_b) of the validation, test and (in sample) training lines; a pair with a
-gene outside the graph gets 0.5, so it ties.
+gene outside the graph gets the median score of the covered held-out rows, so it ties.
 
     PYTHONPATH=third_party/kg4sl/src .venv-kg4sl/bin/python hpc/kg4sl/train.py \
         --out outputs/sl/kg4sl/seed0
@@ -22,6 +22,7 @@ gene outside the graph gets 0.5, so it ties.
 
 import argparse
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -32,6 +33,9 @@ from sklearn.metrics import roc_auc_score
 
 from data_loader import construct_adj, construct_kg2dict
 from model import KG4SL
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
+import sl_common  # noqa: E402
 
 tf.disable_v2_behavior()
 #: Relations the official preprocessing removes: SL, SR and non-SL.
@@ -48,24 +52,6 @@ def official_args(epochs: int) -> argparse.Namespace:
         batch_size=512,
         l2_weight=0.0039,
         lr=2e-3,
-    )
-
-
-def benchmark_rows(labels: Path, split: Path) -> pd.DataFrame:
-    side = {
-        m: s
-        for s, members in json.loads(split.read_text()).items()
-        if s in ("train", "bulk_labelled", "val", "test")
-        for m in members
-    }
-    rows = pd.read_parquet(
-        labels, columns=["model_id", "gene_a", "gene_b", "label", "condition"]
-    )
-    rows = rows[rows["label"].notna() & rows["model_id"].isin(side)]
-    # a bulk-only labelled line is a fit line
-    return rows.assign(
-        split=rows["model_id"].map(side).replace("bulk_labelled", "train"),
-        label=rows["label"].astype(int),
     )
 
 
@@ -140,7 +126,7 @@ def main() -> None:
     kg = kg[~kg["r"].isin(LABEL_RELATIONS)]
     symbol_entity = graph_genes(kg, names)
 
-    rows = benchmark_rows(cli.labels, cli.split)
+    rows = sl_common.benchmark_rows(cli.labels, cli.split)
     rows["a"] = rows["gene_a"].map(symbol_entity)
     rows["b"] = rows["gene_b"].map(symbol_entity)
     mapped = rows.dropna(subset=["a", "b"])
@@ -167,30 +153,30 @@ def main() -> None:
     rows["ib"] = entities.get_indexer(rows["b"].fillna(-1).astype(np.int64))
     rows["covered"] = (rows["ia"] >= 0) & (rows["ib"] >= 0)
 
-    def labelled_pairs(side: str) -> np.ndarray:
-        chosen = rows[
-            (rows["split"] == side) & (rows["condition"] == "genetic") & rows["covered"]
-        ]
-        rate = chosen.groupby(["ia", "ib"])["label"].mean()
-        return np.stack(
+    def labelled_pairs(sides: tuple[str, ...]) -> np.ndarray:
+        """(entity a, entity b, label) of each covered pair, in entity order."""
+        pairs = sl_common.pair_labels(rows[rows["covered"]], sides)
+        out = np.stack(
             [
-                rate.index.get_level_values(0),
-                rate.index.get_level_values(1),
-                (rate.to_numpy() >= 0.5).astype(int),
+                entities.get_indexer(pairs["gene_1"].map(symbol_entity)),
+                entities.get_indexer(pairs["gene_2"].map(symbol_entity)),
+                pairs["label"],
             ],
             axis=1,
         ).astype(np.int64)
+        return out[np.lexsort((out[:, 1], out[:, 0]))]
 
-    train, val = labelled_pairs("train"), labelled_pairs("val")
+    train = labelled_pairs(sl_common.FIT_SIDES)
+    val = labelled_pairs(("val",))
     # official ratio, one non-SL pair per SL pair; with all tested pairs (1% SL) the
     # official L2 shrinks every embedding and the score is one constant
     positive, negative = train[train[:, 2] == 1], train[train[:, 2] == 0]
     drawn = np.random.choice(len(negative), len(positive), replace=False)
     train = np.concatenate([positive, negative[drawn]])
     np.random.shuffle(train)
-    # every scored pair: the held-out ones, and the fit lines' ones in sample
-    held = rows.drop_duplicates(["gene_a", "gene_b"])
-    held_covered = held[held["covered"]]
+    # every scored pair: the held-out ones, and the training lines' ones in sample
+    held = rows[rows["side"].isin(sl_common.SCORED_SIDES)]
+    held_covered = held[held["covered"]].drop_duplicates(["gene_1", "gene_2"])
     held_pairs = held_covered[["ia", "ib"]].to_numpy(np.int64)
 
     model = KG4SL(args, len(entities), len(relations), adj_entity, adj_relation)
@@ -241,13 +227,12 @@ def main() -> None:
                 if stalled >= 2:  # the official early stop
                     break
 
-    out = held[["gene_a", "gene_b"]].assign(
-        score=0.5, covered=held["covered"].to_numpy()
+    scores = pd.Series(
+        best["scores"],
+        index=pd.MultiIndex.from_frame(held_covered[["gene_1", "gene_2"]]),
     )
-    out.loc[held_covered.index, "score"] = best["scores"]
-    out.to_parquet(cli.out / "scores.parquet", index=False)
-    held_rows = rows[rows["split"].isin(["val", "test"])]
     report = {
+        **sl_common.write_pair_scores(cli.out, rows, scores),
         "best_epoch": best["epoch"],
         "best_val_auroc": best["val_auroc"],
         "curve": curve,
@@ -259,9 +244,6 @@ def main() -> None:
         "training_pairs": len(train),
         "tested_training_pairs": len(positive) + len(negative),
         "validation_pairs": len(val),
-        "scored_pairs": len(held),
-        "scored_pairs_covered": int(held["covered"].sum()),
-        "held_rows_covered_share": float(held_rows["covered"].mean()),
         "args": vars(args),
         "seed": cli.seed,
     }

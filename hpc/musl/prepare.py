@@ -16,7 +16,6 @@ pooled_features.npy, manifest.json.
 import argparse
 import contextlib
 import functools
-import hashlib
 import importlib
 import importlib.util
 import json
@@ -37,14 +36,6 @@ VENDORED = ROOT / "third_party" / "musl"
 MAX_CELLS = 2000
 # torch.quantile refuses an input above 16 million values
 QUANTILE_LIMIT = 16_000_000
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 22), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def _mutual_info(exp_a, exp_b, n_neighbors=3, max_workers=None):
@@ -145,10 +136,7 @@ def line_matrix(imputed: pd.DataFrame, genes: pd.Index) -> np.ndarray:
 def line_samples(rows: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
     """For each line, one row for each pair (SL when at least half of its rows are SL):
     all SL pairs and as many non-SL pairs (all of them when there are fewer)."""
-    pairs = rows.groupby(["model_id", "gene_1", "gene_2"], as_index=False)[
-        "label"
-    ].mean()
-    pairs["label"] = (pairs["label"] >= 0.5).astype(int)
+    pairs = sl.line_pair_labels(rows)
     return pd.concat(
         [sl.balanced(g, rng) for _, g in pairs.groupby("model_id")], ignore_index=True
     )
@@ -349,11 +337,8 @@ def main() -> None:
     rng = np.random.default_rng(0)
     fit = line_samples(usable[usable["side"] == "train"], rng).assign(fit=True)
     val = line_samples(usable[usable["side"] == "val"], rng).assign(val=True)
-    held = (
-        scored[scored["side"].isin(sl.HELD_SIDES)]
-        .groupby(["model_id", "gene_1", "gene_2"], as_index=False)["label"]
-        .mean()
-        .assign(score=True, label=lambda d: (d["label"] >= 0.5).astype(int))
+    held = sl.line_pair_labels(scored[scored["side"].isin(sl.HELD_SIDES)]).assign(
+        score=True
     )
     flags = ["fit", "val", "score"]
     table = pd.concat(
@@ -445,9 +430,9 @@ def main() -> None:
         / max(worker_seconds, 1e-9),
         "workers": cli.workers,
         "seconds_total": time.perf_counter() - t_start,
-        "ppi_sha256": sha256(cli.ppi),
-        "labels_sha256": sha256(cli.labels),
-        "split_sha256": sha256(cli.split),
+        "ppi_sha256": sl.sha256(cli.ppi),
+        "labels_sha256": sl.sha256(cli.labels),
+        "split_sha256": sl.sha256(cli.split),
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(json.dumps({k: v for k, v in manifest.items() if k != "lines"}, indent=2))

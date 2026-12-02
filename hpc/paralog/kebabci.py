@@ -64,16 +64,20 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "hpc" / "paralog"))
+sys.path.insert(0, str(ROOT / "hpc" / "common"))
 
 from dekegel_scores import entrez_symbols, table_s8  # noqa: E402
-
-from src.data.depmap import read_depmap_matrix  # noqa: E402
-from src.experiments.sl.slidr import (  # noqa: E402
+from sl_common import (  # noqa: E402
     FIT_SIDES,
     HELD_SIDES,
     SCORED_SIDES,
-    read_copy_number,
+    benchmark_rows,
+    line_pair_labels,
+    write_line_scores,
 )
+
+from src.data.depmap import read_depmap_matrix  # noqa: E402
+from src.experiments.sl.slidr import read_copy_number  # noqa: E402
 
 DEPMAP = ROOT / "data/sl_dependency_v0/raw/depmap"
 BASELINES = ROOT / "data/sl_baselines"
@@ -297,22 +301,6 @@ def mean_input(table: pd.DataFrame, fit_lines, held_lines) -> pd.DataFrame:
     return out
 
 
-def benchmark_rows(labels: Path, split: Path) -> pd.DataFrame:
-    sides = json.loads(split.read_text())
-    side = {m: s for s in FIT_SIDES + HELD_SIDES for m in sides[s]}
-    rows = pd.read_parquet(
-        labels,
-        columns=["model_id", "gene_a", "gene_b", "label", "condition", "study_id"],
-    )
-    rows = rows[rows["label"].notna() & rows["model_id"].isin(side)]
-    return rows.assign(
-        side=rows["model_id"].map(side),
-        label=rows["label"].astype(int),
-        gene_1=np.minimum(rows["gene_a"], rows["gene_b"]),
-        gene_2=np.maximum(rows["gene_a"], rows["gene_b"]),
-    )
-
-
 def main() -> None:
     from sklearn.ensemble import RandomForestClassifier
     from sklearn.metrics import roc_auc_score
@@ -388,13 +376,9 @@ def main() -> None:
         rows["gene_1"].isin(essential) | rows["gene_2"].isin(essential)
     )
     # one training sample per (line, pair): SL when half or more of its rows are SL
-    fit = rows[
-        eligible & rows["side"].isin(FIT_SIDES) & (rows["condition"] == "genetic")
-    ]
-    fit = (
-        fit.groupby(["model_id", "gene_1", "gene_2"])["label"].mean().ge(0.5)
-        .astype(int).rename("label").reset_index()
-    )  # fmt: skip
+    fit = line_pair_labels(
+        rows[eligible & rows["side"].isin(FIT_SIDES) & (rows["condition"] == "genetic")]
+    )
     # the held-out rows, and the training lines' rows in sample
     held = rows[rows["side"].isin(SCORED_SIDES)].drop_duplicates(
         ["model_id", "gene_a", "gene_b"]
@@ -408,12 +392,17 @@ def main() -> None:
     covered = x_held[REQUIRED].notna().all(axis=1)
     score = pd.Series(np.nan, index=held.index)
     score[covered.index[covered]] = forest.predict_proba(x_held[covered])[:, 1]
-    fill = float(score[held["side"].isin(HELD_SIDES)].median())
-    out = held[["model_id", "gene_a", "gene_b"]].assign(
-        score=score.fillna(fill).to_numpy(), covered=score.notna().to_numpy()
+    covered_rows = held[score.notna()]
+    written = write_line_scores(
+        cli.out,
+        rows,
+        pd.Series(
+            score.dropna().to_numpy(),
+            index=pd.MultiIndex.from_frame(
+                covered_rows[["model_id", "gene_1", "gene_2"]]
+            ),
+        ),
     )
-    cli.out.mkdir(parents=True, exist_ok=True)
-    out.to_parquet(cli.out / "scores.parquet", index=False)
     scored = held.assign(score=score).dropna(subset=["score"])
     scored = scored[scored["condition"] == "genetic"]
 
@@ -426,9 +415,7 @@ def main() -> None:
         "training_rows": int(len(x_fit)),
         "training_sl_share": float(y_fit.mean()),
         "training_lines": int(fit.loc[keep, "model_id"].nunique()),
-        "held_rows": len(out),
-        "held_rows_covered_share": float(out["covered"].mean()),
-        "uncovered_score": fill,
+        **written,
         "auroc_covered_genetic": {
             side: auroc(scored[scored["side"] == side]) for side in SCORED_SIDES
         },

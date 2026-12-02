@@ -108,7 +108,8 @@ the SynLethDB genes, and only the SL split's lines are tokenized (1,144). The re
 rows of the split's single-cell training and bulk labelled lines that have GeneEffect. It trains the released classifier on
 the training lines' genetic pairs, with each line's own label (SL when half or more of its rows are SL). It writes the SL
 probability of each held-out (line, pair) to `benchmark/scores.parquet`. A pair whose genes are not both in the line's
-top 2,048 tokens gets 0.5, so these pairs tie. `--gene-subset 200 --epochs 2` makes a smoke run (`benchmark_smoke`, 5 min).
+top 2,048 tokens gets the median score of the covered held-out rows, so these pairs tie. `--gene-subset 200 --epochs 2`
+makes a smoke run (`benchmark_smoke`, 5 min).
 `mean_input.py` gives the control of the "recall: own − mean input" column: the saved stage one and classifier score
 each held-out row again with each gene's deletion embedding replaced by its mean over the fit lines
 (`benchmark/scores_mean_input.parquet`). It also scores the own input again and stops if the covered rows differ from
@@ -528,7 +529,8 @@ PYTHONPATH=third_party/kg4sl/src .venv-kg4sl/bin/python hpc/kg4sl/train.py --out
 genes of a benchmark pair. It trains the official model with the official settings on the training lines' genetic
 pairs (SL when half or more of the pair's rows are SL), with one tested non-SL pair for each SL pair (the official
 ratio; with all tested pairs, which are 1% SL, the score became one constant). It keeps the epoch with the best
-validation AUROC. A pair with a gene outside the graph (5% of the held-out rows) gets 0.5, so these pairs tie.
+validation AUROC. A pair with a gene outside the graph (5% of the held-out rows) gets the median score of the covered
+held-out rows, so these pairs tie.
 
 `sl-slidr` (`src.experiments.sl.slidr`, a Python port of the official R code, `third_party/slidr/PROVENANCE.md`) runs
 SLIdR's rank test per lineage (R runs per cancer type) on the training-side lines of the SL split in the held-out line's
@@ -562,7 +564,8 @@ hpc/run.sh sl-paris configs/sl/paris_benchmark.yaml --run-id seed0 --merge seed0
 
 The two paralog classifiers run in `.venv-tx1` (scikit-learn 1.7). `hpc/paralog/dekegel_scores.py` looks up De Kegel
 2021's released score of each held-out pair in Table S8 (`data/sl_baselines/dekegel/`, from
-cancergd.org/static/paralogs, SHA-256 checked); a pair outside the 36,648 paralog pairs gets the table's median score.
+cancergd.org/static/paralogs, SHA-256 checked); a pair outside the 36,648 paralog pairs gets the median score of the
+covered held-out rows.
 `hpc/paralog/kebabci.py` refits Kebabci 2026's contextualised random forest (the official 16 features and settings,
 commit `f966551`) on the training-side lines' paralog rows. Its inputs: DepMap 26Q1 (GeneEffect ranks, expression, copy
 number); mutations and common essentials of DepMap 24Q4 (`data/sl_baselines/depmap24q4/`, from figshare through the
