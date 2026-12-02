@@ -1327,6 +1327,15 @@ two test sets is the result, the 16 test lines decide.
   default model keeps PIE's vectors. The added token is one of the two lowest merge layers under this rule
   (−0.037 [−0.076, −0.004] on validation against the linear head), so this arm is below the default (−0.046 on
   validation, −0.078 on test).
+- **Training noise.** A second training of `configs/sl/text_qwen3.yaml` at seed 0 on the same host (run
+  `text_qwen3_seed0_rename_check`, code `b19f9fe`, started as a check of the renamed code) gives the same losses
+  to epoch 11 of stage one and then different ones. Its scores against the first training: validation normalized
+  AUPRC 0.253 and 0.253, validation recall 0.526 and 0.508, test normalized AUPRC 0.270 and 0.257, test recall
+  0.522 and 0.500, test NDCG 0.449 and 0.428. One seed is thus not one fixed result for every config, and a test
+  difference of about 0.02 between two arms can be the noise of one training. The noise depends on the arm: the two
+  configs of the earlier default (`head_full`, `embedding_direct_bulk_lines`; one model) differ by 0.001 at most
+  in this run. The harness run again with the renamed code (`benchmark_auprc_selection_seed0_names`)
+  gives the same `summary.csv` as the first.
 - **Names.** Since 2026-12-02 the scRNA-seq input of a line is its basal single-cell profile (basal cells, basal
   cell tokens, basal mean token, basal state) and the other data of the line are context inputs (config keys
   `model.context_inputs` and `model.gene_context_inputs`; before: `line_inputs`, `gene_inputs`). Run records before
