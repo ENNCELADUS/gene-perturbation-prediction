@@ -239,9 +239,10 @@ ESM2 adapter at $10^{-4}$ when STATE is used; and STATE at $10^{-5}$, only under
 (a frozen STATE has no gradient and runs without dropout). The learning rate rises linearly
 over the first epoch of updates (`warmup_epochs` 1) and then follows a cosine to zero at the
 last of at most 30 epochs, stepped per update. Training, cell-collation and projection base
-seeds are all 0. Settings are fixed in `configs/geneeffect_joint.yaml`;
-`configs/revision/` holds one config per objective with STATE frozen, `configs/correction/`
-the single-cell correction's objective screen (§12). The loop follows the
+seeds are all 0. Settings were fixed in `configs/geneeffect_joint.yaml`;
+`configs/revision/` held one config per objective with STATE frozen, `configs/correction/`
+the single-cell correction's objective screen (§12). These training settings and configs are removed; read them with
+`git show c15f2c9:<path>`. The loop follows the
 joint-training design (`docs/specs/2026-09-06-modular-joint-training-design.md`, removed; `git show e6852ac:<path>`), with
 response wiring, basal path and validation splits from the expression-space design and head, objectives,
 learning rates, schedule and selection from the revision design.
@@ -810,6 +811,7 @@ linear model of §10. Wave one builds it without changing any model input.
   validation then runs with frozen and with trainable STATE. The reading rule is §9.3's (the paired
   bootstrap of two runs; its script is removed: `git show c15f2c9:src/experiments/joint/compare_runs.py`), with a
   single-term loss also simpler than a two-term one.
+  The configs and the `revision` command are removed; read them with `git show c15f2c9:configs/correction/`.
 - **Scope.** A correction result is single-gene dependency evidence on held-out lines; it
   estimates no genetic interaction and is not an SL result.
 
