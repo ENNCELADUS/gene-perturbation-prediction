@@ -49,9 +49,8 @@ Direct entry points, `python -m src.<module>` from the repository root (`.venv-t
 | Module | Does | Documented in |
 | --- | --- | --- |
 | `experiments.prepare` | preparation alone, or growing the prepared root by new lines | [Extra single-cell lines](#extra-single-cell-lines) |
-| `experiments.joint.evaluate`, `experiments.joint.compare_runs` | a checkpoint on validation or train; the paired line bootstrap of two runs | [`revision`](#the-revision-command) |
+| `experiments.joint.evaluate` | a checkpoint on validation or train | [`revision`](#the-revision-command) |
 | `experiments.joint.train`, `.response_comparison`, `.baselines`, `.readout` | the steps `all` launches; alone only to debug | [`all`](#the-all-command) |
-| `experiments.joint.tx1_gmm_ridge` | the Tx1 GMM-ridge baseline | [Tx1 GMM-ridge baseline](#tx1-gmm-ridge-baseline) |
 | `experiments.states.programs` | the cNMF, starCAT and scVI fits (`.venv-states`), launched by `cell-states --steps fit` | [Cell states](#the-cell-states) |
 | `data.builders.build_extra_single_cell_sources`, `recount_extra_single_cell_sources`, `build_extra_single_cell_lines`, `plan_second_sources`, `build_cell_line_geneeffect_split` | the single-cell extras and the final split | [Extra single-cell lines](#extra-single-cell-lines) |
 | `data.builders.cellosaurus_context`, `embed_protein_sources`; `data.gene_sources` | the stage-one context text and gene sources | [Stage-one inputs](#the-stage-one-inputs) |
@@ -138,8 +137,7 @@ correction: the model predicts the linear model export's offset plus the head, v
 before the first update (epoch −1, the linear model alone, eligible for `best.pt`), the baselines add
 the linear model alone and the linear model plus the Tx1 context-PCA ridge, `summary.md` bootstraps the stack
 against each of them as well, and every summary carries a per-lineage table read from the split
-table next to the split file. `uv run python -m src.experiments.joint.compare_runs RUN_A RUN_B --split val`
-prints the paired line bootstrap of selective Spearman between two finished runs (A minus B).
+table next to the split file.
 
 The run directory is `<output_root>/<run_id>/{train/, evaluation/{val,test}/,
 baselines/{val,test}/, logs/, revision.json, summary.md}`; `output_root` is `outputs/geneeffect_revision` in
@@ -1055,32 +1053,3 @@ library size of the non-targeting cells in the Nadig Jurkat and HepG2 sources. R
 sampling seed 42 is a preparation setting distinct from the runtime seeds 0/0/0. Training
 only opens prepared caches and never rebuilds raw inputs; a prepared root or checkpoint
 from before the expression-space change is refused for lacking `expression_space`.
-
-## Tx1 GMM-ridge baseline
-
-This CPU/scikit-learn baseline uses the existing Tx1 basal bags directly, without
-PCA or ST responses. It fits a shared diagonal GMM64 on equal numbers of cells from
-each labeled training line (seed 0), then a standardized 68-feature context vector
-and independent Ridge(alpha=1) per gene. Both standardizers and the GMM are train-only.
-The frozen settings and comparison boundaries are in the
-design (`docs/specs/2026-09-07-tx1-gmm-ridge-design.md`, removed; `git show e6852ac:<path>`).
-
-```bash
-uv run python -m src.experiments.joint.tx1_gmm_ridge fit --config configs/geneeffect_joint.yaml --out-dir outputs/baselines/tx1_gmm_seed0
-uv run python -m src.experiments.joint.tx1_gmm_ridge evaluate --model outputs/baselines/tx1_gmm_seed0/model.joblib --split val
-```
-
-Fit requires a new output directory and automatically exports train and val, never
-test. `model.joblib` stores the fitted model, preprocessing and split; `run.json`
-records source/configuration and separate fitting/evaluation status. `diagnostics.json`
-reports convergence, component weights, training occupancies and per-line fit-cell
-positions/counts. Check convergence before interpreting scores; the code does not
-silently lower K or change the embedding when fitting is difficult.
-
-`evaluation/<split>/` contains joint-training-evaluator predictions/metrics, per-line/per-gene tables and
-`context_features.csv` (64 occupancies plus entropy, effective component count,
-assignment confidence and negative log likelihood). Train scalars use `train_eval_`.
-A failed export can be retried with `evaluate`, restoring
-the saved transforms and readout without refitting. Use only trusted local joblib
-artifacts with their recorded sklearn version. This is a candidate baseline; no
-performance improvement is established by the implementation tests.

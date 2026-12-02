@@ -510,19 +510,3 @@ def test_cpu_training_runs_in_process_and_finished_training_is_skipped(
     write_json(run / "train" / "done.json", {})
     revision.train_joint(Path("c.yaml"), CONFIG, run, ())
     assert calls == [run / "train"]
-
-
-def test_compare_runs_bootstraps_a_minus_b(finished, bootstrap):
-    from src.experiments.joint.compare_runs import compare
-
-    result = compare(finished, finished, "val")
-    assert result == {"difference": 0.02, "interval": [-0.01, 0.05]}
-    left, right, selective, repeats, seed = bootstrap[-1]
-    assert list(selective) == list(SELECTIVE) and (repeats, seed) == (1000, 0)
-
-
-def test_compare_runs_prints_a_minus_b(finished, bootstrap, capsys):
-    from src.experiments.joint.compare_runs import main
-
-    assert main([str(finished), str(finished), "--split", "test"]) == 0
-    assert capsys.readouterr().out == "run minus run, test: 0.0200 [-0.0100, 0.0500]\n"

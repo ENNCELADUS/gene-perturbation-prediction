@@ -88,7 +88,6 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 
 - `linear_model_controls`: Controls built on the linear model.
 - `residual`: The residual control ladder (gene mean, copy baseline, nearest line, context-PCA ridge), fitted once on a fixed split's supervised training lines and scored on its validation and test lines.
-- `tx1_gmm`: Basal Tx1 population distributions with train-only per-gene ridge readouts.
 
 ### `linear_model/`
 
@@ -119,14 +118,12 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 
 - `all`: One automatic run.
 - `baselines`: Evaluate train-fitted residual baselines on the prepared common panel.
-- `compare_runs`: Paired line bootstrap of selective Spearman between two runs of one split.
 - `evaluate`: Score a saved joint checkpoint on one split with its saved preprocessing, never fitting (``hpc/run.sh test``).
 - `pipeline`: What the joint model's runs (``all`` and ``revision``) share.
 - `response_arms`: The six response-model arms the comparison scores in STATE's log expression space.
 - `response_comparison`: Six-arm response-model comparison in STATE's log expression space.
 - `revision`: One revision run.
 - `train`: Train the joint GeneEffect model into a run directory (resumes from ``last.pt``), as one process or under ``accelerate launch``.
-- `tx1_gmm_ridge`: Fit a basal-only Tx1 GMM64-ridge baseline and evaluate saved models.
 
 ### `experiments/joint/readout/` (`python -m` runs `run`)
 

@@ -803,7 +803,7 @@ linear model of §10. Wave one builds it without changing any model input.
   export: `outputs/linear_model/default_linear_model_export/export` on the 172/27/27 split in wave one,
   `outputs/linear_model/default_linear_model_final_split_20261012/export` on the final split now. The winner on
   validation then runs with frozen and with trainable STATE. The reading rule is §9.3's (the paired
-  bootstrap: `uv run python -m src.experiments.joint.compare_runs RUN_A RUN_B --split val`), with a
+  bootstrap of two runs; its script is removed: `git show c15f2c9:src/experiments/joint/compare_runs.py`), with a
   single-term loss also simpler than a two-term one.
 - **Scope.** A correction result is single-gene dependency evidence on held-out lines; it
   estimates no genetic interaction and is not an SL result.
