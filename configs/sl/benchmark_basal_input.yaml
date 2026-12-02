@@ -1,0 +1,46 @@
+# The basal input gate (SL protocol §25): does the model read its basal cell tokens, or does the basal mean token
+# stand in for them. Arms are compared by the validation mean of the four ranking metrics with a paired line
+# bootstrap (SL protocol §8; Tables 5 and 8 of the report). Our runs, each trained at one commit as `<config>_seed0_basal`:
+#   hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag basal configs/sl/head_linear.yaml configs/sl/basal_*.yaml
+# A `*_no_cells` row is that run's score with the cells of each line removed (a control, no refit). The three
+# `basal_sc_lines_*` arms train stage two on the 44 single-cell training lines, so they have no training column here.
+#   hpc/run.sh sl-baselines configs/sl/benchmark_basal_input.yaml --run-id benchmark_basal_input_seed0  (CPU)
+kind: sl_benchmark_baselines
+seed: 0
+output_root: outputs/sl
+task: benchmark_baselines
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
+model: data/sl_dependency_v0/raw/depmap/Model.csv
+# the linear expression model's GeneEffect (configs/sl/conditional_buffer.yaml): it also sets the genes of the
+# scored rows
+stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
+extra_scores:
+  # the default, trained again at this commit, and the same run scored without its cells
+  head_linear: outputs/sl/embedding/head_linear_seed0_basal/scores/embedding.parquet
+  head_linear_no_cells: outputs/sl/embedding/head_linear_seed0_basal/scores/embedding_no_cells.parquet
+  # the basal mean token dropped at a rate of 0.5 in training, on the 80 training lines
+  basal_mean_token_dropout: outputs/sl/embedding/basal_mean_token_dropout_seed0_basal/scores/embedding.parquet
+  basal_mean_token_dropout_no_cells: outputs/sl/embedding/basal_mean_token_dropout_seed0_basal/scores/embedding_no_cells.parquet
+  # the 44 single-cell training lines: the basal mean token alone, the token and the cells, the cells alone
+  basal_sc_lines_mean_token: outputs/sl/embedding/basal_sc_lines_mean_token_seed0_basal/scores/embedding.parquet
+  basal_sc_lines_both: outputs/sl/embedding/basal_sc_lines_both_seed0_basal/scores/embedding.parquet
+  basal_sc_lines_both_no_cells: outputs/sl/embedding/basal_sc_lines_both_seed0_basal/scores/embedding_no_cells.parquet
+  basal_sc_lines_cells: outputs/sl/embedding/basal_sc_lines_cells_seed0_basal/scores/embedding.parquet
+top_k: 20
+bootstrap: 1000
+paired_differences:
+  # does the trained model read its cells: the default, the dropout arm, the 44-line arm with both
+  - [head_linear, head_linear_no_cells]
+  - [basal_mean_token_dropout, basal_mean_token_dropout_no_cells]
+  - [basal_sc_lines_both, basal_sc_lines_both_no_cells]
+  # is the dropout arm a better model than the default
+  - [basal_mean_token_dropout, head_linear]
+  # on the same 44 lines: does the basal mean token help or hurt the cells
+  - [basal_sc_lines_cells, basal_sc_lines_mean_token]
+  - [basal_sc_lines_both, basal_sc_lines_mean_token]
+  - [basal_sc_lines_cells, basal_sc_lines_both]
+scorer_means: {}
+cross_line_ordering: []
+bulk_training_lines: true

@@ -1,6 +1,7 @@
 # Every variant of our model and every published baseline under the selection rule of 2026-12-02 (SL protocol §8):
 # the validation normalized AUPRC chooses the epoch and the phase of our model, and the arm with a paired line
-# bootstrap. Our runs: each sl_embedding config of configs/sl/ trained again as `<config>_seed0_auprc`
+# bootstrap (the studies from SL protocol §25 on compare arms by the mean of the four validation metrics; the
+# harness reports it for every pair here too). Our runs: each sl_embedding config of configs/sl/ trained again as `<config>_seed0_auprc`
 #   hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --shard I/2 --tag auprc <the sl_embedding configs>
 # (a config with a line term gives its model score and its score with the line term), and the earlier
 # logistic-regression model as `conditional_buffer_seed0_auprc` (hpc/run.sh sl-conditional). The baselines keep their

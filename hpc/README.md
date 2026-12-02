@@ -227,8 +227,10 @@ base's per-line residual Spearman, the selector (protocol §6).
 
 Stage one and stage two are separate (decision 2026-11-04). The stage-one benchmark keeps the final split. Since
 2026-11-12, stage two reads the SL backbone's GeneEffect table, fitted without the SL held-out lines (below).
-`configs/sl/benchmark_auprc_selection.yaml` is the one harness config: it scores every run below under the selection
-rule of 2026-12-02. The harness configs of the earlier studies are removed; read one with
+`configs/sl/benchmark_auprc_selection.yaml` is the harness config of every run below under the selection
+rule of 2026-12-02; `configs/sl/benchmark_basal_input.yaml` is the one of the basal input gate (SL protocol §25).
+The harness compares arms by the mean of the four validation metrics (Tables 5 and 8 of its report, SL protocol
+§8). The harness configs of the earlier studies are removed; read one with
 `git show c15f2c9:configs/sl/<name>.yaml`.
 
 `sl-conditional` (`src.experiments.sl.conditional`, SL protocol §11 and §12) is the modular SL backbone. It fits
@@ -488,6 +490,16 @@ CONFIGS=$(grep -l "kind: sl_embedding" configs/sl/*.yaml | sort | tr "\n" " ")
 OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 hpc/run.sh sl-conditional configs/sl/conditional_buffer.yaml \
   --run-id conditional_buffer_seed0_auprc
 hpc/run.sh sl-baselines configs/sl/benchmark_auprc_selection.yaml --run-id benchmark_auprc_selection_seed0
+```
+
+The basal input gate (SL protocol §25): the default trained again, the arm that drops the basal mean token at a
+rate of 0.5 (`cells.mean_token_dropout`) and three arms on the 44 single-cell training lines, each with the
+control `scores/embedding_no_cells.parquet` (the run scored without its cells), then their harness:
+
+```bash
+(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag basal \
+  configs/sl/head_linear.yaml configs/sl/basal_*.yaml) > outputs/launches/sl_embedding_basal.log 2>&1 < /dev/null &
+hpc/run.sh sl-baselines configs/sl/benchmark_basal_input.yaml --run-id benchmark_basal_input_seed0
 ```
 
 The runs of 2026-11-26 chose the phase of stage two by the rule of that date (line specificity within one

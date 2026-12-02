@@ -31,7 +31,10 @@ stage two. A line without a source reads zeros and a presence flag of 0.
 A line with cells reads its basal mean token (bridged pseudo-bulk, as the SL backbone)
 and one token for each cell (its cached Tx1-3B embedding): a random subset at each
 training step (or none, at ``cells.dropout``), all of them at scoring. A bulk-only line
-has the basal mean token alone. ``cell_embeddings`` names the cache of the cells'
+has the basal mean token alone. With ``cells.mean_token_dropout`` a line that has cells
+at a training step loses its basal mean token at that rate and reads its cells alone
+(at 1, at scoring too): the token cannot stand in for the cells (SL protocol §25).
+``cell_embeddings`` names the cache of the cells'
 embeddings (``<ModelID>/embeddings.npy``): Tx1-3B's, or another frozen model's
 (CellNet's, ``hpc/cellnet/embed_lines.py``). The run stops if a line with cells is not
 in it. With ``cell_embeddings: null`` no line reads a cell: the same model on the basal
@@ -75,9 +78,10 @@ gradient).
 
 Outputs: ``scores/embedding.parquet`` for the benchmark harness (``extra_scores``);
 the basal-input controls ``scores/embedding_mean_input.parquet`` (the fit lines' mean
-input) and ``scores/embedding_other_line.parquet`` (another line's input; with
+input), ``scores/embedding_other_line.parquet`` (another line's input; with
 ``eval.other_lines`` above 1 also ``embedding_other_line_2.parquet`` and on, one for
-each other line); with a line term, ``scores/embedding_line_term.parquet`` (``s``) and
+each other line) and ``scores/embedding_no_cells.parquet`` (the line's own input
+without its cells); with a line term, ``scores/embedding_line_term.parquet`` (``s``) and
 ``scores/embedding_line_term_other_line.parquet`` (``s`` with ``f`` and ``D`` read in
 another line; also ``_2`` and on); ``predictions.parquet`` (the model's GeneEffect of
 the SL lines), ``best.pt``, ``metrics.json`` and ``results.md``."""
@@ -132,7 +136,7 @@ log = logging.getLogger(__name__)
 SCORER = "embedding"
 SECTIONS = {
     "model": {"hidden", "head_hidden", "head", "gene_context_inputs", "context_inputs"},
-    "cells": {"per_step", "dropout"},
+    "cells": {"per_step", "dropout", "mean_token_dropout"},
     "stage_one": {"max_epochs", "patience", "learning_rate", "weight_decay",
                   "lines_per_step", "genes_per_step"},
     "stage_two": {"max_epochs", "patience", "steps_per_epoch", "lines_per_step",
@@ -196,6 +200,14 @@ def load_config(path: Path) -> dict[str, Any]:
             )
     if int(config["eval"]["other_lines"]) < 1:
         raise ValueError("eval.other_lines: 1 or more")
+    rate = float(config["cells"]["mean_token_dropout"])
+    if not 0.0 <= rate <= 1.0:
+        raise ValueError("cells.mean_token_dropout: a rate from 0 to 1")
+    if rate and config["cell_embeddings"] is None:
+        raise ValueError(
+            "cells.mean_token_dropout above 0 needs cell_embeddings: only a line "
+            "with cells loses its basal mean token"
+        )
     if not config["gene_sources"]:
         raise ValueError("gene_sources: one source or more")
     return config
@@ -217,7 +229,8 @@ class Data:
     partner tables on the gene axis. ``gene_context_inputs`` holds each gene input of
     the model (lines x genes + 1 x width, float16, as ``in_line`` but for every line);
     ``context_inputs`` each context input (lines x width; the last value is the presence
-    flag)."""
+    flag). ``mean_token_dropout`` is the config's ``cells.mean_token_dropout``
+    (``mean_token_kept``)."""
 
     genes: list[str]
     lines: list[str]
@@ -237,6 +250,7 @@ class Data:
     pair_index: dict[str, Tensor] | None = None
     gene_context_inputs: dict[str, Tensor] = field(default_factory=dict)
     context_inputs: dict[str, Tensor] = field(default_factory=dict)
+    mean_token_dropout: float = 0.0
 
     @property
     def device(self) -> torch.device:
@@ -299,6 +313,24 @@ def cell_batch(
     return data.cells[index.to(data.device)], mask.to(data.device)
 
 
+def mean_token_kept(
+    mask: Tensor | None, rate: float, generator: torch.Generator | None
+) -> Tensor | None:
+    """The lines of a block that keep their basal mean token (lines, bool); None
+    when every line keeps it. At a training step (``generator`` is given) a line
+    that has cells in ``mask`` loses the token at ``rate``, so no line loses the
+    token and its cells together. At scoring every line keeps it; but at a rate of 1
+    a line with cells never reads it, in training and at scoring. No random draw at
+    a rate of 0."""
+    if not rate or mask is None or (rate < 1 and generator is None):
+        return None
+    lost = mask.any(dim=1)
+    if rate < 1:
+        draws = torch.rand(len(lost), generator=generator)
+        lost = lost & (draws < rate).to(lost.device)
+    return ~lost
+
+
 def line_tokens(
     model: GeneLineModel,
     data: Data,
@@ -314,6 +346,7 @@ def line_tokens(
     block = model.tokens(
         data.expression[at], cells, mask,
         {name: table[at] for name, table in data.context_inputs.items()},
+        mean_token_kept(mask, data.mean_token_dropout, generator),
     )  # fmt: skip
     return block._replace(genes={n: t[at] for n, t in data.gene_context_inputs.items()})
 
@@ -601,7 +634,8 @@ def basal_input_controls(
     ``mean_input``, the fit lines' mean expression, no cells and no line or gene
     input, so the score reads the genes alone; ``other_line``, ``other_line_2``, ...:
     everything the model reads of another benchmark line, one for each map of
-    ``other_lines``."""
+    ``other_lines``; ``no_cells``, the line's own input without its cells, so the
+    difference from the score is what the cells add."""
     every = np.arange(len(data.rows))
 
     def absent(tables: Mapping[str, Tensor]) -> dict[str, Tensor]:
@@ -619,6 +653,11 @@ def basal_input_controls(
             model, data, pairs, every, config,
             lambda line: one_line(model, data, other[line], None, None),
         )  # fmt: skip
+    # a cell dropout of 1: every line loses its cells
+    out["no_cells"] = pair_scores(
+        model, data, pairs, every, config,
+        lambda line: one_line(model, data, line, None, None, 1.0),
+    )  # fmt: skip
     return out
 
 
@@ -1446,6 +1485,7 @@ def load_data(
         m_g=m_g.to_numpy(np.float64),
         centre=target_centre,
         scale=target_sd,
+        mean_token_dropout=float(config["cells"]["mean_token_dropout"]),
         in_line={n: torch.from_numpy(a).to(device) for n, a in in_line.items()},
         in_line_at=in_line_at.to(device),
         pair_index=pairs,

@@ -152,7 +152,7 @@ def test_the_model_learns_geneeffect_and_ranks_held_out_pairs():
     assert result["line_term"] is None
     # the controls: with the fit lines' mean input a pair has one score in every line
     controls = result["controls"]
-    assert set(controls) == {"mean_input", "other_line"}
+    assert set(controls) == {"mean_input", "other_line", "no_cells"}
     assert all(np.isfinite(c).all() for c in controls.values())
     pair = ["design", "gene_a", "gene_b"]
     spread = {
@@ -578,7 +578,7 @@ def test_a_run_writes_one_table_for_each_other_line():
     torch.nn.init.normal_(model.mean_token[-1].weight, std=0.5)
     pairs = embedding.pair_rows(data, config)
     controls = embedding.basal_input_controls(model, data, pairs, config)
-    assert set(controls) == {"mean_input", "other_line", "other_line_2"}
+    assert set(controls) == {"mean_input", "other_line", "other_line_2", "no_cells"}
     assert not np.allclose(controls["other_line"], controls["other_line_2"])
     result = embedding.train(model, data, config)
     assert set(result["controls"]) == set(controls)
@@ -601,6 +601,53 @@ def test_cell_batch_caps_drops_and_pads():
     assert capped.shape[1] == 3 and mask.sum(dim=1).tolist() == [3, 3, 0]
     assert embedding.cell_batch(data, lines, 3, generator, dropout=1.0) == (None, None)
     assert embedding.cell_batch(data, lines[2:], None, None) == (None, None)
+
+
+def test_a_line_with_cells_loses_its_basal_mean_token_at_the_rate():
+    """SL protocol §25: at a training step a line with cells loses the token at the
+    rate, never with its cells; scoring keeps it, but not at a rate of 1."""
+    data, *_ = world()
+    lines = torch.tensor([0, 1, len(data.lines) - 1])  # two with cells, one bulk-only
+    _, mask = embedding.cell_batch(data, lines, None, None)
+    generator = torch.Generator().manual_seed(0)
+    state = generator.get_state()
+    kept = embedding.mean_token_kept
+    # no rate, no cells in the block, scoring below a rate of 1: no change, no draw
+    assert kept(mask, 0.0, generator) is None and kept(None, 0.5, generator) is None
+    assert kept(mask, 0.5, None) is None
+    assert torch.equal(generator.get_state(), state)
+    assert kept(mask, 1.0, None).tolist() == [False, False, True]
+    drawn = kept(mask[[0, 2]].repeat(500, 1), 0.5, generator)
+    assert drawn[1::2].all()  # the bulk-only line always keeps its token
+    assert 0.4 < 1 - drawn[0::2].float().mean().item() < 0.6
+    # the model: a line that lost the token has a zero token and reads its cells
+    torch.manual_seed(0)
+    model = embedding.build_model(CONFIG, data)
+    torch.nn.init.normal_(model.mean_token[-1].weight, std=0.5)
+    full = embedding.line_tokens(model, data, lines, None, None)
+    alone = dataclasses.replace(data, mean_token_dropout=1.0)
+    block = embedding.line_tokens(model, alone, lines, None, None)
+    assert full.mean[:2].any() and not block.mean[:2].any()
+    assert torch.equal(block.mean[2], full.mean[2])
+    assert torch.equal(block.cells, full.cells)
+
+
+def test_the_no_cells_control_scores_each_line_without_its_cells():
+    data, *_ = world()
+    torch.manual_seed(0)
+    model = embedding.build_model(CONFIG, data)
+    for layer in (model.mean_token[-1], model.cell_token[-1]):
+        torch.nn.init.normal_(layer.weight, std=0.5)
+    pairs = embedding.pair_rows(data, CONFIG)
+    every = np.arange(len(data.rows))
+    own = embedding.pair_scores(model, data, pairs, every, CONFIG)
+    control = embedding.basal_input_controls(model, data, pairs, CONFIG)["no_cells"]
+    assert not np.allclose(control, own)
+    # the same model on the same lines without any cell: the control is its score
+    bare = dataclasses.replace(data, offsets=torch.zeros_like(data.offsets))
+    assert np.allclose(
+        control, embedding.pair_scores(model, bare, pairs, every, CONFIG), atol=1e-6
+    )
 
 
 def test_gene_sources_align_to_the_genes_and_cells_need_their_cache(tmp_path: Path):
@@ -988,6 +1035,33 @@ def test_the_head_study_changes_the_head_and_drops_the_line_term():
                 "gene_context_inputs": gene_context_inputs,
             }
             assert arm == expected
+
+
+def test_each_basal_input_arm_is_the_default_with_the_stated_change(tmp_path: Path):
+    """SL protocol §25: the arms of the basal input gate differ from the default (the
+    linear head) only in the stated keys; a rate that no line can use is refused."""
+    base = embedding.load_config(Path("configs/sl/head_linear.yaml"))
+    assert base["cells"]["mean_token_dropout"] == 0.0
+    sc_lines = {"bulk_training_lines": False}
+    arms = {
+        "basal_mean_token_dropout": {
+            "cells": base["cells"] | {"mean_token_dropout": 0.5}
+        },
+        "basal_sc_lines_both": sc_lines,
+        "basal_sc_lines_mean_token": sc_lines | {"cell_embeddings": None},
+        "basal_sc_lines_cells": sc_lines
+        | {"cells": base["cells"] | {"dropout": 0.0, "mean_token_dropout": 1.0}},
+    }
+    for name, change in arms.items():
+        arm = embedding.load_config(Path(f"configs/sl/{name}.yaml"))
+        assert arm == base | change
+    text = Path("configs/sl/basal_sc_lines_mean_token.yaml").read_text()
+    for rate, message in (("0.5", "cell_embeddings"), ("1.5", "from 0 to 1")):
+        (tmp_path / "bad.yaml").write_text(
+            text.replace("mean_token_dropout: 0.0", f"mean_token_dropout: {rate}")
+        )
+        with pytest.raises(ValueError, match=message):
+            embedding.load_config(tmp_path / "bad.yaml")
 
 
 def test_each_input_arm_is_the_base_with_one_more_input():

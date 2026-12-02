@@ -55,9 +55,14 @@ LIST_KEYS = ["split", "design", "condition", "study_id", "list_id", "model_id"]
 HEADLINE = "genetic"
 #: In the order of the reports' columns.
 METRICS = ["auprc_corrected", "auroc", "recall_top10", "ndcg_top10"]
-#: The metrics with a paired difference: the normalized AUPRC, which chooses between
-#: arms on validation (SL protocol §8), and the recall in the top 10%.
-PAIRED = ("auprc_corrected", "recall_top10")
+#: A line's plain mean of METRICS: on validation it compares arms (SL protocol §8).
+MEAN_OF_FOUR = "four_metric_mean"
+#: The metrics with a paired difference, with their column titles in Table 5.
+PAIRED = {
+    MEAN_OF_FOUR: "Mean of the four metrics",
+    "auprc_corrected": "Normalized AUPRC",
+    "recall_top10": "Recall @ top 10%",
+}
 NAMES = {
     "stage_one": "Stage one's predicted GeneEffect (linear expression model)",
     "buffer_head": "Backbone head on the buffer-aware reader's terms",
@@ -206,11 +211,47 @@ NAMES = {
                 "promoter_methylation_add",
                 "with the promoter methylation of each gene, added to the basal state",
             ),
+            # the basal input gate (SL protocol §25): each scorer is one sl-embedding
+            # config, by its file name; *_no_cells is that run's score with the cells
+            # of each line removed (a control, no refit)
+            ("head_linear_no_cells", "linear head, scored without the cells (control)"),
+            *(
+                (f"basal_{run}{suffix}", f"linear head, {model}{control}")
+                for run, model, suffixes in (
+                    (
+                        "mean_token_dropout",
+                        "basal mean token dropped at a rate of 0.5 in training",
+                        ("", "_no_cells"),
+                    ),
+                    (
+                        "sc_lines_mean_token",
+                        "44 single-cell training lines, basal mean token alone",
+                        ("",),
+                    ),
+                    (
+                        "sc_lines_both",
+                        "44 single-cell training lines, basal mean token and cells",
+                        ("", "_no_cells"),
+                    ),
+                    (
+                        "sc_lines_cells",
+                        "44 single-cell training lines, basal cells alone",
+                        ("",),
+                    ),
+                )
+                for suffix in suffixes
+                for control in (
+                    ", scored without the cells (control)" if suffix else "",
+                )
+            ),
         )
     },  # fmt: skip
 }
 #: Scorers that check the code or give a reference; never the best row.
-NOT_MODELS = {"measured_geneeffect", "kebabci_paralog", "labels", "random"}
+NOT_MODELS = {
+    "measured_geneeffect", "kebabci_paralog", "labels", "random",
+    *(name for name in NAMES if name.endswith("_no_cells")),
+}  # fmt: skip
 #: Scorers ranked beside each partial scorer on the rows it covers (Table 4).
 COVERED_WITH = ("pair_identity", "labels", "random")
 #: Strata of held-out pairs. A pair is seen when the same study labelled it in a
@@ -503,7 +544,7 @@ def line_records(lists: pd.DataFrame) -> pd.DataFrame:
     screens, then over the line's studies, so neither a large screen nor a study with
     many screens dominates."""
     keys = ["split", "scorer", "model_id"]
-    columns = [*keys, "positives", "studies", "screens", *METRICS]
+    columns = [*keys, "positives", "studies", "screens", *METRICS, MEAN_OF_FOUR]
     two_class = (lists["ranked_positives"] > 0) & (lists["percentiles"] > 0)
     if not (two_class & (lists["condition"] == HEADLINE)).any():
         return pd.DataFrame(columns=columns)  # e.g. a stratum with one class per screen
@@ -530,6 +571,8 @@ def line_records(lists: pd.DataFrame) -> pd.DataFrame:
         screens=("screens", "sum"),
         studies=("screens", "size"),
     )
+    # skipna=False: a line without one of the four has no mean of the other three
+    lines[MEAN_OF_FOUR] = lines[METRICS].mean(axis=1, skipna=False)
     return lines.reset_index()[columns]
 
 
@@ -537,14 +580,16 @@ def with_scorer_means(
     lines: pd.DataFrame, means: Mapping[str, Sequence[str]]
 ) -> pd.DataFrame:
     """``lines`` (line_records) and, for each derived scorer of ``means``, each line's
-    mean of its scorers' METRICS; positives, studies and screens of the first listed
-    scorer. A line that one of the scorers lacks has no derived row."""
+    mean of its scorers' METRICS and of their mean; positives, studies and screens of
+    the first listed scorer. A line that one of the scorers lacks has no derived
+    row."""
     keys = ["split", "model_id"]
     derived = []
     for name, members in means.items():
         chosen = lines[lines["scorer"].isin(members)]
         values = chosen.groupby(keys).agg(
-            **{m: (m, "mean") for m in METRICS}, scorers=("scorer", "nunique")
+            **{m: (m, "mean") for m in (*METRICS, MEAN_OF_FOUR)},
+            scorers=("scorer", "nunique"),
         )
         values = values[values["scorers"] == len(set(members))].drop(columns="scorers")
         first = lines[lines["scorer"] == members[0]].set_index(keys)
@@ -643,8 +688,8 @@ def summary(
 ) -> list[dict[str, Any]]:
     """Per split, group of lines and scorer: the mean over lines of recall in the
     top 10%, the mean per-line difference from pair identity with a 95% interval
-    from resampling lines, and the mean of each other metric of METRICS; each with
-    its line count and positive count."""
+    from resampling lines, and the mean of each other metric of METRICS and of the
+    lines' mean of the four; each with its line count and positive count."""
     out = []
     for split in ("val", "test", "train"):
         side = lines[lines["split"] == split]
@@ -659,7 +704,7 @@ def summary(
                 out.append(
                     {"split": split, "group": name, "scorer": scorer,
                      "lines": len(rows), "positives": int(rows["positives"].sum()),
-                     **{m: float(rows[m].mean()) for m in METRICS},
+                     **{m: float(rows[m].mean()) for m in (*METRICS, MEAN_OF_FOUR)},
                      "minus_pair_identity": (
                          float(values.mean()) if len(values) else None),
                      "interval": [float(low), float(high)]}
@@ -933,7 +978,8 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
     Table 4, each partial scorer on the rows it covers; Table 5, the paired
     differences named in the config; Table 6, the cross-line ordering of the scorers
     named in the config; Table 7, the ranking metrics on the two test sets (every
-    test line; the test lines without measured GeneEffect). The other line
+    test line; the test lines without measured GeneEffect); Table 8, the ranking
+    metrics on the validation lines and their mean. The other line
     groups and each screen are in metrics.json, lines.csv and lists.csv."""
     rows = {
         (r["split"], r["scorer"]): r
@@ -1015,6 +1061,7 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
         *paired_table(metrics["paired_differences"]),
         *ordering_table(metrics["cross_line_ordering"]),
         *metrics_table(metrics["summary"], scorers),
+        *validation_table(metrics["summary"], scorers),
         *agreement_lines(metrics["label_agreement"]),
         "Every metric of each row set and line group is in `summary.csv`; each "
         "line in `lines.csv`; each screen, the non-genetic ones included, in "
@@ -1044,9 +1091,8 @@ def agreement_lines(agreement: Mapping[str, Any]) -> list[str]:
 
 
 def paired_table(differences: Sequence[Mapping[str, Any]]) -> list[str]:
-    """Table 5: each named (scorer, control) pair's per-line difference in the
-    normalized AUPRC and in recall in the top 10%, on all rows and on each stratum and
-    subset (all lines)."""
+    """Table 5: each named (scorer, control) pair's per-line difference in each
+    metric of PAIRED, on all rows and on each stratum and subset (all lines)."""
     rows = {
         (r["scorer"], r["control"], r["stratum"], r["metric"], r["split"]): r
         for r in differences
@@ -1065,14 +1111,16 @@ def paired_table(differences: Sequence[Mapping[str, Any]]) -> list[str]:
 
     keys = list(dict.fromkeys(k[:3] for k in rows))
     return [
-        "**Table 5.** Paired difference (model minus control) in the normalized AUPRC "
-        "and in recall in the top 10%, mean over lines, with a 95% bootstrap interval "
-        "over lines and the line count. Higher is better. The validation normalized "
-        "AUPRC chooses between arms.",
+        "**Table 5.** Paired difference (model minus control) in the mean of the four "
+        "ranking metrics of Table 7 (each line's plain mean of them), in the "
+        "normalized AUPRC and in recall in the top 10%; mean over lines, with a 95% "
+        "bootstrap interval over lines and the line count. Higher is better. The "
+        "validation mean of the four metrics compares arms (SL protocol §8).",
         "",
-        "| Model − control | Pairs | Normalized AUPRC, validation | Normalized AUPRC, "
-        "test | Recall @ top 10%, validation | Recall @ top 10%, test |",
-        "| --- | --- | ---: | ---: | ---: | ---: |",
+        "| Model − control | Pairs | "
+        + " | ".join(f"{title}, {side}" for title in PAIRED.values()
+                     for side in ("validation", "test")) + " |",
+        "| --- | --- |" + " ---: |" * (2 * len(PAIRED)),
         *(f"| {NAMES[a]} − {NAMES[b]} | {names[k]} | "
           + " | ".join(cell((a, b, k, m, s)) for m in PAIRED for s in ("val", "test"))
           + " |" for a, b, k in keys),
@@ -1145,6 +1193,35 @@ def metrics_table(
         "| --- |" + " ---: |" * (2 * len(METRICS)),
         *(f"| {NAMES[s]} | " + " | ".join(cells(g, s) for g in sets) + " |"
           for s in scorers),
+        "",
+    ]  # fmt: skip
+
+
+def validation_table(
+    summary: Sequence[Mapping[str, Any]], scorers: Sequence[str]
+) -> list[str]:
+    """Table 8: the ranking metrics of each scorer on the validation lines and their
+    mean, which compares arms."""
+    rows = {
+        r["scorer"]: r
+        for r in summary
+        if (r["split"], r["group"], r["stratum"]) == ("val", "all", "all")
+    }
+    if not rows:
+        return []
+    lines = max(r["lines"] for r in rows.values())
+    return [
+        f"**Table 8.** The validation lines ({lines} lines), all pairs: the four "
+        "ranking metrics of Table 7 and their plain mean, mean over lines. Higher is "
+        "better. The mean compares arms (SL protocol §8); the normalized AUPRC chooses "
+        "the epoch and the phase inside a run.",
+        "",
+        "| Model | Normalized AUPRC | AUROC | Recall @ top 10% | NDCG @ top 10% | "
+        "Mean of the four |",
+        "| --- |" + " ---: |" * (len(METRICS) + 1),
+        *(f"| {NAMES[s]} | "
+          + " | ".join(f"{rows[s][m]:.3f}" for m in (*METRICS, MEAN_OF_FOUR)) + " |"
+          for s in scorers if s in rows),
         "",
     ]  # fmt: skip
 

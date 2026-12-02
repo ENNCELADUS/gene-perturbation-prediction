@@ -132,13 +132,23 @@ validation, report both, experiment code reports and people decide). The SL-spec
   $\mu_{\text{train}}$, SL-head training, hyperparameter and checkpoint selection,
   standardiser fitting, calibration and thresholding.
 - Validation contexts select only; they are never promoted into training.
+- (2026-12-02, by the user's decision; for the studies from §25 on) Arms are compared by one validation score: the
+  plain mean of the four ranking metrics (normalized AUPRC, AUROC, recall in the top 10%, NDCG in the top 10%), each
+  a mean over screens, studies, then lines. The harness gives the mean of the four for each line
+  (`four_metric_mean`), its paired line bootstrap between two arms (`paired_differences`, Table 5 of the report) and
+  the four metrics beside the mean on validation (Table 8). Procedure: every arm of a study runs at seed 0 first;
+  an arm that is above the base is then trained at seeds 1 and 2 with the base, and it replaces the base only if its
+  mean over the three seeds is above the base's (`scorer_means` of the harness). The test metrics on the two test
+  sets are logged for each arm and choose nothing. This score does not choose the epoch or the phase inside a run:
+  the rule below does. The plain mean is simple and weighs the three top-of-list metrics more than AUROC: over the
+  63 arms of §24 the SD is 0.015 for the normalized AUPRC, 0.019 for the recall, 0.016 for the NDCG and 0.008 for
+  AUROC.
 - (2026-12-02, by the user's decision; it replaces the rule of 2026-12-01) Selection reads one validation metric:
   the normalized AUPRC, (AUPRC − positive rate) / (1 − positive rate), mean over screens, studies, then lines. It
   selects the epoch and the phase of stage two (`src.experiments.sl.embedding`: `SELECT`, `choose_phase`; a tie goes
   to the earlier phase), the penalty of the earlier logistic-regression model (`src.experiments.sl.conditional`),
-  and, between the arms of a study, the arm: the simplest arm whose difference from the best arm has an interval
-  that holds zero, by the paired line bootstrap of the harness (`paired_differences`, which gives the normalized
-  AUPRC and the recall in the top 10%). Reason: the metric has no threshold and weighs the top of the list, and over
+  and, between the arms of the studies up to §24, the arm: the simplest arm whose difference from the best arm has
+  an interval that holds zero, by the paired line bootstrap of the harness (`paired_differences`). Reason: the metric has no threshold and weighs the top of the list, and over
   the 32 arms of the head study and the line-context study it moved from validation to test better than the recall
   did (Spearman over arms, validation against test: 0.85 for the normalized AUPRC, 0.33 for the recall; the
   validation normalized AUPRC against test recall: 0.50). The epoch records of a run hold every validation metric.
@@ -533,7 +543,8 @@ gene-in-line embeddings, not its predicted GeneEffect. A better GeneEffect is no
   - *Line:* a basal mean token `t_0` (an MLP over the line's bridged pseudo-bulk, the SL backbone's basal input of §11; bulk
     RNA for a bulk-only line) and one token `t_i` for each cell (a linear map of its frozen Tx1-3B embedding, centred
     on the fit lines' mean cell). Any number of cells: at most `cells.per_step` drawn at a training step, none at the
-    rate `cells.dropout`, all of them at scoring. A bulk-only line has `t_0` alone.
+    rate `cells.dropout`, all of them at scoring. A bulk-only line has `t_0` alone. With `cells.mean_token_dropout`
+    (0 in every config before §25) a line that has cells at a training step loses `t_0` at that rate.
   - *Reading:* `α_g = softmax_i(q(u_g) · t_i / √32)` over the line's cells, `h_g(c) = t_0 + Σ_i α_gi t_i`,
     `V(g, c) = u_g ⊙ h_g(c)`, `z(g, c) = Σ_k V_k(g, c)`. The weights are normalised over the cells alone, so the
     order and the number of the cells do not change the output. The token maps end in a zero layer: the untrained
@@ -1204,3 +1215,39 @@ two test sets is the result, the 16 test lines decide.
   default model without the line text; Qwen3 with a task instruction before the text; Table 2 of
   `model-status.html` (seen and new pairs) keeps its source of 2026-11-26.
 
+## 25. The basal input gate: does the model read its basal cells (2026-12-02)
+
+- **Question.** The basal cell tokens are a residual on the basal mean token `t_0`: `h_g(c) = t_0 + Σ_i α_gi t_i`,
+  and the cell token map starts at zero. In training, the 36 bulk-RNA training lines, the bulk-only fit lines of
+  stage one and the cell dropout (0.25) read `t_0` alone; every validation and test line has cells. With one head
+  (`full`), `t_0` alone and `t_0` with the cells differ by +0.008 validation / +0.005 test in the normalized AUPRC
+  (§24: `embedding_mean_token` 0.282 / 0.300, `embedding` 0.290 / 0.305), inside the 0.02 noise of one training.
+  So there is no evidence yet that the model reads the cells.
+- **A control in every run.** `basal_input_controls` also scores each row on its own line without its cells
+  (`no_cells`, `scores/embedding_no_cells.parquet`; no refit). The score minus this control is what the cells add
+  in that trained model.
+- **`cells.mean_token_dropout`** (`mean_token_kept` in `src.experiments.sl.embedding`). At a training step, a line
+  that has cells after the cell dropout loses `t_0` at this rate and reads its cells alone, so no line loses both.
+  Stage one and stage two use it. Scoring reads `t_0` and all the cells; at a rate of 1 a line with cells never
+  reads `t_0`, in training and at scoring. A bulk-only line always has `t_0`. The rate is 0 in every earlier config,
+  and at 0 no random number is drawn, so those configs train as before.
+- **Arms** (each is `configs/sl/head_linear.yaml`, the default, with the stated change; run id `<config>_seed0_basal`):
+
+  | Config | Change | Lines of stage two |
+  | --- | --- | --- |
+  | `head_linear` | none (the default, trained again at this commit) | 80 |
+  | `basal_mean_token_dropout` | `mean_token_dropout: 0.5`: a line with cells reads `t_0` alone on 25% of the steps, the cells alone on 37.5%, both on 37.5% | 80 |
+  | `basal_sc_lines_mean_token` | `bulk_training_lines: false`, `cell_embeddings: null` | 44 |
+  | `basal_sc_lines_both` | `bulk_training_lines: false` | 44 |
+  | `basal_sc_lines_cells` | `bulk_training_lines: false`, no cell dropout, `mean_token_dropout: 1.0` | 44 |
+
+  The three arms on the 44 single-cell training lines keep the default's stage-one fit lines (a bulk-only fit line
+  has `t_0` alone). They are a diagnostic: their training lines are not the default's, so only
+  `basal_mean_token_dropout` can replace the default.
+- **Comparisons** (`configs/sl/benchmark_basal_input.yaml`, by the arm rule of §8): each of `head_linear`,
+  `basal_mean_token_dropout` and `basal_sc_lines_both` minus its `no_cells` control (does the trained model read its
+  cells; does the dropout make it read them); `basal_mean_token_dropout` minus `head_linear` (is it a better model);
+  on the 44 lines, the cells minus `t_0`, both minus `t_0`, the cells minus both. In the harness report the three
+  44-line arms have no training column: the harness reads the 80 training lines.
+- **Not in this gate.** Tx1-3B on the bulk RNA of a bulk-only line: the bulk cache is log1p TPM and Tx1 reads raw
+  UMI counts, so it needs a count file and a Tx1 pass; a second dropout rate.

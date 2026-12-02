@@ -348,11 +348,16 @@ class GeneLineModel(nn.Module):
         cells: Tensor | None = None,
         mask: Tensor | None = None,
         inputs: Mapping[str, Tensor] | None = None,
+        keep_mean: Tensor | None = None,
     ) -> Line:
         """A block of lines: ``expression`` (lines, genes), the padded ``cells``
         (lines, k, cell_dim) with their ``mask``, and each context input of ``inputs``
-        (lines, width), merged by its layer. ``genes`` of the result is not set."""
+        (lines, width), merged by its layer. A line whose ``keep_mean`` (lines, bool)
+        is false has a zero basal mean token and reads its cells alone. ``genes`` of
+        the result is not set."""
         mean = self.mean_token(expression)
+        if keep_mean is not None:
+            mean = mean * keep_mean.unsqueeze(-1).to(mean.dtype)
         if cells is not None:
             cells = self.cell_token(cells.float())
         scale = head = None

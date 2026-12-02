@@ -173,8 +173,12 @@ def test_a_line_averages_its_studies_of_screens_and_the_gap_is_per_line():
     assert lines.loc["model", "recall_top10"] == pytest.approx(0.75)
     assert lines.loc["model", ["positives", "studies", "screens"]].tolist() == [3, 2, 3]
     assert lines.loc["pair_identity", "recall_top10"] == pytest.approx(0.1)
+    # the score that compares arms: the line's plain mean of its four metrics
+    four = lines.loc["model", benchmark_baselines.METRICS].astype(float).mean()
+    assert lines.loc["model", "four_metric_mean"] == pytest.approx(four)
     rows = summary(lines.reset_index(), {"all": {"L0"}}, reps=10, seed=0)
     model_row = next(r for r in rows if r["scorer"] == "model")
+    assert model_row["four_metric_mean"] == pytest.approx(four)
     assert model_row["minus_pair_identity"] == pytest.approx(0.65)
     assert (model_row["lines"], model_row["positives"]) == (1, 3)
 
@@ -347,6 +351,22 @@ def test_run_scores_every_list(tmp_path):
     assert (gap["scorer"], gap["control"], gap["lines"]) == ("cilantro_sl", "kg4sl", 1)
     assert gap["difference"] == pytest.approx(-1.0)
     assert "Table 5" in report and "partner pairs 2 (28.6%)" in report
+    # the mean of the four metrics has its paired difference on validation, and
+    # Table 8 gives the four and the mean there
+    compared = next(
+        r for r in metrics["paired_differences"]
+        if (r["split"], r["group"], r["stratum"], r["metric"])
+        == ("val", "all", "all", "four_metric_mean")
+    )  # fmt: skip
+    on_val = (
+        pd.read_csv(out / "lines.csv")
+        .query("split == 'val' and stratum == 'all'")
+        .set_index("scorer")["four_metric_mean"]
+    )
+    assert compared["difference"] == pytest.approx(
+        on_val["cilantro_sl"] - on_val["kg4sl"]
+    )
+    assert "Mean of the four metrics, validation" in report and "Table 8" in report
 
 
 def ordering_rows(*rows) -> pd.DataFrame:
@@ -454,7 +474,8 @@ def test_a_scorer_mean_is_the_mean_of_its_scorers_per_line():
         {"split": "val", "scorer": ["a", "a", "b"], "model_id": ["L0", "L1", "L0"],
          "positives": [3, 4, 5], "studies": [2, 1, 1], "screens": [4, 1, 2],
          "recall_top10": [0.2, 0.5, 0.4], "ndcg_top10": [0.1, 0.5, 0.3],
-         "auroc": [0.6, 0.5, 0.8], "auprc_corrected": [0.0, 0.0, 0.5]}
+         "auroc": [0.6, 0.5, 0.8], "auprc_corrected": [0.0, 0.0, 0.5],
+         "four_metric_mean": [0.225, 0.375, 0.5]}
     )  # fmt: skip
     out = with_scorer_means(lines, {"m": ["a", "b"]})
     assert list(out.columns) == list(lines.columns)
@@ -465,6 +486,8 @@ def test_a_scorer_mean_is_the_mean_of_its_scorers_per_line():
     row = derived.iloc[0]
     metrics = ["recall_top10", "ndcg_top10", "auroc", "auprc_corrected"]
     assert row[metrics].tolist() == pytest.approx([0.3, 0.2, 0.7, 0.25])
+    # the derived mean of four is the mean of the derived four
+    assert row["four_metric_mean"] == pytest.approx(0.3625)
     assert row[["positives", "studies", "screens"]].tolist() == [3, 2, 4]
 
 
@@ -530,6 +553,19 @@ def test_the_selection_config_names_only_scorers_the_harness_knows():
     assert paired <= tables | own
 
 
+def test_the_basal_input_config_names_only_scorers_the_harness_knows():
+    """SL protocol §25: every table and pair of configs/sl/benchmark_basal_input.yaml
+    resolves, and a run scored without its cells is a control, never the best row."""
+    from src.experiments.run_dir import REPO_ROOT
+
+    config = load_config(REPO_ROOT / "configs/sl/benchmark_basal_input.yaml")
+    tables = set(config["extra_scores"])
+    assert tables <= set(benchmark_baselines.NAMES)
+    assert {n for pair in config["paired_differences"] for n in pair} <= tables
+    controls = {t for t in tables if t.endswith("_no_cells")}
+    assert len(controls) == 3 and controls <= benchmark_baselines.NOT_MODELS
+
+
 def test_the_bulk_only_lines_are_training_lines_when_the_config_says_so(tmp_path):
     """SL protocol §22: with ``bulk_training_lines`` the rows of a bulk-only line of
     the split file are training rows; without it they are outside the split."""
@@ -553,7 +589,8 @@ def test_a_comparisons_interval_does_not_depend_on_the_other_rows():
     lines = pd.DataFrame(
         [
             {"split": split, "model_id": f"{split}{i}", "scorer": scorer,
-             "auprc_corrected": rng.random(), "recall_top10": rng.random()}
+             "auprc_corrected": rng.random(), "recall_top10": rng.random(),
+             "four_metric_mean": rng.random()}
             for split in ("val", "test")
             for i in range(8)
             for scorer in ("a", "b", "control")
