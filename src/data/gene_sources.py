@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import pickle
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -13,6 +12,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from src.data.io import write_json, write_npz
 
 SOURCES = ("gene_text", "esmc_600m", "esm3_open", "string_space", "gene2vec")
 PIE_SOURCES = ("gene_text", "string_space")
@@ -187,21 +188,17 @@ def write_sources(
         "sources": {},
     }
     for name, source in aligned.items():
-        tmp = out / f".{name}.{os.getpid()}.tmp.npz"
-        np.savez(
-            tmp,
+        write_npz(
+            out / f"{name}.npz",
             axis=np.asarray(source.axis, dtype=str),
             vectors=source.vectors,
             present=source.present,
         )
-        os.replace(tmp, out / f"{name}.npz")
         record["sources"][name] = {
             **coverage(source, selective),
             "inputs": [str(p) for p in inputs[name]],
         }
-    tmp = out / f".coverage.{os.getpid()}.tmp.json"
-    tmp.write_text(json.dumps(record, indent=2) + "\n")
-    os.replace(tmp, out / "coverage.json")
+    write_json(out / "coverage.json", record, keep_nan=True)
     return record
 
 

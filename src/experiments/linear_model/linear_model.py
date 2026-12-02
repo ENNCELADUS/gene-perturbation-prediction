@@ -12,14 +12,13 @@ from typing import Any
 
 import pandas as pd
 
-from src.linear_model.bridge import bridge_diagnostics
+from src.linear_model.bridge import affine_inputs, bridge_diagnostics
 from src.data.io import read_json, write_json, write_text
 from src.eval.accuracy import gain
 from src.experiments.linear_model.base import (
     SCORED,
     Fitter,
     RunBase,
-    build,
     load_base,
     reference_predictions,
     stages,
@@ -43,7 +42,7 @@ def run_setting(
     the scale-free score barely separates the components penalties alone.
     """
     config = base.config
-    inputs = build(base, experiment["kind"], setting)
+    inputs = affine_inputs(base.bridge, setting)
     fit = Fitter(base, inputs)
     repeats = int(config["linear_model"]["bootstrap_repeats"])
     grid = fit.components()

@@ -1,4 +1,4 @@
-"""Out-of-fold bridging, diagnostics and the affine remedy."""
+"""Out-of-fold bridging, diagnostics and the affine bridge."""
 
 from __future__ import annotations
 
@@ -7,8 +7,12 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 
-from src.linear_model.bridge import bridge_diagnostics, fit_bridge, oof_bridged
-from src.linear_model.remedies import affine
+from src.linear_model.bridge import (
+    affine_inputs,
+    bridge_diagnostics,
+    fit_bridge,
+    oof_bridged,
+)
 from tests.fixtures.linear_model import GENES, base
 
 
@@ -26,7 +30,7 @@ def test_oof_rows_come_from_bridges_fitted_without_their_fold():
 
 def test_affine_remedy_and_diagnostics():
     b = base()
-    inputs = affine.build(b, {})
+    inputs = affine_inputs(b, {})
     assert inputs.expression is b.bulk
     assert set(inputs.queries) == {"val", "test", "oracle"}
     assert list(inputs.queries["test"].index) == list(b.test)
@@ -43,13 +47,12 @@ def test_affine_remedy_and_diagnostics():
 def test_oof_rows_never_read_their_own_folds_bulk():
     """Out-of-fold rows stand in for unseen queries, so nothing the bridge learns
     for them may read the held fold's bulk RNA."""
-    build, setting = affine.build, {}
     b = base()
     held = [m for m in b.paired if b.folds[m] == 0]
     bulk = b.bulk.copy()
     bulk.loc[held] = np.random.default_rng(9).normal(size=(len(held), len(GENES)))
-    before = build(b, setting)
-    after = build(replace(b, bulk=bulk), setting)
+    before = affine_inputs(b, {})
+    after = affine_inputs(replace(b, bulk=bulk), {})
     pd.testing.assert_frame_equal(
         after.oof_paired.loc[held], before.oof_paired.loc[held]
     )

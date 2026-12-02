@@ -1,4 +1,4 @@
-"""Per-gene Spearman, the selective-gene aggregate and the paired line bootstrap on
+"""Row correlations, the selective-gene aggregate and the paired line bootstrap on
 synthetic frames: undefined units are NaN, never 0."""
 
 from __future__ import annotations
@@ -9,14 +9,12 @@ import time
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.stats import pearsonr, spearmanr
 from src.eval.accuracy import aggregate_geneeffect
 from src.eval.metrics import (
     average_precision,
     paired_line_bootstrap,
-    per_gene_spearman,
     row_correlations,
-    unit_pearson,
-    unit_spearman,
 )
 
 
@@ -36,56 +34,14 @@ def _long_frame(genes: list[str], lines: list[str], truth_fn, pred_fn) -> pd.Dat
     return pd.DataFrame(rows)
 
 
-def test_per_gene_spearman_invariant_to_per_gene_constant_shift() -> None:
-    rng = np.random.default_rng(7)
-    genes = [f"G{i}" for i in range(6)]
-    lines = [f"L{i}" for i in range(5)]
-    truth_vals = {
-        (g, ln): float(v)
-        for g in genes
-        for ln, v in zip(lines, rng.normal(size=len(lines)), strict=True)
-    }
-    pred_vals = {
-        (g, ln): float(v)
-        for g in genes
-        for ln, v in zip(lines, rng.normal(size=len(lines)), strict=True)
-    }
-    frame = _long_frame(
-        genes,
-        lines,
-        lambda g, ln: truth_vals[(g, ln)],
-        lambda g, ln: pred_vals[(g, ln)],
-    )
-
-    raw = per_gene_spearman(frame, truth_col="truth", pred_col="pred")
-
-    # Different arbitrary per-gene constants applied independently to truth
-    # and pred -- invariance must hold even when the two shifts differ.
-    truth_shift = {g: 2.5 * i - 4.0 for i, g in enumerate(genes)}
-    pred_shift = {g: -1.7 * i + 9.0 for i, g in enumerate(genes)}
-    gene_ln_pairs = list(zip(frame["gene_symbol"], frame["model_id"], strict=True))
-    shifted = frame.copy()
-    shifted["truth"] = [truth_vals[(g, ln)] - truth_shift[g] for g, ln in gene_ln_pairs]
-    shifted["pred"] = [pred_vals[(g, ln)] - pred_shift[g] for g, ln in gene_ln_pairs]
-
-    residual = per_gene_spearman(shifted, truth_col="truth", pred_col="pred")
-
-    pd.testing.assert_series_equal(raw.sort_index(), residual.sort_index())
-
-
-def test_score_predictions_drops_nan_rows_before_correlating() -> None:
-    rows = [
-        {"model_id": "L0", "gene_symbol": "GE", "truth": 1.0, "pred": 1.0},
-        {"model_id": "L1", "gene_symbol": "GE", "truth": 2.0, "pred": np.nan},
-        {"model_id": "L2", "gene_symbol": "GE", "truth": np.nan, "pred": 3.0},
-        {"model_id": "L3", "gene_symbol": "GE", "truth": 3.0, "pred": 3.0},
-        {"model_id": "L4", "gene_symbol": "GE", "truth": 4.0, "pred": 4.0},
-    ]
-    frame = pd.DataFrame(rows)
-    # Only 3 rows (L0, L3, L4) have both truth and pred finite -- exactly
-    # MIN_OBSERVATIONS, and perfectly monotone among themselves.
-    per_gene = per_gene_spearman(frame, truth_col="truth", pred_col="pred")
-    assert per_gene["GE"] == pytest.approx(1.0)
+def _unit(correlation, truth: np.ndarray, pred: np.ndarray) -> float:
+    """The per-unit reference: scipy's ``correlation`` over the finite pairs; NaN
+    with fewer than three pairs or a constant side."""
+    finite = np.isfinite(truth) & np.isfinite(pred)
+    truth, pred = truth[finite], pred[finite]
+    if truth.size < 3 or np.all(truth == truth[0]) or np.all(pred == pred[0]):
+        return math.nan
+    return float(correlation(truth, pred).statistic)
 
 
 _EFFECT_LINES = [f"L{i}" for i in range(8)]
@@ -172,8 +128,15 @@ def test_residual_metrics_are_computed_over_variable_genes_only() -> None:
             assert wider[key] == value, key
     # And they match a direct computation over the variable genes.
     sub = frame[frame.gene_symbol.isin(variable)]
-    expected = per_gene_spearman(
-        sub, truth_col="residual", pred_col="residual_prediction"
+    expected = pd.Series(
+        [
+            _unit(
+                spearmanr,
+                group.residual.to_numpy(),
+                group.residual_prediction.to_numpy(),
+            )
+            for _, group in sub.groupby("gene_symbol")
+        ]
     )
     assert wider["residual_spearman_macro_per_gene"] == pytest.approx(expected.mean())
     assert wider["residual_spearman_per_gene_scored"] == 3
@@ -228,15 +191,13 @@ def test_selective_genes_outside_gene_order_raise() -> None:
 
 def _reference_bootstrap_macro(frame, genes, lines, draw) -> float:
     """Macro selective Spearman of ``frame`` over the resampled ``draw`` of lines."""
-    from src.eval.metrics import unit_spearman
-
     values = []
     for gene in genes:
         sub = frame[frame.gene_symbol == gene].set_index("model_id")
         sub = sub.reindex(lines)
         truth = sub.residual.to_numpy()[draw]
         pred = sub.residual_prediction.to_numpy()[draw]
-        values.append(unit_spearman(truth, pred))
+        values.append(_unit(spearmanr, truth, pred))
     finite = [value for value in values if np.isfinite(value)]
     return float(np.mean(finite)) if finite else math.nan
 
@@ -330,8 +291,8 @@ def test_row_correlations_match_the_per_unit_definitions() -> None:
     count, pearson, spearman = row_correlations(truth, pred)
     for i in range(len(truth)):
         assert count[i] == (np.isfinite(truth[i]) & np.isfinite(pred[i])).sum()
-        for got, want in ((pearson[i], unit_pearson), (spearman[i], unit_spearman)):
-            expected = want(truth[i], pred[i])
+        for got, want in ((pearson[i], pearsonr), (spearman[i], spearmanr)):
+            expected = _unit(want, truth[i], pred[i])
             assert (math.isnan(got) and math.isnan(expected)) or got == pytest.approx(
                 expected, abs=1e-12
             )

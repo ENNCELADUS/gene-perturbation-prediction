@@ -19,7 +19,7 @@ from src.data.extra_lines import (
     load_extra_lines,
     load_extra_single_cell_lines,
 )
-from src.data.labels import parse_gene_symbol
+from src.data.depmap import depmap_symbol
 from src.data.splits import FixedSplit, load_geneeffect_split
 
 #: Published tables under ``--raw``, as fetched (docs/data/sl-benchmark.html).
@@ -447,7 +447,7 @@ def build(
     lines = pd.read_csv(lines_path, dtype=str).fillna("")
     sides = line_sides(lines, split, extra_bulk.labelled, extra_single_cell)
     geneeffect = {
-        parse_gene_symbol(column)
+        depmap_symbol(column)
         for column in pd.read_csv(gene_effect_path, nrows=0).columns[1:]
     }
     hgnc = pd.read_csv(

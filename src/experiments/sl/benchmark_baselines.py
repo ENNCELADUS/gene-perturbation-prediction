@@ -42,11 +42,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from src.data.depmap import read_line_identities
+from src.data.depmap import depmap_symbol, read_line_identities
 from src.data.io import write_json, write_parquet, write_text
-from src.data.labels import parse_gene_symbol
 from src.data.splits import FixedSplit, assert_fit_eligible, load_geneeffect_split
 from src.experiments.config import read_yaml, require_keys
+from src.eval.metrics import line_mean_interval
 from src.experiments.run_dir import bind
 
 SIDES = ("train", "val", "test")
@@ -277,7 +277,7 @@ def read_gene_effect(path: Path) -> pd.DataFrame:
     """DepMap GeneEffect, lines x symbols."""
     wide = pd.read_csv(path, index_col=0)
     wide.index = wide.index.astype(str)
-    wide.columns = [parse_gene_symbol(column) for column in wide.columns]
+    wide.columns = [depmap_symbol(column) for column in wide.columns]
     return wide
 
 
@@ -645,9 +645,8 @@ def summary(
     top 10%, the mean per-line difference from pair identity with a 95% interval
     from resampling lines, and the mean of each other metric of METRICS; each with
     its line count and positive count."""
-    rng = np.random.default_rng(seed)
     out = []
-    for split in ("val", "test", "train"):  # train last: same draws for val and test
+    for split in ("val", "test", "train"):
         side = lines[lines["split"] == split]
         control = side[side["scorer"] == "pair_identity"].set_index("model_id")
         for name, members in groups.items():
@@ -656,7 +655,7 @@ def summary(
                 rows = rows.set_index("model_id")
                 gap = (rows["recall_top10"] - control["recall_top10"]).dropna()
                 values = gap.to_numpy()
-                low, high = interval(values, reps, rng)
+                low, high = line_mean_interval(values, repeats=reps, seed=seed)
                 out.append(
                     {"split": split, "group": name, "scorer": scorer,
                      "lines": len(rows), "positives": int(rows["positives"].sum()),
@@ -668,14 +667,6 @@ def summary(
     return out
 
 
-def interval(values: np.ndarray, reps: int, rng: np.random.Generator) -> np.ndarray:
-    """The 95% interval of the mean of ``values`` from resampling them (lines)."""
-    if not len(values):
-        return np.array([np.nan, np.nan])
-    draws = [rng.choice(values, len(values)).mean() for _ in range(reps)]
-    return np.quantile(draws, [0.025, 0.975])
-
-
 def paired_differences(
     lines: pd.DataFrame,
     pairs: Sequence[Sequence[str]],
@@ -685,7 +676,6 @@ def paired_differences(
 ) -> list[dict[str, Any]]:
     """Per split, metric of PAIRED, group of lines and (scorer, control) pair: the
     mean per-line difference with a 95% interval from resampling lines."""
-    rng = np.random.default_rng(seed)
     out = []
     for split, metric in ((s, m) for s in ("val", "test") for m in PAIRED):
         wide = lines[lines["split"] == split].pivot(
@@ -697,13 +687,36 @@ def paired_differences(
                 if scorer not in chosen or control not in chosen:
                     continue
                 values = (chosen[scorer] - chosen[control]).dropna().to_numpy()
-                low, high = interval(values, reps, rng)
+                low, high = line_mean_interval(values, repeats=reps, seed=seed)
                 out.append(
                     {"split": split, "metric": metric, "group": name,
                      "scorer": scorer, "control": control, "lines": len(values),
                      "difference": float(values.mean()) if len(values) else None,
                      "interval": [float(low), float(high)]}
                 )  # fmt: skip
+    return out
+
+
+def sl_metrics(
+    rows: pd.DataFrame,
+    score: np.ndarray,
+    top_k: int,
+    with_geneeffect: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """The benchmark's metrics of ``score``: per split, the mean over lines of each
+    line's normalized AUPRC, AUROC, and recall and NDCG in the top 10%. With
+    ``with_geneeffect`` (the lines with measured GeneEffect), also the second test
+    set, ``test_without_geneeffect``: the test lines outside it."""
+    frame = rows[[*LIST_KEYS, "label"]].assign(scorer="model", score=score)
+    lines = line_records(list_records(frame, top_k))
+
+    def mean(group: pd.DataFrame) -> dict[str, Any]:
+        return {"lines": len(group)} | {m: float(group[m].mean()) for m in METRICS}
+
+    out = {split: mean(group) for split, group in lines.groupby("split")}
+    if with_geneeffect is not None:
+        second = (lines["split"] == "test") & ~lines["model_id"].isin(with_geneeffect)
+        out["test_without_geneeffect"] = mean(lines[second])
     return out
 
 

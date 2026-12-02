@@ -1,125 +1,34 @@
-"""Opening a prepared root: train-only fitting, restore, and test exposure."""
+"""One prepared line on disk, and the context PCA."""
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
-import pandas as pd
 import pytest
 
-from src.data.prepared import PreparedLine, load_inputs, write_prepared_line
-from tests.fixtures.prepared import ANCHORS, TARGET_SUM, make_prepared_fixture
+from src.data.prepared import PreparedLine, read_prepared_line, write_prepared_line
+from src.data.q_sc import QScFeatures
 
 
-def test_fixture_opens_in_log_space(tmp_path):
-    inputs = load_inputs(make_prepared_fixture(tmp_path, hvg_width=3))
-    assert inputs.target_sum == TARGET_SUM
-    assert inputs.genes == ("G1", "G0", "G2")
-    assert inputs.hvg_order == ("G0", "G1", "HVG2")
-    assert inputs.response_anchors == tuple(ANCHORS)
-    assert len(inputs.response_targets.keys) == 2 * 4 + 10
-    assert inputs.response_targets.target_bag(0).shape == (2, 3)
-    line = inputs.lines["ACH-A0"]
-    assert line.controls_tx1.shape == (5, 2560)
-    assert line.basal_hvg.shape == (5, 3)
-    assert np.isnan(line.q_sc.values[0]).all() and not line.q_sc.available[0]
-    assert inputs.esm2_symbols == ("G2", "G0", "G1", "R0", "R1", "R2", "R3")
-
-
-def test_train_only_fit_ignores_val_and_test_labels(tmp_path):
-    config = make_prepared_fixture(tmp_path)
-    before = load_inputs(config)
-    assert before.train_gene_means["G0"] == 2
-    assert set(before.labels.model_id) == {*before.split.supervised_train, "ACH-VAL"}
-    wide = pd.read_csv(config["paths"]["gene_effect"], index_col=0)
-    wide.loc[["ACH-VAL", "ACH-TEST"]] = 9999
-    wide.to_csv(config["paths"]["gene_effect"])
-    after = load_inputs(config)
-    pd.testing.assert_series_equal(before.train_gene_means, after.train_gene_means)
-    assert before.variable_genes == after.variable_genes
-
-
-def test_test_lines_and_labels_need_include_test(tmp_path):
-    config = make_prepared_fixture(tmp_path)
-    assert "ACH-TEST" not in load_inputs(config).lines
-    opened = load_inputs(config, include_test=True)
-    assert "ACH-TEST" in opened.lines
-    assert "ACH-TEST" in set(opened.labels.model_id)
-    assert "ACH-UNLABELED" not in opened.lines
-
-
-def test_restore_skips_fitting_and_external_esm2(tmp_path, monkeypatch):
-    import src.data.prepared as prepared
-
-    config = make_prepared_fixture(tmp_path)
-    fitted = load_inputs(config)
-    state = fitted.preprocessing_state()
-    Path(config["paths"]["esm2_embeddings"]).unlink()
-
-    def forbidden(*args, **kwargs):
-        raise AssertionError("restore must not refit")
-
-    monkeypatch.setattr(prepared, "fit_gene_means", forbidden)
-    monkeypatch.setattr(prepared, "fit_variable_gene_membership", forbidden)
-    restored = load_inputs(config, preprocessing=state)
-    pd.testing.assert_series_equal(restored.train_gene_means, fitted.train_gene_means)
-    np.testing.assert_array_equal(restored.esm2_vectors, fitted.esm2_vectors)
-    state["target_sum"] = TARGET_SUM * 2
-    with pytest.raises(ValueError, match="target_sum"):
-        load_inputs(config, preprocessing=state)
-
-
-def _rewrite_tx1(config: dict, model_id: str, controls: np.ndarray) -> None:
-    from src.data.prepared import read_prepared_line
-
-    path = Path(config["prepared_root"]) / "lines" / f"{model_id}.npz"
-    line = read_prepared_line(path, ("G1", "G0", "G2"))
-    write_prepared_line(
-        path, PreparedLine(controls.astype(np.float32), line.basal_hvg, line.q_sc)
+def test_prepared_line_round_trip(tmp_path):
+    genes = ("G1", "G0", "G2")
+    line = PreparedLine(
+        controls_tx1=np.arange(10, dtype=np.float32).reshape(5, 2),
+        basal_hvg=np.log1p(np.arange(15, dtype=np.float32).reshape(5, 3)),
+        q_sc=QScFeatures(
+            symbols=genes,
+            values=np.array([[np.nan] * 3, [1, 0.5, 1], [2, 0.2, 3]], dtype=np.float32),
+            available=np.array([False, True, True]),
+        ),
     )
-
-
-def _same_pca(left, right) -> bool:
-    return all(
-        np.array_equal(getattr(left, key), getattr(right, key))
-        for key in ("mean", "scale", "components", "score_scale")
-    )
-
-
-def test_context_pca_fits_on_labelled_training_lines_only(tmp_path):
-    config = make_prepared_fixture(tmp_path)
-    before = load_inputs(config).context_pca
-    assert before.n_components == 1 and before.width == 2 * 2560
-    rng = np.random.default_rng(0)
-    for model_id in ("ACH-VAL", "ACH-TEST"):
-        _rewrite_tx1(config, model_id, rng.normal(size=(5, 2560)))
-    assert _same_pca(before, load_inputs(config).context_pca)
-    assert _same_pca(before, load_inputs(config, include_test=True).context_pca)
-    _rewrite_tx1(config, "ACH-TRAIN", rng.normal(size=(5, 2560)))
-    assert not _same_pca(before, load_inputs(config).context_pca)
-
-
-def test_context_pca_restores_without_refitting(tmp_path, monkeypatch):
-    import src.data.prepared as prepared
-
-    config = make_prepared_fixture(tmp_path)
-    fitted = load_inputs(config)
-    state = fitted.preprocessing_state()
-
-    def forbidden(*args, **kwargs):
-        raise AssertionError("restore must not refit")
-
-    monkeypatch.setattr(prepared, "fit_context_pca", forbidden)
-    restored = load_inputs(config, preprocessing=state)
-    assert _same_pca(fitted.context_pca, restored.context_pca)
-    broken = {key: value for key, value in state.items() if key != "context_pca"}
-    with pytest.raises(ValueError, match="context_pca"):
-        load_inputs(config, preprocessing=broken)
-    partial = dict(state, context_pca=dict(state["context_pca"]))
-    del partial["context_pca"]["score_scale"]
-    with pytest.raises(ValueError, match="score_scale"):
-        load_inputs(config, preprocessing=partial)
+    path = tmp_path / "lines" / "ACH-1.npz"
+    write_prepared_line(path, line)
+    read = read_prepared_line(path, genes)
+    np.testing.assert_array_equal(read.controls_tx1, line.controls_tx1)
+    np.testing.assert_array_equal(read.basal_hvg, line.basal_hvg)
+    np.testing.assert_array_equal(read.q_sc.values, line.q_sc.values)
+    np.testing.assert_array_equal(read.q_sc.available, line.q_sc.available)
+    assert read.q_sc.symbols == genes
+    assert [p.name for p in path.parent.iterdir()] == ["ACH-1.npz"]
 
 
 def test_context_pca_is_eigen_scaled_and_signed():

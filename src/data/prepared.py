@@ -1,15 +1,13 @@
-"""Prepared joint-training inputs (``lines/<ModelID>.npz``, ``response/`` and the
-``prepared_inputs.json`` manifest, written last), opened with train-only fitting or a
-checkpoint's restored state. Expression is in STATE's log space; only Tx1 embeddings
-come from raw counts."""
+"""Prepared inputs (``lines/<ModelID>.npz``, ``response/`` and the
+``prepared_inputs.json`` manifest, written last): one line's arrays and the manifest.
+Expression is in STATE's log space; only Tx1 embeddings come from raw counts."""
 
 from __future__ import annotations
 
 import hashlib
 import json
-import os
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
@@ -17,29 +15,9 @@ import numpy as np
 import pandas as pd
 
 from src.data.basal import align_columns
-from src.data.context_pca import ContextPCA, fit_context_pca, pooled_context
-from src.data.embeddings import load_esm2_embeddings
 from src.data.expression import library_sizes, log_normalize
-from src.data.labels import (
-    fit_gene_means,
-    fit_residual_scale,
-    fit_selective_genes,
-    fit_variable_gene_membership,
-    load_geneeffect_long,
-)
-from src.data.linear_model_offsets import (
-    LinearModelOffsets,
-    check_linear_model_identity,
-    checked_linear_model,
-    read_linear_model_offsets,
-)
+from src.data.io import write_npz
 from src.data.q_sc import QScFeatures, compute_q_sc
-from src.data.response import ResponseTargetsCache, open_response_targets
-from src.data.splits import (
-    FixedSplit,
-    assert_fit_eligible,
-    load_geneeffect_split,
-)
 
 PREPARED_METADATA_FILENAME: Final[str] = "prepared_inputs.json"
 EXPRESSION_TRANSFORM: Final[str] = "log1p_normalize_total"
@@ -52,66 +30,6 @@ class PreparedLine:
     controls_tx1: np.ndarray
     basal_hvg: np.ndarray
     q_sc: QScFeatures
-
-
-@dataclass(frozen=True)
-class PreparedInputs:
-    """Fixed labels, train-fit preprocessing, feature orders and prepared arrays;
-    ``linear_model`` is the linear model export the head stacks on, or None."""
-
-    split: FixedSplit
-    labels: pd.DataFrame
-    genes: tuple[str, ...]
-    train_gene_means: pd.Series
-    variable_genes: frozenset[str]
-    selective_genes: frozenset[str]
-    residual_scale: pd.Series
-    context_pca: ContextPCA = field(repr=False, compare=False)
-    hvg_order: tuple[str, ...]
-    esm2_symbols: tuple[str, ...]
-    esm2_vectors: np.ndarray = field(repr=False, compare=False)
-    lines: Mapping[str, PreparedLine] = field(repr=False, compare=False)
-    response_targets: ResponseTargetsCache = field(repr=False, compare=False)
-    response_anchors: tuple[str, ...]
-    target_sum: float
-    linear_model: LinearModelOffsets | None = field(
-        default=None, repr=False, compare=False
-    )
-
-    def preprocessing_state(self) -> dict[str, object]:
-        """Return checkpoint-ready fitted state, including actual ESM2 vectors."""
-        import torch  # deferred: basal-line preparation workers never need it
-
-        return {
-            "target_sum": float(self.target_sum),
-            "gene_means": {
-                "symbols": list(self.genes),
-                "values": [float(self.train_gene_means[gene]) for gene in self.genes],
-            },
-            "variable_genes": [
-                gene for gene in self.genes if gene in self.variable_genes
-            ],
-            "selective_genes": [
-                gene for gene in self.genes if gene in self.selective_genes
-            ],
-            "residual_scale": {
-                "symbols": list(self.genes),
-                "values": [float(self.residual_scale[gene]) for gene in self.genes],
-            },
-            "context_pca": {
-                key: torch.from_numpy(np.asarray(value)).clone()
-                if isinstance(value, np.ndarray)
-                else value
-                for key, value in self.context_pca.to_state().items()
-            },
-            "esm2_symbols": list(self.esm2_symbols),
-            "esm2_vectors": torch.from_numpy(
-                np.asarray(self.esm2_vectors, dtype=np.float32)
-            ).clone(),
-            "linear_model": None
-            if self.linear_model is None
-            else dict(self.linear_model.identity),
-        }
 
 
 def select_context_cells(
@@ -170,17 +88,13 @@ def prepare_line(
 
 def write_prepared_line(path: Path, line: PreparedLine) -> None:
     """Atomically write one line's ``.npz``."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.tmp")
-    with temporary.open("wb") as handle:
-        np.savez(
-            handle,
-            controls_tx1=line.controls_tx1,
-            basal_hvg=line.basal_hvg,
-            q_sc_values=line.q_sc.values,
-            q_sc_available=line.q_sc.available,
-        )
-    os.replace(temporary, path)
+    write_npz(
+        path,
+        controls_tx1=line.controls_tx1,
+        basal_hvg=line.basal_hvg,
+        q_sc_values=line.q_sc.values,
+        q_sc_available=line.q_sc.available,
+    )
 
 
 def read_prepared_line(path: Path, genes: tuple[str, ...]) -> PreparedLine:
@@ -208,166 +122,3 @@ def read_manifest(root: Path) -> dict[str, Any]:
             "older code and STATE must not read it; prepare a new prepared_root"
         )
     return manifest
-
-
-def _restored_target_sum(preprocessing: Mapping[str, Any], target_sum: float) -> None:
-    if "target_sum" not in preprocessing:
-        raise ValueError(
-            "checkpoint preprocessing has no target_sum: the model was trained on "
-            "raw-count inputs that predate the log expression_space; retrain it"
-        )
-    if float(preprocessing["target_sum"]) != target_sum:
-        raise ValueError(
-            f"checkpoint target_sum {preprocessing['target_sum']} differs from the "
-            f"prepared expression_space target_sum {target_sum}"
-        )
-
-
-def _restored_keys(preprocessing: Mapping[str, Any]) -> None:
-    missing = [
-        key
-        for key in ("selective_genes", "residual_scale", "context_pca", "linear_model")
-        if key not in preprocessing
-    ]
-    if missing:
-        raise ValueError(
-            f"checkpoint preprocessing has no {', '.join(missing)}: it predates the "
-            "current preprocessing; retrain it"
-        )
-
-
-def load_inputs(
-    config: Mapping[str, Any],
-    *,
-    preprocessing: Mapping[str, Any] | None = None,
-    include_test: bool = False,
-) -> PreparedInputs:
-    """Open prepared inputs; fit (or restore) gene means, variable and selective
-    genes, the residual scale and the context PCA (``model.context_components``).
-
-    Fitting uses labeled training lines only. ``preprocessing`` restores a
-    checkpoint's fitted state instead. Test labels and lines are opened only
-    with ``include_test``. ``config["paths"]["linear_model"]`` names a linear model
-    export; it must match the gene panel, the residual SD and every exposed line, and
-    a restored checkpoint must have been trained on it.
-    """
-    root = Path(config["prepared_root"])
-    manifest = read_manifest(root)
-    target_sum = float(manifest["expression_space"]["target_sum"])
-    if preprocessing is not None:
-        _restored_target_sum(preprocessing, target_sum)
-        _restored_keys(preprocessing)
-    paths, features = config["paths"], config["features"]
-    split = load_geneeffect_split(Path(paths["split"]))
-    genes = tuple(manifest["common_gene_panel"])
-    labels = load_geneeffect_long(Path(paths["gene_effect"]), split)
-    labels = labels.loc[labels["gene_symbol"].isin(genes)].copy()
-    train = split.supervised_train
-
-    if preprocessing is None:
-        for model_id in train:
-            assert_fit_eligible(model_id, split)
-        gene_means = fit_gene_means(labels, train).loc[list(genes)]
-    else:
-        state = preprocessing["gene_means"]
-        gene_means = pd.Series(
-            np.asarray(state["values"], dtype=np.float64),
-            index=list(state["symbols"]),
-            name="gene_mean",
-        ).loc[list(genes)]
-    gene_means.index.name = "gene_symbol"
-    labels["residual"] = labels["gene_effect"] - labels["gene_symbol"].map(gene_means)
-
-    if preprocessing is None:
-        variable_genes = fit_variable_gene_membership(
-            labels,
-            train,
-            genes,
-            min_observations=int(features["variable_gene_min_observations"]),
-            percentile=float(features["variable_gene_percentile"]),
-        )
-        selective_genes = fit_selective_genes(
-            labels,
-            train,
-            genes,
-            min_lines=int(features["selective_min_lines"]),
-            max_fraction=float(features["selective_max_fraction"]),
-        )
-        residual_scale = fit_residual_scale(
-            labels,
-            train,
-            genes,
-            floor_percentile=float(features["residual_sd_floor_percentile"]),
-        )
-        table = load_esm2_embeddings(Path(paths["esm2_embeddings"]))
-        esm2_symbols = tuple(table.vectors_by_symbol)
-        esm2_vectors = np.stack([table.vectors_by_symbol[s] for s in esm2_symbols])
-    else:
-        variable_genes = frozenset(preprocessing["variable_genes"])
-        selective_genes = frozenset(preprocessing["selective_genes"])
-        state = preprocessing["residual_scale"]
-        residual_scale = pd.Series(
-            np.asarray(state["values"], dtype=np.float64),
-            index=list(state["symbols"]),
-            name="residual_scale",
-        ).loc[list(genes)]
-        residual_scale.index.name = "gene_symbol"
-        values = residual_scale.to_numpy()
-        if not (np.isfinite(values).all() and (values > 0).all()):
-            raise ValueError("restored residual_scale must be finite and positive")
-        esm2_symbols = tuple(preprocessing["esm2_symbols"])
-        vectors = preprocessing["esm2_vectors"]
-        import torch
-
-        if isinstance(vectors, torch.Tensor):
-            vectors = vectors.detach().cpu().numpy()
-        esm2_vectors = np.asarray(vectors)
-
-    exposed = {*split.train, *split.val, *(split.test if include_test else ())}
-    exposed -= set(split.unlabeled_train)
-    linear_model = None
-    if paths["linear_model"] is not None:
-        linear_model = checked_linear_model(
-            read_linear_model_offsets(Path(paths["linear_model"])),
-            genes=genes,
-            residual_scale=residual_scale,
-            lines=exposed,
-        )
-    if preprocessing is not None:
-        check_linear_model_identity(preprocessing["linear_model"], linear_model)
-    labels = labels.loc[
-        labels["model_id"].isin(exposed) & np.isfinite(labels["gene_effect"]),
-        ["model_id", "gene_symbol", "gene_effect", "residual"],
-    ].reset_index(drop=True)
-    lines = {
-        model_id: read_prepared_line(root / "lines" / f"{model_id}.npz", genes)
-        for model_id in split.all_model_ids
-        if model_id in exposed
-    }
-    if preprocessing is None:
-        context_pca = fit_context_pca(
-            np.stack(
-                [pooled_context(lines[model_id].controls_tx1) for model_id in train]
-            ),
-            int(config["model"]["context_components"]),
-        )
-    else:
-        context_pca = ContextPCA.from_state(preprocessing["context_pca"])
-    return PreparedInputs(
-        split=split,
-        labels=labels,
-        genes=genes,
-        train_gene_means=gene_means,
-        variable_genes=variable_genes,
-        selective_genes=selective_genes,
-        residual_scale=residual_scale,
-        context_pca=context_pca,
-        hvg_order=tuple(manifest["hvg_order"]),
-        esm2_symbols=esm2_symbols,
-        esm2_vectors=np.asarray(esm2_vectors, dtype=np.float32),
-        lines=lines,
-        response_targets=open_response_targets(root / "response"),
-        response_anchors=tuple(manifest["response_anchors"]),
-        target_sum=target_sum,
-        linear_model=linear_model,
-    )

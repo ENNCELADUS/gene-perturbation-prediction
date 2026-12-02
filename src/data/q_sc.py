@@ -6,9 +6,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
-from scipy import sparse
 
 from src.data.basal import align_columns
+from src.data.expression import log_moments, scale_to_total
 
 
 @dataclass(frozen=True)
@@ -41,14 +41,7 @@ def compute_q_sc(
     counts.eliminate_zeros()
     n_cells = counts.shape[0]
     detected = np.diff(counts.tocsc().indptr) / n_cells
-    scale = np.zeros(n_cells, dtype=np.float64)
-    nonzero = library_size > 0
-    scale[nonzero] = target_sum / library_size[nonzero]
-    logged = sparse.csr_matrix(sparse.diags(scale) @ counts)
-    logged.data = np.log1p(logged.data)
-    mean = np.asarray(logged.sum(axis=0)).ravel() / n_cells
-    square = np.asarray(logged.multiply(logged).sum(axis=0)).ravel() / n_cells
-    variance = np.maximum(square - mean**2, 0.0)
+    mean, variance = log_moments(scale_to_total(counts, library_size, target_sum))
     values = np.column_stack([mean, detected, variance]).astype(np.float32)
     values[~available] = np.nan
     return QScFeatures(symbols=tuple(genes), values=values, available=available)

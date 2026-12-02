@@ -1,5 +1,5 @@
 """Per-unit correlations (NaN, never 0, where undefined), the paired line bootstrap of
-the selective Spearman, and the calibration slope."""
+the selective Spearman, the line bootstrap of a mean, and the calibration slope."""
 
 from __future__ import annotations
 
@@ -8,40 +8,17 @@ from typing import Sequence
 
 import numpy as np
 import pandas as pd
-from scipy.stats import pearsonr, rankdata, spearmanr
+from scipy.stats import rankdata
 
 MIN_OBSERVATIONS = 3
-
-
-def unit_pearson(truth: np.ndarray, pred: np.ndarray) -> float:
-    """Pearson on finite pairs, with the same undefined policy as Spearman."""
-    finite = np.isfinite(truth) & np.isfinite(pred)
-    truth, pred = truth[finite], pred[finite]
-    if truth.size < MIN_OBSERVATIONS:
-        return float("nan")
-    if np.all(truth == truth[0]) or np.all(pred == pred[0]):
-        return float("nan")
-    return float(pearsonr(truth, pred).statistic)
-
-
-def unit_spearman(truth: np.ndarray, pred: np.ndarray) -> float:
-    """Spearman rho (average-rank ties) over one unit's finite pairs; NaN with fewer
-    than :data:`MIN_OBSERVATIONS` pairs or a constant side, decided here rather than
-    by SciPy's constant-input path."""
-    finite = np.isfinite(truth) & np.isfinite(pred)
-    truth, pred = truth[finite], pred[finite]
-    if truth.size < MIN_OBSERVATIONS:
-        return float("nan")
-    if np.all(truth == truth[0]) or np.all(pred == pred[0]):
-        return float("nan")
-    return float(spearmanr(truth, pred).statistic)
 
 
 def row_correlations(
     truth: np.ndarray, pred: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Per row of two units x observations arrays: the finite-pair count and
-    :func:`unit_pearson` / :func:`unit_spearman` over those pairs, all rows at once."""
+    """Per row of two units x observations arrays: the finite-pair count and the
+    Pearson and Spearman (average-rank ties) over those pairs, all rows at once; NaN
+    with fewer than :data:`MIN_OBSERVATIONS` pairs or a constant side."""
     valid = np.isfinite(truth) & np.isfinite(pred)
     truth = np.where(valid, truth, np.nan)
     pred = np.where(valid, pred, np.nan)
@@ -87,25 +64,6 @@ def average_precision(positive: np.ndarray, score: np.ndarray) -> float:
     return float(np.sum(np.diff(recall, prepend=0.0) * precision))
 
 
-def per_gene_spearman(
-    frame: pd.DataFrame, *, truth_col: str, pred_col: str
-) -> pd.Series:
-    """:func:`unit_spearman` across lines within each gene, indexed by
-    ``gene_symbol`` with every gene of ``frame`` kept: invariant to any per-gene
-    constant shift, and NaN for a context-blind (per-gene-constant) prediction."""
-    missing = {"gene_symbol", truth_col, pred_col} - set(frame.columns)
-    if missing:
-        raise KeyError(f"frame is missing required column(s): {sorted(missing)}")
-    values: dict[object, float] = {}
-    for unit, group in frame.groupby("gene_symbol", sort=False):
-        truth = group[truth_col].to_numpy(dtype=float)
-        pred = group[pred_col].to_numpy(dtype=float)
-        values[unit] = unit_spearman(truth, pred)
-    series = pd.Series(values, dtype=float, name="spearman")
-    series.index.name = "gene_symbol"
-    return series
-
-
 # Elements of a bootstrap chunk (genes x lines x repeats); bounds peak memory.
 _BOOTSTRAP_CHUNK_ELEMENTS = 8_000_000
 
@@ -144,7 +102,7 @@ class _ResampledSpearman:
     once, and the correlation is the ``c``-weighted Pearson of those ranks.
     Entries where either value is not finite are dropped; a gene is NaN with
     fewer than :data:`MIN_OBSERVATIONS` usable pairs or a constant truth or
-    prediction in the resample, as in :func:`unit_spearman`.
+    prediction in the resample, as in :func:`row_correlations`.
     """
 
     def __init__(self, truth: np.ndarray, pred: np.ndarray) -> None:
@@ -253,6 +211,17 @@ def paired_line_bootstrap(
         else (math.nan, math.nan)
     )
     return {"difference": observed, "interval": [float(low), float(high)]}
+
+
+def line_mean_interval(values: np.ndarray, *, repeats: int, seed: int) -> list[float]:
+    """The 95% interval of the mean of per-line ``values`` from resampling the lines
+    with replacement, with a generator made from ``seed`` in this call; NaN for no
+    line."""
+    if not len(values):
+        return [math.nan, math.nan]
+    rng = np.random.default_rng(seed)
+    draws = rng.integers(0, len(values), (repeats, len(values)))
+    return [float(q) for q in np.quantile(values[draws].mean(axis=1), [0.025, 0.975])]
 
 
 def calibration_slope(predicted: np.ndarray, measured: np.ndarray) -> float:

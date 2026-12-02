@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 
 from src.data.expression import library_sizes, log_normalize
-from src.data.prepared import load_inputs, select_context_cells
+from src.data.prepared import read_manifest, select_context_cells
 from src.experiments.prepare import (
     preparation_settings,
     prepare_inputs,
@@ -29,7 +29,6 @@ from tests.fixtures.prepare import (
     SOURCE_GENES,
     TEST,
     TRAIN,
-    UNLABELED,
     VAL,
     build_world,
     write_basal_source,
@@ -86,6 +85,14 @@ def _line(config: dict, model_id: str) -> dict[str, np.ndarray]:
         return {key: payload[key] for key in payload.files}
 
 
+def _response(config: dict) -> tuple[list[tuple[str, str]], np.ndarray, np.ndarray]:
+    directory = Path(config["prepared_root"]) / "response"
+    conditions = pd.read_parquet(directory / "conditions.parquet")
+    keys = list(zip(conditions["model_id"], conditions["gene"], strict=True))
+    cells = np.load(directory / "target_cells.npy")
+    return keys, cells, np.load(directory / "offsets.npy")
+
+
 def test_target_sum_is_median_of_jurkat_hepg2_controls(prepared):
     space = _manifest(prepared)["expression_space"]
     assert space == {
@@ -94,7 +101,6 @@ def test_target_sum_is_median_of_jurkat_hepg2_controls(prepared):
         "library_size": "all_genes",
         "target_sum_sources": [JURKAT, HEPG2],
     }
-    assert load_inputs(prepared).target_sum == pytest.approx(_target_sum(prepared))
 
 
 def test_basal_hvg_is_log_space_over_all_genes(prepared):
@@ -120,17 +126,17 @@ def test_basal_hvg_is_log_space_over_all_genes(prepared):
             Path(prepared["paths"]["tx1_cache"]) / model_id / "embeddings.npy"
         )
         np.testing.assert_array_equal(line["controls_tx1"], cache[order])
-    inputs = load_inputs(prepared)
-    np.testing.assert_array_equal(
-        inputs.lines["ACH-T1"].basal_hvg, _line(prepared, "ACH-T1")["basal_hvg"]
-    )
 
 
 def test_response_targets_are_log_space(prepared):
     target_sum = _target_sum(prepared)
     sources = json.loads(Path(prepared["paths"]["perturbseq_sources"]).read_text())
-    inputs = load_inputs(prepared)
-    keys = inputs.response_targets.keys
+    keys, cells, offsets = _response(prepared)
+
+    def bag(key):
+        index = keys.index(key)
+        return cells[offsets[index] : offsets[index + 1]]
+
     for anchor in (JURKAT, HCT116):
         raw = _raw(sources[anchor]["h5ad_path"])
         symbols = list(raw.var["gene_name"])
@@ -142,67 +148,47 @@ def test_response_targets_are_log_space(prepared):
             library_sizes(raw.X)[rows],
             target_sum,
         )
-        bag = inputs.response_targets.target_bag(keys.index((anchor, "GB")))
-        np.testing.assert_allclose(bag, expected, rtol=1e-6)
-    np.testing.assert_array_equal(
-        inputs.response_targets.target_bag(keys.index((HCT116, "GA")))[:, 0], 0.0
-    )
+        np.testing.assert_allclose(bag((anchor, "GB")), expected, rtol=1e-6)
+    np.testing.assert_array_equal(bag((HCT116, "GA"))[:, 0], 0.0)
 
 
 def test_q_sc_mean_variance_in_log_space(prepared):
     target_sum = _target_sum(prepared)
-    inputs = load_inputs(prepared, include_test=True)
+    genes = _manifest(prepared)["common_gene_panel"]
+    assert "GE" not in genes  # the copy-baseline donor has no value
     for model_id in ("ACH-T2", "ACH-S1"):
         raw = _raw(Path(prepared["paths"]["basal_raw_umi"]) / f"{model_id}.h5ad")
-        q_sc = inputs.lines[model_id].q_sc
-        assert q_sc.symbols == inputs.genes
-        assert q_sc.available.all()
-        columns = [SOURCE_GENES.index(gene) for gene in inputs.genes]
+        line = _line(prepared, model_id)
+        values = line["q_sc_values"]
+        assert values.shape[0] == len(genes)
+        assert line["q_sc_available"].all()
+        columns = [SOURCE_GENES.index(gene) for gene in genes]
         logged = log_normalize(raw.X[:, columns], library_sizes(raw.X), target_sum)
-        np.testing.assert_allclose(q_sc.values[:, 0], logged.mean(axis=0), rtol=1e-5)
-        np.testing.assert_allclose(q_sc.values[:, 2], logged.var(axis=0), rtol=1e-4)
+        np.testing.assert_allclose(values[:, 0], logged.mean(axis=0), rtol=1e-5)
+        np.testing.assert_allclose(values[:, 2], logged.var(axis=0), rtol=1e-4)
         np.testing.assert_array_equal(
-            q_sc.values[:, 1], (raw.X[:, columns] > 0).mean(axis=0).astype(np.float32)
+            values[:, 1], (raw.X[:, columns] > 0).mean(axis=0).astype(np.float32)
         )
 
 
 def test_no_condition_holdout_in_manifest(prepared):
     manifest = _manifest(prepared)
     assert not [key for key in manifest if "holdout" in key]
-    inputs = load_inputs(prepared)
-    assert inputs.response_anchors == tuple(sorted(ANCHORS))
-    assert set(inputs.response_targets.keys) == {
+    assert manifest["response_anchors"] == sorted(ANCHORS)
+    assert set(_response(prepared)[0]) == {
         (anchor, gene) for anchor in ANCHORS for gene in ("GA", "GB")
     }
-    assert not hasattr(inputs, "response_holdout")
 
 
-def test_load_inputs_refuses_v1_manifest(prepared, tmp_path):
-    config = json.loads(json.dumps(prepared))
+def test_read_manifest_refuses_v1_manifest(prepared, tmp_path):
     root = tmp_path / "v1"
     root.mkdir()
     manifest = _manifest(prepared)
     del manifest["expression_space"]
     manifest["schema_version"] = "geneeffect-joint-prepared-v1"
     (root / "prepared_inputs.json").write_text(json.dumps(manifest))
-    config["prepared_root"] = str(root)
     with pytest.raises(ValueError, match="expression_space"):
-        load_inputs(config)
-
-
-def test_load_inputs_refuses_checkpoint_from_raw_count_space(prepared):
-    state = load_inputs(prepared).preprocessing_state()
-    del state["target_sum"]
-    with pytest.raises(ValueError, match="expression_space"):
-        load_inputs(prepared, preprocessing=state)
-
-
-def test_checkpoint_preprocessing_restores_fit(prepared):
-    fitted = load_inputs(prepared)
-    restored = load_inputs(prepared, preprocessing=fitted.preprocessing_state())
-    pd.testing.assert_series_equal(restored.train_gene_means, fitted.train_gene_means)
-    assert restored.variable_genes == fitted.variable_genes
-    assert restored.esm2_symbols == fitted.esm2_symbols
+        read_manifest(root)
 
 
 def test_prepare_rejects_non_integer_source(tmp_path):
@@ -242,8 +228,6 @@ def test_prepare_grows_root_by_new_extra_line_only(tmp_path):
     assert grown == earlier
     with np.load(root / "lines" / "ACH-E1.npz") as line:
         assert line["q_sc_values"].shape[0] == len(grown["common_gene_panel"])
-    opened = load_inputs(config)
-    assert "ACH-E1" in opened.split.supervised_train and "ACH-E1" in opened.lines
 
 
 def test_prepare_refuses_membership_line_without_raw_umi_file(tmp_path):
@@ -300,38 +284,3 @@ def test_line_set_paths_do_not_change_preparation_settings(tmp_path):
     path.write_text(json.dumps(manifest))
     prepare_inputs(config)
     assert _manifest(config) == manifest
-
-
-def test_train_means_fit_on_supervised_train_only(prepared, monkeypatch):
-    import src.data.prepared as module
-
-    checked = []
-    original = module.assert_fit_eligible
-
-    def spy(model_id, split):
-        checked.append(model_id)
-        original(model_id, split)
-
-    monkeypatch.setattr(module, "assert_fit_eligible", spy)
-    inputs = load_inputs(prepared)
-    supervised = [line for line in TRAIN if line not in UNLABELED]
-    assert sorted(checked) == sorted(supervised)
-    labels = pd.read_csv(prepared["paths"]["gene_effect"], index_col=0)
-    for gene in inputs.genes:
-        column = next(c for c in labels.columns if c.startswith(f"{gene} "))
-        assert inputs.train_gene_means[gene] == pytest.approx(
-            labels.loc[supervised, column].mean()
-        )
-    assert "GE" not in inputs.genes  # the copy-baseline donor has no value
-    assert set(inputs.labels["model_id"]) == {*supervised, *VAL}
-    np.testing.assert_allclose(
-        inputs.labels["residual"],
-        inputs.labels["gene_effect"]
-        - inputs.labels["gene_symbol"].map(inputs.train_gene_means),
-    )
-    assert set(inputs.lines) == {*supervised, *VAL}
-    assert set(load_inputs(prepared, include_test=True).lines) == {
-        *supervised,
-        *VAL,
-        *TEST,
-    }
