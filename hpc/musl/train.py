@@ -306,8 +306,8 @@ def main() -> None:
         "score_seconds": score_seconds,
         "prepare": {k: v for k, v in manifest.items() if k != "lines"},
         "sha256": {
-            "protein_embeddings": prepare.sha256(cli.embeddings),
-            "manifest": prepare.sha256(data / "manifest.json"),
+            "protein_embeddings": sl.sha256(cli.embeddings),
+            "manifest": sl.sha256(data / "manifest.json"),
         },
     }
     (cli.out / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")

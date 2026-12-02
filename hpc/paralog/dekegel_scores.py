@@ -22,7 +22,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "hpc" / "common"))
 
-from sl_common import benchmark_rows, write_pair_scores  # noqa: E402
+from sl_common import benchmark_rows, sha256, write_pair_scores  # noqa: E402
 
 #: SHA-256 of the downloaded Table S8 (2026-11-12).
 TABLE_S8_SHA256 = "8925be5cf847b201f986b2326507e6ec8204f174a03dcfd627e8d08879e9ca6f"
@@ -38,9 +38,7 @@ def entrez_symbols(path: Path) -> dict[str, str]:
 def table_s8(path: Path, symbols: dict[str, str]) -> pd.DataFrame:
     """Columns gene_1, gene_2 (sorted), the released score and the pair's minimum
     sequence identity (a feature of the Kebabci 2026 classifier)."""
-    import hashlib
-
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = sha256(path)
     if digest != TABLE_S8_SHA256:
         raise ValueError(f"{path} has SHA-256 {digest}, expected {TABLE_S8_SHA256}")
     table = pd.read_csv(path, dtype={"A1_entrez": str, "A2_entrez": str})

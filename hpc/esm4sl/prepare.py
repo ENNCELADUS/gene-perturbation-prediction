@@ -14,7 +14,6 @@ used for any choice.
 """
 
 import argparse
-import hashlib
 import json
 import pickle
 import sys
@@ -57,10 +56,6 @@ def pair_file(pairs: pd.DataFrame, ids: pd.Series) -> pd.DataFrame:
             "2": pairs["label"][keep].astype(int),
         }
     ).reset_index(drop=True)
-
-
-def sha256(path: Path) -> str:
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def main() -> None:
@@ -120,7 +115,7 @@ def main() -> None:
 
     held = rows[rows["side"].isin(common.HELD_SIDES)]
     metrics = {
-        "uniprot_sha256": sha256(table_path),
+        "uniprot_sha256": common.sha256(table_path),
         "uniprot_retrieved": date.fromtimestamp(table_path.stat().st_mtime).isoformat(),
         "sequence_limit": 2000,
         "benchmark_genes": len(symbols),
@@ -129,8 +124,8 @@ def main() -> None:
             (held["gene_1"].isin(ids.index) & held["gene_2"].isin(ids.index)).mean()
         ),
         "files": counts,
-        "labels_sha256": sha256(args.labels),
-        "split_sha256": sha256(args.split),
+        "labels_sha256": common.sha256(args.labels),
+        "split_sha256": common.sha256(args.split),
     }
     (out / "metrics.json").write_text(json.dumps(metrics, indent=2))
     print(json.dumps(metrics, indent=2))

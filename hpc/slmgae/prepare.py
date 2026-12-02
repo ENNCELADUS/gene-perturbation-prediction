@@ -9,7 +9,6 @@ The main view (the fit SL pairs) is built by train.py.
 """
 
 import argparse
-import hashlib
 import json
 import sys
 import time
@@ -29,15 +28,8 @@ from sl_common import (  # noqa: E402
     benchmark_rows,
     drop_pair_edges,
     pair_labels,
+    sha256,
 )
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def main() -> None:

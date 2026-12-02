@@ -2,6 +2,7 @@
 pair-level labels and the score tables that src/experiments/sl/benchmark_baselines.py
 reads. pandas, numpy and pyarrow only, so that every harness environment imports it."""
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -13,6 +14,14 @@ FIT_SIDES = ("train", "bulk_labelled")
 HELD_SIDES = ("val", "test")
 #: Lines whose rows a score table holds (the training lines in sample).
 SCORED_SIDES = ("train", *HELD_SIDES)
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 24), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def split_sides(split: Path) -> dict[str, str]:

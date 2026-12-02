@@ -7,7 +7,6 @@ to symbols (``genes.csv`` of prepare.py), writes ``scores.parquet``, ``metrics.j
 """
 
 import argparse
-import hashlib
 import json
 import sys
 from pathlib import Path
@@ -61,7 +60,7 @@ def main() -> None:
     metrics = {
         **report,
         "test_logits": str(logits_path),
-        "test_logits_sha256": hashlib.sha256(logits_path.read_bytes()).hexdigest(),
+        "test_logits_sha256": common.sha256(logits_path),
         "best_checkpoints": sorted(p.name for p in args.run.glob("best_ckpts/*.ckpt")),
         "official_config": "esm4sl/configuration/attn/new.yaml",
         "inputs": prepared,

@@ -13,7 +13,6 @@ Run from the repo root with the vendored code on the path:
 """
 
 import argparse
-import hashlib
 import json
 import os
 import sys
@@ -147,14 +146,6 @@ def official_graphs(coess_effect: pd.DataFrame) -> dict[str, pd.DataFrame]:
         os.chdir(here)
 
 
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for block in iter(lambda: handle.read(1 << 24), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--out", type=Path, required=True)
@@ -282,10 +273,12 @@ def main() -> None:
         "lines_without_copy_number": sorted(set(kept) - set(cnv.index)),
         "lines_without_mutation": sorted(set(kept) - set(mut.index)),
         "input_sha256": {
-            "held_gene_effect": sha256(cli.held_gene_effect),
-            "CRISPRGeneEffect.csv": sha256(cli.depmap / "CRISPRGeneEffect.csv"),
-            "labels": sha256(cli.labels),
-            "split": sha256(cli.split),
+            "held_gene_effect": sl_common.sha256(cli.held_gene_effect),
+            "CRISPRGeneEffect.csv": sl_common.sha256(
+                cli.depmap / "CRISPRGeneEffect.csv"
+            ),
+            "labels": sl_common.sha256(cli.labels),
+            "split": sl_common.sha256(cli.split),
         },
     }
     (cli.out / "prepare.json").write_text(json.dumps(report, indent=1))

@@ -16,7 +16,6 @@ pooled_features.npy, manifest.json.
 import argparse
 import contextlib
 import functools
-import hashlib
 import importlib
 import importlib.util
 import json
@@ -37,14 +36,6 @@ VENDORED = ROOT / "third_party" / "musl"
 MAX_CELLS = 2000
 # torch.quantile refuses an input above 16 million values
 QUANTILE_LIMIT = 16_000_000
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 22), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def _mutual_info(exp_a, exp_b, n_neighbors=3, max_workers=None):
@@ -439,9 +430,9 @@ def main() -> None:
         / max(worker_seconds, 1e-9),
         "workers": cli.workers,
         "seconds_total": time.perf_counter() - t_start,
-        "ppi_sha256": sha256(cli.ppi),
-        "labels_sha256": sha256(cli.labels),
-        "split_sha256": sha256(cli.split),
+        "ppi_sha256": sl.sha256(cli.ppi),
+        "labels_sha256": sl.sha256(cli.labels),
+        "split_sha256": sl.sha256(cli.split),
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(json.dumps({k: v for k, v in manifest.items() if k != "lines"}, indent=2))
