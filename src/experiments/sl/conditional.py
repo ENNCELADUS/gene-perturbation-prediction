@@ -29,7 +29,6 @@ covered only where its own line measures each gene it loses."""
 from __future__ import annotations
 
 import argparse
-import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -38,7 +37,7 @@ import numpy as np
 import pandas as pd
 
 from src.data.extra_lines import load_bulk_lines
-from src.data.io import jsonable, write_json, write_text
+from src.data.io import jsonable, replace_with, write_json, write_text
 from src.data.splits import load_geneeffect_split
 from src.eval.accuracy import fold_accuracy, wide_accuracy
 from src.experiments.config import read_yaml, require_keys
@@ -55,9 +54,8 @@ from src.experiments.sl.benchmark_baselines import (
     HEADLINE,
     LIST_KEYS,
     benchmark_rows,
-    line_records,
-    list_records,
     read_gene_effect,
+    sl_metrics,
 )
 from src.linear_model.bridge import Bridge, fit_bridge
 from src.linear_model.folds import training_side_folds
@@ -274,23 +272,28 @@ def soft_weights(rows: pd.DataFrame, target: np.ndarray) -> tuple[np.ndarray, ..
     return tuple((part / mean).to_numpy() for part in parts)
 
 
-def head_rows(rows: pd.DataFrame, x: np.ndarray) -> np.ndarray:
-    """The training rows the head fits on: genetic screens with both classes and
-    finite inputs."""
+def training_rows(rows: pd.DataFrame) -> np.ndarray:
+    """The rows the pair head trains on: the training lines' genetic screens with
+    both classes."""
     classes = rows.groupby(LIST_KEYS)["label"].transform("nunique")
     return (
-        (rows["condition"] == HEADLINE).to_numpy()
-        & (classes == 2).to_numpy()
-        & np.isfinite(x).all(axis=1)
-    )
+        (rows["split"] == "train")
+        & (rows["condition"] == HEADLINE)
+        & (classes == 2)
+    ).to_numpy()  # fmt: skip
 
 
-def normalized_auprc(rows: pd.DataFrame, score: np.ndarray, top_k: int) -> float:
-    """The benchmark's normalized AUPRC (mean over lines) of ``score`` on ``rows``:
-    the selection metric of SL protocol §8."""
-    frame = rows[[*LIST_KEYS, "label"]].assign(scorer="head", score=score)
-    lines = line_records(list_records(frame, top_k))
-    return float(lines["auprc_corrected"].mean())
+def write_scores(
+    run_dir: Path, rows: pd.DataFrame, scores: Mapping[str, np.ndarray]
+) -> None:
+    """One harness score table per name, ``scores/<name>.parquet``: the columns of
+    ``rows`` (``KEYS`` and any other) and the score, once for each key."""
+    for name, score in scores.items():
+        table = rows.assign(score=score).drop_duplicates(KEYS)
+        replace_with(
+            run_dir / "scores" / f"{name}.parquet",
+            lambda temporary: table.to_parquet(temporary, index=False),
+        )
 
 
 def decision(model: Any, x: np.ndarray) -> np.ndarray:
@@ -315,7 +318,7 @@ def fit_head(
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
 
-    keep = head_rows(train, x_train)
+    keep = training_rows(train) & np.isfinite(x_train).all(axis=1)
     chosen = train[keep]
     positive, negative = soft_weights(chosen, chosen["label"].to_numpy(float))
     # each row once for each class it has weight in
@@ -328,7 +331,7 @@ def fit_head(
             StandardScaler(), LogisticRegression(C=1.0 / float(penalty), max_iter=2000)
         )
         model.fit(x_fit, y_fit, logisticregression__sample_weight=w_fit)
-        held = normalized_auprc(val, decision(model, x_val), top_k)
+        held = sl_metrics(val, decision(model, x_val), top_k)["val"]["auprc_corrected"]
         records.append({"penalty": float(penalty), "val_auprc_corrected": held})
         if best is None or held > best[0]:
             best = (held, model)
@@ -593,17 +596,7 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
         "head": decision(head, x["line"]),
         "head_ablated": decision(head, x["ablated"]),
     }
-    out = run_dir / "scores"
-    out.mkdir(exist_ok=True)
-    for name, values in scores.items():
-        frame = (
-            rows[KEYS]
-            .assign(score=values, covered=covered, partner=partner)
-            .drop_duplicates(KEYS)
-        )
-        staging = out / f".{name}.parquet.tmp"
-        frame.to_parquet(staging, index=False)
-        os.replace(staging, out / f"{name}.parquet")
+    write_scores(run_dir, rows[KEYS].assign(covered=covered, partner=partner), scores)
     table.astype("float32").to_parquet(run_dir / "predictions.parquet")
     coverage = {
         side: float(covered[(rows["split"] == side).to_numpy()].mean())

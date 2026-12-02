@@ -88,7 +88,6 @@ import argparse
 import copy
 import json
 import logging
-import os
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -105,13 +104,15 @@ from src.eval.accuracy import wide_accuracy
 from src.experiments.config import read_yaml, require_keys
 from src.experiments.run_dir import bind
 from src.experiments.sl.benchmark_baselines import (
-    HEADLINE,
-    LIST_KEYS,
     METRICS,
-    line_records,
-    list_records,
+    sl_metrics,
 )
-from src.experiments.sl.conditional import KEYS, soft_weights
+from src.experiments.sl.conditional import (
+    KEYS,
+    soft_weights,
+    training_rows,
+    write_scores,
+)
 from src.linear_model.targets import Definitions, residual_frame
 from src.model.sl_embedding import (
     GENE_MERGES,
@@ -423,17 +424,6 @@ def fit_dependency(
                 break
     model.load_state_dict(state)
     return history
-
-
-def training_rows(rows: pd.DataFrame) -> np.ndarray:
-    """The rows the pair head trains on: the training lines' genetic screens with
-    both classes."""
-    classes = rows.groupby(LIST_KEYS)["label"].transform("nunique")
-    return (
-        (rows["split"] == "train")
-        & (rows["condition"] == HEADLINE)
-        & (classes == 2)
-    ).to_numpy()  # fmt: skip
 
 
 def cross_line_examples(rows: pd.DataFrame) -> list[tuple[np.ndarray, np.ndarray]]:
@@ -1030,29 +1020,6 @@ def train(
     return result
 
 
-def sl_metrics(
-    rows: pd.DataFrame,
-    score: np.ndarray,
-    top_k: int,
-    with_geneeffect: Sequence[str] | None = None,
-) -> dict[str, Any]:
-    """The benchmark's metrics of ``score``: per split, the mean over lines of each
-    line's normalized AUPRC, AUROC, and recall and NDCG in the top 10%. With
-    ``with_geneeffect`` (the lines with measured GeneEffect), also the second test
-    set, ``test_without_geneeffect``: the test lines outside it."""
-    frame = rows[[*LIST_KEYS, "label"]].assign(scorer=SCORER, score=score)
-    lines = line_records(list_records(frame, top_k))
-
-    def mean(group: pd.DataFrame) -> dict[str, Any]:
-        return {"lines": len(group)} | {m: float(group[m].mean()) for m in METRICS}
-
-    out = {split: mean(group) for split, group in lines.groupby("split")}
-    if with_geneeffect is not None:
-        second = (lines["split"] == "test") & ~lines["model_id"].isin(with_geneeffect)
-        out["test_without_geneeffect"] = mean(lines[second])
-    return out
-
-
 def geneeffect_table(
     model: GeneLineModel, data: Data, lines: Sequence[str], config: Mapping[str, Any]
 ) -> pd.DataFrame:
@@ -1529,18 +1496,6 @@ def load_data(
     return data, base, counts_record
 
 
-def write_scores(
-    run_dir: Path, rows: pd.DataFrame, scores: Mapping[str, np.ndarray]
-) -> None:
-    """One harness score table per name: ``scores/<name>.parquet``."""
-    (run_dir / "scores").mkdir(exist_ok=True)
-    for name, score in scores.items():
-        table = rows[KEYS].assign(score=score).drop_duplicates(KEYS)
-        staging = run_dir / "scores" / f".{name}.parquet.tmp"
-        table.to_parquet(staging, index=False)
-        os.replace(staging, run_dir / "scores" / f"{name}.parquet")
-
-
 def controls_named(controls: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
     return {f"{SCORER}_{name}": score for name, score in controls.items()}
 
@@ -1560,15 +1515,15 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
                run_dir / "best.pt")  # fmt: skip
     rows, top_k, line_term = data.rows, int(config["top_k"]), result["line_term"]
     measured = list(base.gene_effect.index)
-    write_scores(run_dir, rows, {SCORER: result["scores"]})
-    write_scores(run_dir, rows, controls_named(result["controls"]))
+    write_scores(run_dir, rows[KEYS], {SCORER: result["scores"]})
+    write_scores(run_dir, rows[KEYS], controls_named(result["controls"]))
     sl_line_term = line_record = None
     if line_term is not None:
         line_scores = {"line_term": line_term["scores"]} | {
             f"line_term_{k}": v for k, v in line_term.items()
             if k.startswith("other_line")
         }  # fmt: skip
-        write_scores(run_dir, rows, controls_named(line_scores))
+        write_scores(run_dir, rows[KEYS], controls_named(line_scores))
         # the model on the mean input, with the line term, and the line term on
         # the first other line's input
         with_mean = {"mean_input": result["controls"]["mean_input"]} | {

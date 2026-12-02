@@ -697,6 +697,29 @@ def paired_differences(
     return out
 
 
+def sl_metrics(
+    rows: pd.DataFrame,
+    score: np.ndarray,
+    top_k: int,
+    with_geneeffect: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """The benchmark's metrics of ``score``: per split, the mean over lines of each
+    line's normalized AUPRC, AUROC, and recall and NDCG in the top 10%. With
+    ``with_geneeffect`` (the lines with measured GeneEffect), also the second test
+    set, ``test_without_geneeffect``: the test lines outside it."""
+    frame = rows[[*LIST_KEYS, "label"]].assign(scorer="model", score=score)
+    lines = line_records(list_records(frame, top_k))
+
+    def mean(group: pd.DataFrame) -> dict[str, Any]:
+        return {"lines": len(group)} | {m: float(group[m].mean()) for m in METRICS}
+
+    out = {split: mean(group) for split, group in lines.groupby("split")}
+    if with_geneeffect is not None:
+        second = (lines["split"] == "test") & ~lines["model_id"].isin(with_geneeffect)
+        out["test_without_geneeffect"] = mean(lines[second])
+    return out
+
+
 def line_groups(split_table: pd.DataFrame, non_cancer: set[str]) -> dict[str, set[str]]:
     """The report's groups of lines: all, each GeneEffect group, cancer and
     non-cancer."""

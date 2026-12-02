@@ -17,7 +17,8 @@ import pytest
 import torch
 
 from src.experiments.sl import embedding
-from src.experiments.sl.benchmark_baselines import HEADLINE
+from src.experiments.sl.benchmark_baselines import HEADLINE, sl_metrics
+from src.experiments.sl.conditional import training_rows
 
 CONFIG = {
     "seed": 0,
@@ -162,12 +163,10 @@ def test_the_model_learns_geneeffect_and_ranks_held_out_pairs():
     assert not np.allclose(controls["other_line"], result["scores"])
     # the second test set: the test lines without measured GeneEffect
     measured = [m for m in data.lines if m not in ("test0", "test1")]
-    metrics = embedding.sl_metrics(data.rows, result["scores"], 20, measured)
+    metrics = sl_metrics(data.rows, result["scores"], 20, measured)
     assert {s: metrics[s]["lines"] for s in SIDES} == SIDES
     assert metrics["test_without_geneeffect"]["lines"] == 2
-    assert "test_without_geneeffect" not in embedding.sl_metrics(
-        data.rows, result["scores"], 20
-    )
+    assert "test_without_geneeffect" not in sl_metrics(data.rows, result["scores"], 20)
     # a random score has a recall in the top 10% near 0.1 and an AUROC near 0.5
     assert metrics["val"]["recall_top10"] > 0.3
     assert metrics["test"]["recall_top10"] > 0.3 and metrics["test"]["auroc"] > 0.7
@@ -422,7 +421,7 @@ def test_training_reads_only_training_rows_of_two_class_genetic_screens():
     rows.loc[one_class, "label"] = 0
     treated = rows["model_id"] == "train1"
     rows.loc[treated, "condition"] = "drug"
-    keep = embedding.training_rows(rows)
+    keep = training_rows(rows)
     assert set(rows.loc[keep, "split"]) == {"train"}
     assert not keep[one_class.to_numpy()].any() and not keep[treated.to_numpy()].any()
     data.rows = rows
@@ -506,7 +505,7 @@ def test_cross_line_without_an_example_is_refused():
     data.rows.loc[train, "label"] = (
         (data.rows.loc[train, "a"] + data.rows.loc[train, "b"]) % 5 == 0
     ).astype(int)
-    assert embedding.training_rows(data.rows).any()
+    assert training_rows(data.rows).any()
     embedding.pair_rows(data, LINE_CONFIG)  # no cross_line: no example needed
     with pytest.raises(ValueError, match="cross_line"):
         embedding.pair_rows(data, CROSS_CONFIG)
