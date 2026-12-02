@@ -1,5 +1,5 @@
-"""The learning-rate schedule shared by the joint and stage-one trainers, apart from
-``src.training.trainer`` (which imports accelerate) so ``.venv-pie`` can import it."""
+"""The learning-rate schedule of the stage-one trainer: linear warmup, then cosine to
+zero."""
 
 from collections.abc import Mapping
 import math

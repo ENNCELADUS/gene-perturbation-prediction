@@ -245,6 +245,8 @@ the single-cell correction's objective screen (§12). The loop follows the
 joint-training design (`docs/specs/2026-09-06-modular-joint-training-design.md`, removed; `git show e6852ac:<path>`), with
 response wiring, basal path and validation splits from the expression-space design and head, objectives,
 learning rates, schedule and selection from the revision design.
+The joint model's code is removed; read it with `git show c15f2c9:<path>` (`src/experiments/joint/`, `src/model/`,
+`src/training/trainer.py`).
 
 Validation runs once per completed epoch over the 27 validation lines, the only validation
 split, and, when the config names a linear model export (§12), once before the first update (epoch
@@ -571,6 +573,8 @@ Spearman and AUPR lift, for the joint model, readout and every control). `all` n
 `hpc/run.sh test CHECKPOINT` scores any checkpoint on it. (The `all` run's bar for opening test, a model beating the
 context ridge by at least +0.02 residual Pearson with an interval excluding 0 at each of three training seeds, gave way
 to §9.3's one config, one seed, test reported for every run.)
+The `all` and `test` commands are removed; read them with `git show c15f2c9:<path>` (`hpc/README.md`,
+`src/experiments/joint/all.py`, `src/experiments/joint/evaluate.py`).
 
 The readout objective and selection plan (`docs/specs/2026-09-10-readout-objective-and-selection-design.md`,
 removed; `git show e6852ac:<path>`) on the frozen backbone remains the follow-up for objective, selection and context
@@ -602,6 +606,7 @@ trainable STATE and with no STATE. A winner has the highest `val_selective_spear
 `best.pt`; when two settings differ by less than the 27-line paired bootstrap interval, the
 simpler is preferred (no STATE, then frozen, then trainable). Test numbers are reported for
 every run and never used to choose. The screens are model selection, not SL evidence.
+The `revision` command is removed; read it with `git show c15f2c9:src/experiments/joint/revision.py`.
 
 ## 10. Linear model
 

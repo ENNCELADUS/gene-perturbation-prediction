@@ -70,60 +70,6 @@ def test_restore_skips_fitting_and_external_esm2(tmp_path, monkeypatch):
         load_inputs(config, preprocessing=state)
 
 
-def test_dependency_batch_carries_gene_index_scale_and_selectivity(tmp_path):
-    import dataclasses
-
-    import torch
-
-    from src.data.datasets import DependencyDataset
-
-    opened = load_inputs(make_prepared_fixture(tmp_path))
-    scale = pd.Series([0.5, 2.0, 4.0], index=list(opened.genes))
-    inputs = dataclasses.replace(
-        opened, residual_scale=scale, selective_genes=frozenset({"G0"})
-    )
-    dataset = DependencyDataset(inputs, "train")
-    batch = dataset.collate(range(len(dataset)))
-    genes = batch.conditions.genes
-    gene_index = batch.conditions.gene_index
-    assert gene_index.dtype == torch.long
-    assert [inputs.genes[i] for i in gene_index.tolist()] == list(genes)
-    assert batch.residual_scale.dtype == torch.float32
-    assert batch.residual_scale.tolist() == [scale[gene] for gene in genes]
-    assert batch.selective.dtype == torch.bool
-    assert batch.selective.tolist() == [gene == "G0" for gene in genes]
-    moved = batch.to("meta")
-    for value in (
-        moved.conditions.gene_index,
-        moved.residual_scale,
-        moved.selective,
-        moved.residual,
-    ):
-        assert value.device.type == "meta"
-
-
-def test_rows_by_gene_partitions_rows_in_gene_order(tmp_path):
-    import dataclasses
-
-    from src.data.datasets import DependencyDataset
-
-    opened = load_inputs(make_prepared_fixture(tmp_path))
-    assert opened.genes == ("G1", "G0", "G2")
-    inputs = dataclasses.replace(
-        opened, labels=opened.labels.loc[opened.labels.gene_symbol != "G0"]
-    )
-    dataset = DependencyDataset(inputs, "train")
-    groups = dataset.rows_by_gene()
-    assert len(groups) == len(inputs.genes)
-    assert len(groups[1]) == 0
-    np.testing.assert_array_equal(
-        np.sort(np.concatenate(groups)), np.arange(len(dataset))
-    )
-    for gene, rows in zip(inputs.genes, groups, strict=True):
-        assert {dataset.genes[i] for i in rows} <= {gene}
-        assert len(rows) == sum(g == gene for g in dataset.genes)
-
-
 def _rewrite_tx1(config: dict, model_id: str, controls: np.ndarray) -> None:
     from src.data.prepared import read_prepared_line
 
@@ -156,7 +102,6 @@ def test_context_pca_fits_on_labelled_training_lines_only(tmp_path):
 
 def test_context_pca_restores_without_refitting(tmp_path, monkeypatch):
     import src.data.prepared as prepared
-    from src.data.datasets import DependencyDataset
 
     config = make_prepared_fixture(tmp_path)
     fitted = load_inputs(config)
@@ -168,11 +113,6 @@ def test_context_pca_restores_without_refitting(tmp_path, monkeypatch):
     monkeypatch.setattr(prepared, "fit_context_pca", forbidden)
     restored = load_inputs(config, preprocessing=state)
     assert _same_pca(fitted.context_pca, restored.context_pca)
-    for inputs in (fitted, restored):
-        assert DependencyDataset(inputs, "val").collate([0]).conditions.z_c.shape == (
-            1,
-            1,
-        )
     broken = {key: value for key, value in state.items() if key != "context_pca"}
     with pytest.raises(ValueError, match="context_pca"):
         load_inputs(config, preprocessing=broken)
