@@ -6,7 +6,8 @@
 # logistic-regression model as `conditional_buffer_seed0_auprc` (hpc/run.sh sl-conditional). The baselines keep their
 # scores: each keeps the selection rule of its own paper. Paired differences: each head arm against each simpler one;
 # each other variant against the linear head; each merge layer against the added token; the text against the
-# lineage; the scale against the add; the linear head against each baseline.
+# lineage; the scale against the add; the linear head against each baseline; the Qwen3 text arms against the linear
+# head and against the same arm with the present encoder.
 #   hpc/run.sh sl-baselines configs/sl/benchmark_auprc_selection.yaml --run-id benchmark_auprc_selection_seed0  (CPU)
 kind: sl_benchmark_baselines
 seed: 0
@@ -83,6 +84,10 @@ extra_scores:
   promoter_methylation_add: outputs/sl/embedding/promoter_methylation_add_seed0_auprc/scores/embedding.parquet
   protein_abundance_add: outputs/sl/embedding/protein_abundance_add_seed0_auprc/scores/embedding.parquet
   rppa_gate: outputs/sl/embedding/rppa_gate_seed0_auprc/scores/embedding.parquet
+  # the text-encoder study (SL protocol §24): the gene text, the line text or both from Qwen3-Embedding-8B
+  text_qwen3_gene: outputs/sl/embedding/text_qwen3_gene_seed0_auprc/scores/embedding.parquet
+  text_qwen3_line: outputs/sl/embedding/text_qwen3_line_seed0_auprc/scores/embedding.parquet
+  text_qwen3_gene_line: outputs/sl/embedding/text_qwen3_gene_line_seed0_auprc/scores/embedding.parquet
   # the earlier model of this project: logistic regression on predicted GeneEffect
   buffer_head: outputs/sl/conditional/conditional_buffer_seed0_auprc/scores/head.parquet
   # published baselines (configs/sl/benchmark_published.yaml, benchmark_slidr_own_line.yaml, benchmark_baselines.yaml)
@@ -238,6 +243,11 @@ paired_differences:
   - [head_linear, dekegel_paralog]
   - [head_linear, kebabci_paralog]
   - [head_linear, paris]
+  - [text_qwen3_gene, head_linear]
+  - [text_qwen3_line, head_linear]
+  - [text_qwen3_gene_line, head_linear]
+  - [text_qwen3_line, context_text_token]
+  - [text_qwen3_gene_line, text_qwen3_gene]
 scorer_means: {}
 cross_line_ordering: []
 # true: a held-out pair is seen when a bulk-RNA training line holds it too (SL protocol §22)

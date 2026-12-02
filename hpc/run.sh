@@ -15,7 +15,7 @@ Usage: hpc/run.sh all CONFIG [--run-id ID] [--gpus 0,1,2,3]
        hpc/run.sh pie-reproduce --run-id ID [--device cuda] [--steps fetch,download,evaluate,compare]   (PIE's released checkpoints, GPU)
        hpc/run.sh ladder-inputs CONFIG [--steps lines,cells,mean,summaries|tx1] [--shard I/N]   (stage-one inputs; tx1 on a GPU)
        hpc/run.sh pie-precompute CONFIG --steps rescore|pilot|basis|full|assemble [--shard I/N] [--device cuda]   (frozen-PIE deltas, GPU)
-       hpc/run.sh gene-sources proteins|afdb|esm|align ARGS   (the gene encoder's sources)
+       hpc/run.sh gene-sources proteins|afdb|esm|align|text ARGS   (the gene encoder's sources; text: texts in an open encoder's space)
        hpc/run.sh stage-one CONFIG [--run-id ID] [--fold K] [--device cuda]   (one stage-one run, 1 GPU)
        hpc/run.sh stage-one-queue --gpus 0,1,2,3 [--folds main,0,1,2,3,4] CONFIG...   (stage-one runs, one per listed GPU)
        hpc/run.sh stage-one-report CONFIG [--device cuda]   (a stage-one report over runs, 1 GPU)
@@ -159,6 +159,7 @@ case "$command" in
         export HF_HOME="$esm_hf_home" HF_HUB_OFFLINE=1
         exec "$esm_python" -m src.data.builders.embed_protein_sources --steps esmc,esm3 "$@" ;;
       align) exec "$python_bin" -m src.data.gene_sources "$@" ;;
+      text) exec "$python_bin" -m src.data.builders.embed_texts "$@" ;;
       *) usage >&2; exit 2 ;;
     esac ;;
   test) checkpoint=$1; shift; exec "$python_bin" -m src.experiments.joint.evaluate --checkpoint "$checkpoint" --split test "$@" ;;

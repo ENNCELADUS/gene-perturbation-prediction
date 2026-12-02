@@ -270,6 +270,17 @@ NAMES = {
                     ("head_film", "FiLM on the pair head"),
                 )
             ),
+            # the text-encoder study (SL protocol §24)
+            ("text_qwen3_gene", "linear head, gene text from Qwen3-Embedding-8B"),
+            (
+                "text_qwen3_line",
+                "with the Cellosaurus text from Qwen3-Embedding-8B as an added token",
+            ),
+            (
+                "text_qwen3_gene_line",
+                "gene text and Cellosaurus text (an added token) from "
+                "Qwen3-Embedding-8B",
+            ),
             *(
                 (f"{table}_gate", f"with the {name} as a gated sum")
                 for table, name in (
