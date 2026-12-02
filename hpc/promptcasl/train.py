@@ -200,11 +200,11 @@ def patch_pair_builder(data: Path, lineage_of: dict, fit_lines: list[str]) -> No
     """The official builder reads its tables from the repository's data/multi_omics,
     takes
     the lineage of the six paper lines from a fixed dict, and averages the pathway
-    activity over every line of a lineage. Point it at this benchmark's tables, give
-    each line its DepMap lineage and average over the fit lines."""
+    activity over every line of a lineage. Point it at this benchmark's tables and give
+    each line its own lineage mean (``prepare.fit_lineage_means``: the fit lines of its
+    DepMap lineage and the line itself)."""
     pp = prepare.vendored("src.pair_pathway")
     pp._DEFAULT_ARTIFACT_DIR = str(data / "multi_omics")
-    pp.LINEAGE.update(lineage_of)
     original = pp.PairPathwayEvidenceBuilder.__init__
 
     def init(self, *args, **kwargs):
@@ -212,6 +212,7 @@ def patch_pair_builder(data: Path, lineage_of: dict, fit_lines: list[str]) -> No
         self.lineage_mean = prepare.fit_lineage_means(
             self.activity, lineage_of, fit_lines
         )
+        self.cl2lineage = {}  # build_batch reads lineage_mean[cl2lineage.get(cl, cl)]
 
     pp.PairPathwayEvidenceBuilder.__init__ = init
 
@@ -338,6 +339,12 @@ def main() -> None:
     llm, agg, ctx_attn, predictor, *_, ckpt_args = main_loco.load_models_from_log(
         str(save), bert, scenario="LOCO", fold_idx=1, device=device, single_model=True
     )
+    # the official loader prints "LLM Encoder state dict keys do not match." and goes on
+    # with the encoder weights of the last epoch: load the best ones strictly here
+    best_ckpt = torch.load(
+        save / "model_LOCO.pt", map_location="cpu", weights_only=False
+    )
+    llm.load_state_dict(best_ckpt["llm_encoder"])
     encoder, _, _, fusion, builder = main_loco._load_pathway_encoder(
         str(save),
         ckpt_args,

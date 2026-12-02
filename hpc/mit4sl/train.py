@@ -20,6 +20,7 @@ scored held-out rows.
 """
 
 import argparse
+import importlib.util
 import json
 import pickle
 import sys
@@ -44,18 +45,20 @@ from util import Construct_loader, init_graph_data, set_seed
 # torch-scatter is built for the CPU only (no nvcc on the H20); PyG then uses torch's
 # own scatter on the GPU. torch-sparse (HGTLoader's sampler) still runs on the CPU.
 torch_geometric.typing.WITH_TORCH_SCATTER = False
-_HGTConv = official_model.HGTConv
 
+ROOT = Path(__file__).resolve().parents[2]
 
-def _hgt_conv(*args, group: str = "sum", **kwargs):
-    """The official HGTConv(..., group='sum'): PyG >= 2.3 dropped the argument and
-    always sums over edge types."""
-    if group != "sum":
-        raise ValueError(f"HGTConv group {group!r}")
-    return _HGTConv(*args, **kwargs)
-
-
-official_model.HGTConv = _hgt_conv
+# The released code ran on PyG 2.3.x: HGTConv with `group`, one softmax in each
+# relation, then the sum over relations. PyG 2.4+ uses one softmax over all relations,
+# so the layer of PyG 2.3.1 (third_party/pyg_hgt_conv) replaces it. It must be in
+# sys.modules: PyG's MessagePassing reads the globals of the module of its subclass.
+_spec = importlib.util.spec_from_file_location(
+    "pyg231_hgt_conv", ROOT / "third_party/pyg_hgt_conv/hgt_conv.py"
+)
+_hgt_conv = importlib.util.module_from_spec(_spec)
+sys.modules["pyg231_hgt_conv"] = _hgt_conv
+_spec.loader.exec_module(_hgt_conv)
+official_model.HGTConv = _hgt_conv.HGTConv
 
 
 def _cell_graph(self, x, edge_index, edge_attr):
@@ -92,7 +95,6 @@ def _cell_graphs(self, data, device):
 
 official_model.CellLineGraphEncoder.forward = _cell_graphs
 
-ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "hpc" / "common"))
 from sl_common import HELD_SIDES, benchmark_rows, write_line_scores  # noqa: E402
 

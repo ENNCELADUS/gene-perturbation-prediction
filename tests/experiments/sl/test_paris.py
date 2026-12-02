@@ -56,6 +56,25 @@ def test_a_gene_never_predicts_itself_and_nan_lines_are_dropped(mode):
     assert {"f0", "f1"} <= set(pairs["feature_gene"])
 
 
+def test_every_tree_of_a_forest_sees_the_same_shadow_copy(monkeypatch):
+    from sklearn.tree import DecisionTreeRegressor
+
+    _, expression = world(n=30, p=6)
+    seen = []
+    fit = DecisionTreeRegressor.fit
+
+    def record(self, x, y, sample_weight=None):
+        seen.append(x[:, 6:].copy())
+        return fit(self, x, y, sample_weight=sample_weight)
+
+    monkeypatch.setattr(DecisionTreeRegressor, "fit", record)
+    x = expression.to_numpy()
+    paris_module.corrected_impurity(x, x[:, 0], np.random.default_rng(0))
+    assert len(seen) == paris_module.TREES
+    assert all(np.array_equal(s, seen[0]) for s in seen)
+    assert not np.array_equal(seen[0], x)
+
+
 def test_janitza_keeps_importances_above_the_mirrored_negatives():
     selected = janitza_selected(np.array([-0.2, -0.1, 0.0, 0.1, 0.3]))
     assert selected.tolist() == [False, False, False, False, True]

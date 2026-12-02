@@ -4,25 +4,31 @@ on the multi-study SL benchmark: the inputs, built with the official functions.
 Decisions (read from the official code on 2026-11-26):
 
 - Prompt version v2 (``src/data_prepare.py``). v1, the paper default, writes no prompt
-for
-  a gene whose copy number or mutation is missing ("No description for <gene>"); v2 and
-  v3
-  write one (a missing copy number reads "no copy-number alteration", a missing mutation
-  "wild-type"). v3 adds NCBI gene summaries, a file that is not released. So v2, the
-  closest released mode that handles the 21 labelled lines without copy number.
+  for a gene whose copy number or mutation is missing ("No description for <gene>").
+  v3 adds NCBI gene summaries, a file that is not released. So v2, the closest released
+  mode.
+- Copy number: a difference from the official v2. The official v2 writes no prompt for
+  a gene without a copy-number value (``src/data_prepare.py:220-221``). Here that gene
+  gets a prompt that reads "no copy-number alteration". The official rule would remove
+  the omics text of each gene of the 21 labelled lines without copy number.
 - Omics mode ``pair_pathway_evidence`` with the official defaults of ``main_loco.py``
   (the README command needs ``--omics_encoder 0`` too: its default 1 is refused with an
   omics mode). The three line tables are written in the official file format under
   ``<out>/ccle`` (GE.csv, CNGene.csv, MU.csv; no name2ens.json: the official prompt step
   needs Ensembl IDs only to look up mutations, which come from DepMap here by symbol).
   GE.csv is DepMap's log2(TPM + 1), or log2(CPM + 1) of the summed raw UMI of the line's
-  cells for the lines the table lacks; CNGene.csv is the relative copy number
-  (2^x - 1 of DepMap's log2 value; a missing line keeps NaN); MU.csv lists the genes of
-  the damaging and hotspot mutation matrices (the matrices of hpc/mvgcn_isl).
-- The official pathway step z-scores each gene over every line of GE.csv and averages
-the
-  pathway activity over the lines of one lineage. Here both statistics come from the fit
-  lines only (``fit_only_zscore``, ``fit_lineage_means``).
+  cells for the lines the table lacks (CPM over the DepMap protein-coding genes only,
+  the gene set of TPM); CNGene.csv is the relative copy number (2^x - 1 of DepMap's
+  log2 value; a missing line keeps NaN); MU.csv has one row for each (line, gene) with
+  a record in DepMap 24Q4's long mutation table, as the official table. The gene is the
+  26Q1 symbol of the record's Entrez ID; a record without a match is dropped. A line
+  without a record has every gene wild-type.
+- The official pathway step z-scores each gene over every line of GE.csv. Here the gene
+  mean and SD come from the DepMap expression of every line of the SL split's training
+  sides, with an SL label or not (``zscore_reference``); no validation, test or
+  excluded line enters. The official lineage mean of the pathway activity takes every
+  line of the lineage, the line itself included. Here it takes the fit lines of the
+  lineage and the line itself; no other held-out line enters (``fit_lineage_means``).
 - The mean-input control is a line ``MEAN_INPUT``: the fit lines' mean expression and
   copy number, no mutation, a description without line name and disease.
 - PrimeKG: the MiT4SL copy (data/mit4sl/official, no Harvard Dataverse on the H20), its
@@ -54,14 +60,17 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[2]
 VENDORED = ROOT / "third_party" / "promptcasl"
 sys.path.insert(0, str(ROOT / "hpc" / "common"))
+sys.path.insert(0, str(ROOT / "hpc" / "paralog"))
 
 import sl_common  # noqa: E402
+from dekegel_scores import entrez_symbols  # noqa: E402
 
 MEAN_INPUT = "MEAN_INPUT"
 DEPMAP = ROOT / "data/sl_dependency_v0/raw/depmap"
 OFFICIAL = ROOT / "data/promptcasl/official"
 KG_DATA = ROOT / "data/mit4sl/official/MultiOmics_feature/kg_data"
 UMI = ROOT / "data/sl_dependency_v0/processed/basal_raw_umi"
+MUTATIONS = ROOT / "data/sl_baselines/depmap24q4/OmicsSomaticMutations.csv"
 PROMPT_VERSION = "v2"
 NEIGHBOR_COUNT = 100  # min_kg_neighbors of src/preprocess_datasets.py
 
@@ -81,11 +90,30 @@ def verbalizer():
 # --- omics tables ----------------------------------------------------------------
 
 
-def pseudo_bulk(counts, genes) -> pd.Series:
-    """log2(CPM + 1) of the summed raw UMI of a line's cells (cells x genes), on the
-    scale of DepMap's log2(TPM + 1)."""
-    total = np.asarray(counts.sum(axis=0)).ravel().astype(float)
-    return pd.Series(np.log2(total / total.sum() * 1e6 + 1), index=list(genes))
+def pseudo_bulk(counts, symbols, genes) -> pd.Series:
+    """log2(CPM + 1) of the summed raw UMI of a line's cells (cells x ``symbols``), on
+    the scale of DepMap's log2(TPM + 1): only the columns of ``genes`` (DepMap's
+    protein-coding genes) enter, so the CPM sums to one million over the gene set of
+    TPM. A repeated symbol keeps its first column; a gene the cells lack is NaN."""
+    symbols = pd.Index(symbols)
+    keep = np.asarray(symbols.isin(genes) & ~symbols.duplicated())
+    total = np.asarray(counts[:, keep].sum(axis=0)).ravel().astype(float)
+    cpm = pd.Series(total / total.sum() * 1e6, index=symbols[keep])
+    return np.log2(cpm + 1).reindex(genes)
+
+
+def mutation_records(table: pd.DataFrame, symbols: dict[str, str]) -> pd.DataFrame:
+    """MU.csv of the official loader (``pathway_utils.load_ccle_mu``): one row for each
+    (ModelID, HugoSymbol) with any record in the long DepMap mutation ``table``. The
+    symbol is the ``symbols`` name (DepMap 26Q1) of the record's ``EntrezGeneID``, so a
+    gene whose symbol changed still matches the other tables; a record without a match
+    is dropped."""
+    # the column holds floats (7157.0) and NaN; NaN becomes "<NA>" and has no match
+    entrez = pd.to_numeric(table["EntrezGeneID"]).astype("Int64").astype(str)
+    out = pd.DataFrame(
+        {"ModelID": table["ModelID"].astype(str), "HugoSymbol": entrez.map(symbols)}
+    )
+    return out.dropna().drop_duplicates().reset_index(drop=True)
 
 
 def omics_tables(
@@ -95,9 +123,9 @@ def omics_tables(
 ) -> dict[str, pd.DataFrame]:
     """The official GE.csv, CNGene.csv and MU.csv for ``lines``: ``tables`` holds the
     DepMap ``expression`` (log2 TPM + 1), ``copy_number`` (log2 relative + 1) and
-    ``mutation`` (lines x genes, > 0 when mutated) and the ``pseudo_bulk`` of the lines
-    without expression. A value that a table lacks stays NaN. With ``fit_lines``, the
-    line ``MEAN_INPUT`` is their mean expression and copy number (no mutation)."""
+    ``mutation`` (``mutation_records``) and the ``pseudo_bulk`` of the lines without
+    expression. A value that a table lacks stays NaN. With ``fit_lines``, the line
+    ``MEAN_INPUT`` is their mean expression and copy number (no mutation)."""
     ge = tables["expression"].reindex(lines)
     for line in ge.index[ge.isna().all(axis=1)]:
         if line in tables["pseudo_bulk"].index:
@@ -106,11 +134,8 @@ def omics_tables(
     if fit_lines is not None:
         ge.loc[MEAN_INPUT] = ge.loc[ge.index.intersection(fit_lines)].mean()
         cn.loc[MEAN_INPUT] = cn.loc[cn.index.intersection(fit_lines)].mean()
-    mutation = tables["mutation"].reindex(index=lines)
-    row, column = np.nonzero(mutation.to_numpy() > 0)  # NaN (no call) is not > 0
-    mutated = pd.DataFrame(
-        {"ModelID": mutation.index[row], "HugoSymbol": mutation.columns[column]}
-    )
+    mutation = tables["mutation"]
+    mutated = mutation[mutation["ModelID"].isin(lines)].reset_index(drop=True)
     return {"GE": ge, "CNGene": cn, "MU": mutated}
 
 
@@ -121,10 +146,7 @@ def read_pseudo_bulk(line: str, genes) -> pd.Series | None:
     if not path.exists():
         return None
     adata = anndata.read_h5ad(path)
-    symbols = adata.var["gene_symbol"].astype(str).str.upper()
-    keep = ~symbols.duplicated().to_numpy()
-    series = pseudo_bulk(adata.X[:, keep], symbols[keep])
-    return series.reindex(genes)
+    return pseudo_bulk(adata.X, adata.var["gene_symbol"].astype(str).str.upper(), genes)
 
 
 # --- prompts -----------------------------------------------------------------------
@@ -203,28 +225,39 @@ def fit_samples(rows: pd.DataFrame, sides, rng: np.random.Generator) -> pd.DataF
 # --- statistics of the fit lines ---------------------------------------------------
 
 
-def fit_only_zscore(ge: pd.DataFrame, fit_lines):
-    """``pathway_utils.zscore_ge`` with the gene mean and standard deviation of the fit
-    lines only (the official one reads every line of GE.csv, the held-out ones too)."""
-    fit = ge.loc[ge.index.intersection(fit_lines)]
-    mean, std = fit.mean(axis=0), fit.std(axis=0).replace(0, np.nan)
+def zscore_reference(expression: pd.DataFrame, reference_lines) -> pd.DataFrame:
+    """Rows ``mean`` and ``std``: the gene mean and standard deviation of DepMap
+    ``expression`` over the ``reference_lines`` that it has (the lines of the SL
+    split's training sides, with an SL label or not)."""
+    reference = expression.loc[expression.index.intersection(reference_lines)]
+    return pd.DataFrame(
+        {"mean": reference.mean(axis=0), "std": reference.std(axis=0)}
+    ).T
+
+
+def fit_only_zscore(stats: pd.DataFrame):
+    """``pathway_utils.zscore_ge`` with the gene mean and standard deviation of
+    ``stats`` (``zscore_reference``); the official one reads every line of GE.csv, the
+    held-out ones too."""
+    mean, std = stats.loc["mean"], stats.loc["std"].replace(0, np.nan)
     return lambda frame: ((frame - mean) / std).fillna(0.0)
 
 
 def fit_lineage_means(activity: dict, lineage_of: dict, fit_lines) -> dict:
-    """The lineage mean of the pathway expression (column 0 of the activity), over the
-    fit lines of the lineage; a lineage without a fit line takes the mean of all of
-    them."""
+    """For each line of ``activity``, the lineage mean of the pathway expression
+    (column 0): the mean over the fit lines of its lineage and the line itself. The
+    official mean takes every line of the lineage, the line included; here a held-out
+    line adds only itself. A line whose lineage has no other fit line reads its own
+    value (feature 23 is 0, as for a line alone in its lineage in the official code).
+    The lineage ``all`` of ``MEAN_INPUT`` holds every fit line."""
     fit = [line for line in fit_lines if line in activity]
-    everything = np.mean([activity[c][:, 0] for c in fit], axis=0).astype(np.float32)
     out = {}
-    for lineage in set(lineage_of.values()):
-        members = [c for c in fit if lineage_of.get(c) == lineage]
-        out[lineage] = (
-            np.mean([activity[c][:, 0] for c in members], axis=0).astype(np.float32)
-            if members and lineage != "all"
-            else everything
-        )
+    for line in activity:
+        lineage = lineage_of[line]
+        members = {c for c in fit if lineage == "all" or lineage_of[c] == lineage}
+        out[line] = np.mean(
+            [activity[c][:, 0] for c in sorted(members | {line})], axis=0
+        ).astype(np.float32)
     return out
 
 
@@ -296,14 +329,6 @@ def neighbor_ids(adj: dict, a: int, b: int, min_len: int = NEIGHBOR_COUNT):
 # --- steps -------------------------------------------------------------------------
 
 
-def upper_pairs(rows: pd.DataFrame) -> pd.DataFrame:
-    """The pair columns in upper case, sorted: DepMap, PrimeKG and the Reactome sets
-    are matched by upper-case symbol (852 benchmark genes are not, as ``C1orf112``).
-    ``gene_a`` and ``gene_b`` keep the stored spelling and orientation."""
-    a, b = rows["gene_a"].str.upper(), rows["gene_b"].str.upper()
-    return rows.assign(gene_1=np.minimum(a, b), gene_2=np.maximum(a, b))
-
-
 def smoke_lines(rows: pd.DataFrame, with_copy_number: set, n: int) -> list[str]:
     """``n`` lines for a short run: about two thirds fit lines, the rest held out, the
     smallest ones with at least 20 SL pairs, and at least one without copy number."""
@@ -327,7 +352,9 @@ def smoke_lines(rows: pd.DataFrame, with_copy_number: set, n: int) -> list[str]:
     return fit + held
 
 
-def build_omics(out: Path, rows: pd.DataFrame, lines: list[str]) -> dict:
+def build_omics(
+    out: Path, rows: pd.DataFrame, lines: list[str], reference_lines: list[str]
+) -> dict:
     spec = importlib.util.spec_from_file_location(
         "depmap_tables", ROOT / "src/data/depmap.py"
     )
@@ -337,13 +364,15 @@ def build_omics(out: Path, rows: pd.DataFrame, lines: list[str]) -> dict:
         DEPMAP / "OmicsExpressionTPMLogp1HumanProteinCodingGenes.csv"
     )
     copy_number = depmap.read_copy_number(DEPMAP / "PortalOmicsCNGeneLog2.csv")
-    mutation = pd.concat(
-        [
-            depmap.read_depmap_matrix(DEPMAP / f"OmicsSomaticMutationsMatrix{kind}.csv")
-            for kind in ("Damaging", "Hotspot")
-        ]
+    long_mutations = pd.read_csv(
+        MUTATIONS, usecols=["ModelID", "EntrezGeneID"], low_memory=False
     )
-    mutation = mutation.groupby(level=0).max()
+    mutation = mutation_records(
+        long_mutations,
+        entrez_symbols(DEPMAP / "OmicsExpressionTPMLogp1HumanProteinCodingGenes.csv"),
+    )
+    if mutation.empty:  # a header without "SYMBOL (Entrez)" columns maps nothing
+        raise ValueError(f"{MUTATIONS}: no record maps to a DepMap expression gene")
     absent = [m for m in lines if m not in expression.index]
     pseudo = {m: read_pseudo_bulk(m, expression.columns) for m in absent}
     pseudo = pd.DataFrame({m: s for m, s in pseudo.items() if s is not None}).T
@@ -360,6 +389,8 @@ def build_omics(out: Path, rows: pd.DataFrame, lines: list[str]) -> dict:
     built["GE"].to_csv(out / "ccle" / "GE.csv")
     built["CNGene"].to_csv(out / "ccle" / "CNGene.csv")
     built["MU"].to_csv(out / "ccle" / "MU.csv", index=False)
+    reference = zscore_reference(expression, reference_lines)
+    reference.to_csv(out / "ccle" / "GE_zscore_reference.csv")
     model = pd.read_csv(DEPMAP / "Model.csv").set_index("ModelID")
     info = {}
     for line in lines:
@@ -412,14 +443,19 @@ def build_omics(out: Path, rows: pd.DataFrame, lines: list[str]) -> dict:
         "lines_without_expression": [m for m in lines if not info[m]["expression"]],
         "lines_with_pseudo_bulk": sorted(pseudo.index),
         "lines_without_copy_number": [m for m in lines if not info[m]["copy_number"]],
+        "zscore_reference_lines": len(expression.index.intersection(reference_lines)),
+        "mutation_records": len(long_mutations),
+        "mutated_line_genes": len(mutation),
+        "lines_without_a_mutation_record": sorted(
+            set(lines) - set(mutation["ModelID"])
+        ),
     }
 
 
-def build_reactome(
-    out: Path, lines: list[str], fit_lines: list[str], device: int
-) -> dict:
+def build_reactome(out: Path, lines: list[str], device: int) -> dict:
     """The official ``scripts/build_reactome_pair_evidence.main`` on this benchmark's
-    lines: the paths and the line list are set, the z-score takes the fit lines."""
+    lines: the paths and the line list are set, the z-score takes the gene mean and SD
+    of ``build_omics``'s reference lines."""
     info = json.loads((out / "lines.json").read_text())
     names = [m for m in lines if info[m]["expression"]] + [MEAN_INPUT]
     gmt = out / "multi_omics" / "c2.cp.v7.5.1.symbols.upper.gmt"
@@ -431,12 +467,12 @@ def build_reactome(
     )
     pu = vendored("src.pathway_utils")
     script = vendored("scripts.build_reactome_pair_evidence")
-    ge = pd.read_csv(out / "ccle" / "GE.csv", index_col=0)
+    stats = pd.read_csv(out / "ccle" / "GE_zscore_reference.csv", index_col=0)
     pu._CCLE_GE = str(out / "ccle" / "GE.csv")
     pu._CCLE_CNV = str(out / "ccle" / "CNGene.csv")
     pu._CCLE_MU = str(out / "ccle" / "MU.csv")
     pu._GMT_C2CP = str(gmt)
-    pu.zscore_ge = fit_only_zscore(ge, fit_lines)
+    pu.zscore_ge = fit_only_zscore(stats)
     script.CELL_LINE_ACH = {m: m for m in names}
     script.MULTI_OMICS_DIR = str(out / "multi_omics")
     (out / "multi_omics").mkdir(parents=True, exist_ok=True)
@@ -527,7 +563,7 @@ def main() -> None:
     os.environ.setdefault("PROMPTCASL_BIOMEDBERT", str(OFFICIAL / "biomedbert"))
     out = cli.out
     out.mkdir(parents=True, exist_ok=True)
-    rows = upper_pairs(sl_common.benchmark_rows(cli.labels, cli.split))
+    rows = sl_common.upper_pairs(sl_common.benchmark_rows(cli.labels, cli.split))
     if cli.lines:
         copy_number = set(
             pd.read_csv(DEPMAP / "PortalOmicsCNGeneLog2.csv", usecols=[0]).iloc[:, 0]
@@ -538,8 +574,11 @@ def main() -> None:
         rows.loc[rows["side"].isin(sl_common.FIT_SIDES), "model_id"].unique()
     )
     summary = {"lines_total": len(lines), "fit_lines": len(fit_lines)}
-    summary |= build_omics(out, rows, lines)
-    summary["reactome"] = build_reactome(out, lines, fit_lines, cli.device)
+    # the z-score reference: every line of the split's training sides, labelled or not
+    side = json.loads(cli.split.read_text())
+    reference_lines = [m for s in sl_common.FIT_SIDES for m in side[s]]
+    summary |= build_omics(out, rows, lines, reference_lines)
+    summary["reactome"] = build_reactome(out, lines, cli.device)
     summary |= build_kg(out, rows, cli.device, cli.conve_epochs)
     rng = np.random.default_rng(0)
     fit = fit_samples(rows, sl_common.FIT_SIDES, rng)

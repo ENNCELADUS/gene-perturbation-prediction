@@ -64,11 +64,38 @@ def test_line_graph_keeps_edges_between_expressed_genes():
 
 
 def test_graph_edges_drop_benchmark_pairs_and_index_genes():
-    edges = pd.DataFrame({"gene1": ["a", "b", "c"], "gene2": ["b", "a", "d"]})
+    # the official loader gives each record and its reverse
+    edges = pd.DataFrame({"gene1": ["a", "c", "b", "d"], "gene2": ["b", "d", "a", "c"]})
     rows = pd.DataFrame({"gene_1": ["A"], "gene_2": ["B"]})
     index = {"A": 0, "B": 1, "C": 2, "D": 3}
-    out = prepare.graph_edges(edges, rows, index)
-    assert out.tolist() == [[2, 3], [3, 2]]  # symmetric, upper-case, pair edge gone
+    out = prepare.graph_edges("co-exp", edges, rows, index)
+    assert out.tolist() == [[2, 3], [3, 2]]  # upper-case, pair edge gone
+
+
+def test_a_mixed_case_pair_gene_is_its_upper_case_node_and_its_edge_goes():
+    rows = prepare.sl_common.upper_pairs(
+        pd.DataFrame({"gene_a": ["TP53"], "gene_b": ["C1orf112"]})
+    )
+    assert rows[["gene_1", "gene_2"]].values.tolist() == [["C1ORF112", "TP53"]]
+    assert rows[["gene_a", "gene_b"]].values.tolist() == [["TP53", "C1orf112"]]
+    index = {"C1ORF112": 0, "TP53": 1, "X": 2}  # the graph genes, upper case
+    edges = pd.DataFrame(
+        {"gene1": ["C1orf112", "TP53", "TP53", "X"],
+         "gene2": ["TP53", "C1orf112", "X", "TP53"]}
+    )  # fmt: skip
+    out = prepare.graph_edges("PPI-physical", edges, rows, index)
+    assert out.tolist() == [[1, 2], [2, 1]]  # the pair edge is removed in both orders
+
+
+def test_only_ppi_genetic_removes_repeated_edges():
+    # one interaction in two BioGRID records, each with its reverse
+    edges = pd.DataFrame({"gene1": ["A", "A", "B", "B"], "gene2": ["B", "B", "A", "A"]})
+    rows = pd.DataFrame({"gene_1": ["C"], "gene_2": ["D"]})
+    index = {"A": 0, "B": 1}
+    genetic = prepare.graph_edges("PPI-genetic", edges, rows, index)
+    assert genetic.tolist() == [[0, 1], [1, 0]]
+    for name in ("PPI-physical", "co-exp", "co-ess"):
+        assert prepare.graph_edges(name, edges, rows, index).shape == (2, 4)
 
 
 SPLIT = {

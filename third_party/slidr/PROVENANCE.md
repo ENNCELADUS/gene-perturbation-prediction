@@ -8,8 +8,9 @@ The Python port is `src/experiments/sl/slidr.py` (`configs/sl/slidr.yaml`). It r
 each line's viabilities ranked over all genes, the partner's ranks summed over the mutated lines and divided by the gene
 count, `IH_CDF` of that sum; the same test on the wild-type lines, two-sided) and `prepareDataObjects` with `CN_Thr = 1`
 (a driver is altered by a mutation or by 0 copies; lines with no alteration drop out; drivers need `min_Nmut = 2`
-mutated and wild-type lines; missing viabilities take the gene's mean over the lines). The tests are deterministic, so
-the port has no RNG deviation.
+mutated and wild-type lines; missing viabilities take the gene's mean over the lines, and a gene with no value in any
+line ranks last in each line, as R's `rank` puts NA last). The tests are deterministic, so the port has no RNG
+deviation.
 
 Deviations from R:
 
@@ -18,8 +19,9 @@ Deviations from R:
 - One data object per lineage (DepMap's OncotreeLineage; the SL split table's lineage for its lines), not per primary
   site with subtype filters: the training-side lines of the SL split (train and bulk_labelled) in the held-out line's
   lineage, at least `minNrcelllines = 5`. A pan-cancer run (2026-11-12) lost 97% of its tests to the two-sided wild-type
-  filter on ~1,100 lines. Drivers are the genes of the held-out pairs, not MutSig drivers; both genes of a pair are
-  tested as the driver.
+  filter on ~1,100 lines. The candidate drivers are every gene of the GeneEffect table, not MutSig drivers and not the
+  genes of the held-out pairs (2026-12-02), so the queried pairs do not change which lines a test reads; both genes of a
+  pair are tested as the driver.
 - No essential-gene filter (`essential_genes = NULL`, the default of `prepareDataObjects`).
 - Inputs are DepMap 26Q1: viabilities `CRISPRGeneEffect.csv`; mutations `OmicsSomaticMutationsMatrixDamaging.csv`
   and `OmicsSomaticMutationsMatrixHotspot.csv` (count > 0); copy number `PortalOmicsCNGeneLog2.csv`, read as

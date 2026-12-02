@@ -48,6 +48,14 @@ def benchmark_rows(labels: Path, split: Path) -> pd.DataFrame:
     )
 
 
+def upper_pairs(rows: pd.DataFrame) -> pd.DataFrame:
+    """The pair columns in upper case, sorted: DepMap, the graphs and the gene sets
+    are matched by upper-case symbol (852 benchmark genes are not, as ``C1orf112``).
+    ``gene_a`` and ``gene_b`` keep the stored spelling and orientation."""
+    a, b = rows["gene_a"].str.upper(), rows["gene_b"].str.upper()
+    return rows.assign(gene_1=np.minimum(a, b), gene_2=np.maximum(a, b))
+
+
 def pair_labels(rows: pd.DataFrame, sides: tuple[str, ...]) -> pd.DataFrame:
     """One row for each pair of the sides' genetic rows: SL when at least half of its
     rows are SL."""

@@ -8,13 +8,16 @@ preprocessing.py), and also without every edge between the two genes of a benchm
 gene of the same symbol; a symbol with more than one gene entity takes the one with the
 most edges. The model, its neighbour sampling and its settings are the official ones. It
 trains on the genetic pairs of the fit lines (the training lines and the labelled
-bulk-only lines): one sample per ordered pair, SL when at least half of its rows are
-SL, and as many tested non-SL pairs as SL pairs (the official
-data are SynLethDB SL pairs and as many random pairs). The epoch is the one with the
-best AUROC on the validation lines' pairs (the official rule, read on our validation
-lines), with the official early stop on the training loss. Output: one score per
-(gene_a, gene_b) of the validation, test and (in sample) training lines; a pair with a
-gene outside the graph gets the median score of the covered held-out rows, so it ties.
+bulk-only lines): one sample per stored order of a pair, with one label for the
+unordered pair (SL when at least half of its rows in either order are SL), and as many
+tested non-SL pairs as SL pairs (the official data are SynLethDB SL pairs and as many
+random pairs). The epoch is the one with the best mean AUROC over the complete batches
+of the validation lines' SL pairs and as many of their non-SL pairs, shuffled once (the
+official ``ctr_eval`` rule on a balanced fold, read on our validation lines), with the
+official early stop on the training loss. Output: one
+score per (gene_a, gene_b) of the validation, test and (in sample) training lines; a
+pair with a gene outside the graph gets the median score of the covered held-out rows,
+so it ties.
 
     PYTHONPATH=third_party/kg4sl/src .venv-kg4sl/bin/python hpc/kg4sl/train.py \
         --out outputs/sl/kg4sl/seed0
@@ -28,16 +31,11 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import tensorflow.compat.v1 as tf
 from sklearn.metrics import roc_auc_score
-
-from data_loader import construct_adj, construct_kg2dict
-from model import KG4SL
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 import sl_common  # noqa: E402
 
-tf.disable_v2_behavior()
 #: Relations the official preprocessing removes: SL, SR and non-SL.
 LABEL_RELATIONS = {"SL_GsG", "SR_GsrG", "NONSL_GnsG"}
 
@@ -100,7 +98,44 @@ def score(sess, model, args, pairs: np.ndarray) -> np.ndarray:
     return np.concatenate(out)[:n]
 
 
+def labelled_pairs(rows: pd.DataFrame, sides: tuple[str, ...]) -> np.ndarray:
+    """(entity a, entity b, label) of each covered pair in its stored order, sorted:
+    the model's score depends on the order. The label is one for the unordered pair:
+    SL when at least half of its rows in both orders are SL."""
+    chosen = rows[
+        rows["side"].isin(sides) & (rows["condition"] == "genetic") & rows["covered"]
+    ]
+    low = np.minimum(chosen["ia"], chosen["ib"])
+    high = np.maximum(chosen["ia"], chosen["ib"])
+    rate = chosen.groupby([low, high])["label"].transform("mean")
+    pairs = chosen.assign(label=(rate >= 0.5).astype(int))
+    pairs = pairs.drop_duplicates(["ia", "ib"]).sort_values(["ia", "ib"])
+    return pairs[["ia", "ib", "label"]].to_numpy(np.int64)
+
+
+def mean_batch_auroc(labels: np.ndarray, scores: np.ndarray, batch_size: int) -> float:
+    """The official ``ctr_eval``: the mean AUROC over the complete batches; the last
+    incomplete batch is ignored."""
+    starts = range(0, len(labels) - batch_size + 1, batch_size)
+    if not starts:
+        raise ValueError(
+            f"{len(labels)} validation pairs make no batch of {batch_size}"
+        )
+    aurocs = []
+    for k, i in enumerate(starts):
+        batch = labels[i : i + batch_size]
+        if np.unique(batch).size < 2:
+            raise ValueError(f"validation batch {k} has one class: no AUROC")
+        aurocs.append(roc_auc_score(batch, scores[i : i + batch_size]))
+    return float(np.mean(aurocs))
+
+
 def main() -> None:
+    import tensorflow.compat.v1 as tf
+    from data_loader import construct_adj, construct_kg2dict
+    from model import KG4SL
+
+    tf.disable_v2_behavior()
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
         "--labels",
@@ -153,26 +188,17 @@ def main() -> None:
     rows["ib"] = entities.get_indexer(rows["b"].fillna(-1).astype(np.int64))
     rows["covered"] = (rows["ia"] >= 0) & (rows["ib"] >= 0)
 
-    def labelled_pairs(sides: tuple[str, ...]) -> np.ndarray:
-        """(entity a, entity b, label) of each covered pair in its stored order: the
-        model's score depends on the order."""
-        chosen = rows[
-            rows["side"].isin(sides)
-            & (rows["condition"] == "genetic")
-            & rows["covered"]
-        ]
-        rate = chosen.groupby(["ia", "ib"])["label"].mean()
-        return np.stack(
-            [
-                rate.index.get_level_values(0),
-                rate.index.get_level_values(1),
-                (rate.to_numpy() >= 0.5).astype(int),
-            ],
-            axis=1,
-        ).astype(np.int64)
-
-    train = labelled_pairs(sl_common.FIT_SIDES)
-    val = labelled_pairs(("val",))
+    train = labelled_pairs(rows, sl_common.FIT_SIDES)
+    val = labelled_pairs(rows, ("val",))
+    # the official validation fold is balanced and in random order; ours is sorted and
+    # about 1% SL, so a batch of it can have one class. Its own generator keeps the
+    # global stream of the training draw as it was.
+    rng = np.random.default_rng(cli.seed)
+    val_sl, val_non_sl = val[val[:, 2] == 1], val[val[:, 2] == 0]
+    val = np.concatenate(
+        [val_sl, val_non_sl[rng.choice(len(val_non_sl), len(val_sl), replace=False)]]
+    )
+    val = val[rng.permutation(len(val))]
     # official ratio, one non-SL pair per SL pair; with all tested pairs (1% SL) the
     # official L2 shrinks every embedding and the score is one constant
     positive, negative = train[train[:, 2] == 1], train[train[:, 2] == 0]
@@ -185,7 +211,7 @@ def main() -> None:
     held_pairs = held_covered[["ia", "ib"]].to_numpy(np.int64)
 
     model = KG4SL(args, len(entities), len(relations), adj_entity, adj_relation)
-    curve, best = [], {"val_auroc": -1.0}
+    curve, best = [], {"val_mean_batch_auroc": -1.0}
     threads = tf.ConfigProto(
         intra_op_parallelism_threads=32, inter_op_parallelism_threads=4
     )
@@ -207,22 +233,22 @@ def main() -> None:
                 )
                 losses.append(loss)
             loss = float(np.mean(losses))
-            val_auroc = float(
-                roc_auc_score(val[:, 2], score(sess, model, args, val[:, :2]))
+            val_auroc = mean_batch_auroc(
+                val[:, 2], score(sess, model, args, val[:, :2]), args.batch_size
             )
             curve.append(
                 {
                     "epoch": epoch,
                     "loss": loss,
-                    "val_auroc": val_auroc,
+                    "val_mean_batch_auroc": val_auroc,
                     "seconds": time.time() - start,
                 }
             )
             print(json.dumps(curve[-1]), flush=True)
-            if val_auroc > best["val_auroc"]:
+            if val_auroc > best["val_mean_batch_auroc"]:
                 best = {
                     "epoch": epoch,
-                    "val_auroc": val_auroc,
+                    "val_mean_batch_auroc": val_auroc,
                     "scores": score(sess, model, args, held_pairs),
                 }
             if loss < best_loss:
@@ -239,7 +265,7 @@ def main() -> None:
     report = {
         **sl_common.write_pair_scores(cli.out, rows, scores, oriented=True),
         "best_epoch": best["epoch"],
-        "best_val_auroc": best["val_auroc"],
+        "best_val_mean_batch_auroc": best["val_mean_batch_auroc"],
         "curve": curve,
         "entities": len(entities),
         "relations": len(relations),

@@ -527,9 +527,10 @@ PYTHONPATH=third_party/kg4sl/src .venv-kg4sl/bin/python hpc/kg4sl/train.py --out
 
 `train.py` uses the official SynLethKG without its SL, non-SL and SR edges and without every edge between the two
 genes of a benchmark pair. It trains the official model with the official settings on the training lines' genetic
-pairs (SL when half or more of the pair's rows are SL), with one tested non-SL pair for each SL pair (the official
-ratio; with all tested pairs, which are 1% SL, the score became one constant). It keeps the epoch with the best
-validation AUROC. A pair with a gene outside the graph (5% of the held-out rows) gets the median score of the covered
+pairs (one label for the unordered pair: SL when half or more of its rows in either gene order are SL), with one
+tested non-SL pair for each SL pair (the official ratio; with all tested pairs, which are 1% SL, the score became one
+constant). It keeps the epoch with the best mean AUROC over the complete batches of 512 of a balanced, shuffled
+sample of the validation pairs (the official `ctr_eval` rule). A pair with a gene outside the graph (5% of the held-out rows) gets the median score of the covered
 held-out rows, so these pairs tie.
 
 `sl-slidr` (`src.experiments.sl.slidr`, a Python port of the official R code, `third_party/slidr/PROVENANCE.md`) runs
@@ -540,7 +541,7 @@ smaller mutated-lines p-value of its two orientations, 0 when the wild-type test
 when no orientation can be tested (`covered` false); the scores are per (line, pair). The hotspot matrix came from the laptop (SHA-256 `a86cd8c9…`).
 
 ```bash
-hpc/run.sh sl-slidr configs/sl/slidr.yaml --run-id seed0   # outputs/sl/slidr/seed0/scores.parquet
+hpc/run.sh sl-slidr configs/sl/slidr.yaml --run-id seed0_fidelity   # outputs/sl/slidr/seed0_fidelity/scores.parquet
 ```
 
 SLIdR with the line in its lineage's test (`configs/sl/slidr_own_line.yaml`, SL protocol §22): a held-out line joins
@@ -548,7 +549,7 @@ the fitted lines of its lineage for its own tests, with stage one's predicted Ge
 and the silenced flag of the wide-expression cache where it has no mutation calls:
 
 ```bash
-hpc/run.sh sl-slidr configs/sl/slidr_own_line.yaml --run-id own_line_seed0
+hpc/run.sh sl-slidr configs/sl/slidr_own_line.yaml --run-id own_line_seed0_fidelity
 ```
 
 PARIS on the benchmark (`configs/sl/paris_benchmark.yaml`) fits each gene of a held-out pair on DepMap 26Q1
@@ -568,7 +569,7 @@ cancergd.org/static/paralogs, SHA-256 checked); a pair outside the 36,648 paralo
 covered held-out rows.
 `hpc/paralog/kebabci.py` refits Kebabci 2026's contextualised random forest (the official 16 features and settings,
 commit `f966551`) on the training-side lines' paralog rows. Its inputs: DepMap 26Q1 (GeneEffect ranks, expression, copy
-number); mutations and common essentials of DepMap 24Q4 (`data/sl_baselines/depmap24q4/`, from figshare through the
+number); mutations (joined by Entrez ID, as the official notebooks) and common essentials of DepMap 24Q4 (`data/sl_baselines/depmap24q4/`, from figshare through the
 laptop: the H20 reaches neither figshare nor DepMap's bucket, and 26Q1's links need a browser); STRING v11.5
 (`data/sl_baselines/string/`); GOA human release 218 (`data/sl_baselines/go/`). By default its features read the
 held-out line's measured GeneEffect, so that run is a reference row. With `--held-gene-effect`, the held-out lines read
@@ -579,10 +580,10 @@ context-ablated control of the same run.
 
 ```bash
 .venv-tx1/bin/python hpc/paralog/dekegel_scores.py --out outputs/sl/dekegel   # seconds
-OMP_NUM_THREADS=32 .venv-tx1/bin/python hpc/paralog/kebabci.py --out outputs/sl/kebabci/seed0
-OMP_NUM_THREADS=32 .venv-tx1/bin/python hpc/paralog/kebabci.py --out outputs/sl/kebabci/predicted_seed0 \
+OMP_NUM_THREADS=32 .venv-tx1/bin/python hpc/paralog/kebabci.py --out outputs/sl/kebabci/seed0_fidelity
+OMP_NUM_THREADS=32 .venv-tx1/bin/python hpc/paralog/kebabci.py --out outputs/sl/kebabci/predicted_seed0_fidelity \
   --held-gene-effect outputs/sl/conditional/conditional_seed0/predictions.parquet
-OMP_NUM_THREADS=32 .venv-tx1/bin/python hpc/paralog/kebabci.py --out outputs/sl/kebabci/predicted_mean_input_seed0 \
+OMP_NUM_THREADS=32 .venv-tx1/bin/python hpc/paralog/kebabci.py --out outputs/sl/kebabci/predicted_mean_input_seed0_fidelity \
   --held-gene-effect outputs/sl/conditional/conditional_seed0/predictions.parquet --mean-input
 ```
 
@@ -594,7 +595,8 @@ contextualised PPI graph from DepMap TPM (the tutorial's threshold 400 and 32 ne
 validation and test rows, and removes every PrimeKG and PPI edge inside a benchmark pair (about 5 min). `train.py` runs
 the official model and training step (cross-cell-line protocol, 20 epochs of one full-batch step each, as released) for
 one run and keeps the epoch with the best validation AUROC (about 35 min on one GPU). Two changes let the released code
-run: the official `HGTConv(..., group='sum')` drops the argument (PyG 2.3+ always sums), and each line's 64-layer graph
+run: the official `HGTConv(..., group='sum')` is the layer of PyG 2.3.1 (`third_party/pyg_hgt_conv/`: one softmax in
+each relation, then the sum; PyG 2.4+ uses one softmax over all relations and has no `group`), and each line's 64-layer graph
 encoder is checkpointed (the same outputs and gradients; 106 graphs do not fit on one GPU otherwise).
 For the mean-input control, `prepare.py` also builds one graph from the fit lines' mean log2(TPM + 1), with the last
 cell id, and `train.py` scores the validation and test rows on it with the chosen weights
@@ -602,9 +604,9 @@ cell id, and `train.py` scores the validation and test rows on it with the chose
 
 ```bash
 hpc/mit4sl/setup.sh
-PYTHONPATH=third_party/mit4sl/src .venv-mit4sl/bin/python hpc/mit4sl/prepare.py --out data/mit4sl/benchmark
-PYTHONPATH=third_party/mit4sl/src .venv-mit4sl/bin/python hpc/mit4sl/train.py --data data/mit4sl/benchmark \
-  --out outputs/sl/mit4sl/seed0_mean_input --device 0
+PYTHONPATH=third_party/mit4sl/src .venv-mit4sl/bin/python hpc/mit4sl/prepare.py --out data/mit4sl/benchmark_fidelity
+PYTHONPATH=third_party/mit4sl/src .venv-mit4sl/bin/python hpc/mit4sl/train.py --data data/mit4sl/benchmark_fidelity \
+  --out outputs/sl/mit4sl/seed0_fidelity --device 0
 ```
 
 ### The published baselines of 2026-11-26
@@ -614,7 +616,9 @@ Five more published models run on the benchmark with their official code, vendor
 `docs/specs/2026-11-26-published-baselines-plan.md`; shared rows and score writers: `hpc/common/sl_common.py`. Each
 model fits on the training lines and the labelled bulk-only lines (MuSL: the training lines; it needs single cells)
 and writes `scores.parquet` under `outputs/sl/<model>/seed0/`. `setup.sh` builds the model's own environment and
-fetches the released files that the H20 reaches (SHA-256 checked). On port 30757 start a long run with
+fetches the released files that the H20 reaches (SHA-256 checked). The folders with `_fidelity` hold the runs after the
+fidelity fixes of 2026-12-02 (SL protocol §25); the folders without it hold the runs before them. PromptCASL also
+reads the mutation records of DepMap 24Q4 (`data/sl_baselines/depmap24q4/OmicsSomaticMutations.csv`). On port 30757 start a long run with
 `setsid nohup ... > outputs/launches/<id>.log 2>&1 < /dev/null &`.
 
 | Model | Environment | Runs on | Measured cost (2026-11-26) |
@@ -656,9 +660,9 @@ cd ../.. && .venv-esm4sl/bin/python hpc/esm4sl/collect.py --run outputs/sl/esm4s
 # MVGCN-iSL (also writes scores_mean_input.parquet)
 hpc/mvgcn_isl/setup.sh
 PYTHONPATH=third_party/mvgcn_isl/code MPLBACKEND=Agg .venv-mvgcn/bin/python hpc/mvgcn_isl/prepare.py \
-  --out data/mvgcn_isl/benchmark --held-gene-effect outputs/sl/conditional/conditional_seed0/predictions.parquet
+  --out data/mvgcn_isl/benchmark_fidelity --held-gene-effect outputs/sl/conditional/conditional_seed0/predictions.parquet
 CUDA_VISIBLE_DEVICES=0 PYTHONPATH=third_party/mvgcn_isl/code OMP_NUM_THREADS=16 .venv-mvgcn/bin/python \
-  hpc/mvgcn_isl/train.py --data data/mvgcn_isl/benchmark --out outputs/sl/mvgcn_isl/seed0 --device 0
+  hpc/mvgcn_isl/train.py --data data/mvgcn_isl/benchmark_fidelity --out outputs/sl/mvgcn_isl/seed0_fidelity --device 0
 
 # MuSL (also writes scores_pooled_input.parquet)
 hpc/musl/setup.sh
@@ -668,12 +672,12 @@ OMP_NUM_THREADS=16 .venv-musl/bin/python hpc/musl/train.py --data data/musl/benc
 
 # PromptCASL (also writes scores_mean_input.parquet)
 hpc/promptcasl/setup.sh
-.venv-promptcasl/bin/python hpc/promptcasl/prepare.py --out data/promptcasl/benchmark --device 3
-OMP_NUM_THREADS=16 .venv-promptcasl/bin/python hpc/promptcasl/train.py --data data/promptcasl/benchmark \
-  --out outputs/sl/promptcasl/seed0 --device 3
+.venv-promptcasl/bin/python hpc/promptcasl/prepare.py --out data/promptcasl/benchmark_fidelity --device 3
+OMP_NUM_THREADS=16 .venv-promptcasl/bin/python hpc/promptcasl/train.py --data data/promptcasl/benchmark_fidelity \
+  --out outputs/sl/promptcasl/seed0_fidelity --device 3
 
 # KG4SL on the fit lines
-PYTHONPATH=third_party/kg4sl/src .venv-kg4sl/bin/python hpc/kg4sl/train.py --out outputs/sl/kg4sl/fit_lines_seed0
+PYTHONPATH=third_party/kg4sl/src .venv-kg4sl/bin/python hpc/kg4sl/train.py --out outputs/sl/kg4sl/fit_lines_seed0_fidelity
 ```
 
 ### Line-specific signal in the labels

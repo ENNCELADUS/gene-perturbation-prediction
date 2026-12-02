@@ -45,23 +45,20 @@ def _trees(
     y: np.ndarray,
     mtry: int,
     rng: np.random.Generator,
-    copy: bool = False,
 ) -> Iterator[tuple[Any, np.ndarray]]:
     """Bootstrap trees ``(tree, in-bag counts)``: ranger draws n rows with replacement,
-    and a node of at most ``MIN_NODE_SIZE`` rows is not split. ``copy`` grows each tree
-    on the features plus a copy with the rows permuted (one permutation per tree)."""
+    and a node of at most ``MIN_NODE_SIZE`` rows is not split."""
     from sklearn.tree import DecisionTreeRegressor
 
     n = len(y)
     for _ in range(TREES):
         counts = rng.multinomial(n, np.full(n, 1.0 / n)).astype(np.float64)
-        grown = np.concatenate([x, x[rng.permutation(n)]], axis=1) if copy else x
         tree = DecisionTreeRegressor(
             max_features=mtry,
             min_samples_split=MIN_NODE_SIZE + 1,  # deviation: distinct rows, not draws
             random_state=int(rng.integers(2**31)),
         )
-        yield tree.fit(grown, y, sample_weight=counts), counts
+        yield tree.fit(x, y, sample_weight=counts), counts
 
 
 def permutation_importance(
@@ -110,13 +107,14 @@ def corrected_impurity(
     x: np.ndarray, y: np.ndarray, rng: np.random.Generator
 ) -> np.ndarray:
     """ranger ``importance = "impurity_corrected"``: every tree grows on the features
-    plus a copy of them with the rows permuted (one permutation per tree), ``mtry``
-    drawn from both; a feature's importance is the SSE decrease of its splits minus
-    its copy's, averaged over trees."""
+    plus a copy of them with the rows permuted (one permutation for the forest, as
+    ranger's ``permuteSampleIDs``), ``mtry`` drawn from both; a feature's importance
+    is the SSE decrease of its splits minus its copy's, averaged over trees."""
     m = x.shape[1]
     mtry = max(1, int(np.sqrt(m)))
     importance = np.zeros(m)
-    for tree, _ in _trees(x, y, mtry, rng, copy=True):
+    shadowed = np.concatenate([x, x[rng.permutation(len(y))]], axis=1)
+    for tree, _ in _trees(shadowed, y, mtry, rng):
         t = tree.tree_
         split = np.flatnonzero(t.children_left != -1)
         sse = t.weighted_n_node_samples * t.impurity

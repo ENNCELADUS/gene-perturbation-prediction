@@ -7,7 +7,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.experiments.sl.slidr import UNTESTED, irwin_hall_cdf, load_config, run
+from src.experiments.sl.slidr import (
+    UNTESTED,
+    irwin_hall_cdf,
+    lineage_scores,
+    load_config,
+    pair_pvalues,
+    run,
+)
 
 
 def test_irwin_hall_cdf_matches_the_closed_form_for_one_and_two_uniforms():
@@ -128,3 +135,41 @@ def test_the_own_line_config_is_the_published_form_with_one_change():
     own = load_config(Path("configs/sl/slidr_own_line.yaml"))
     assert published["own_line"] is None and own["own_line"] is not None
     assert published | {"own_line": own["own_line"]} == own
+
+
+def test_a_gene_missing_in_every_line_ranks_last_as_in_r():
+    rng = np.random.default_rng(0)
+    lines = [f"L{i}" for i in range(12)]
+    viability = pd.DataFrame(
+        rng.normal(size=(12, 20)), index=lines, columns=[f"G{i}" for i in range(20)]
+    )
+    viability.iloc[0, 3] = np.nan  # one missing value: the gene's mean fills it
+    altered = pd.DataFrame({"G0": [True] * 5 + [False] * 7}, index=lines)
+    pairs = pd.DataFrame({"driver": "G0", "partner": [f"G{i}" for i in range(1, 19)]})
+    missing = pair_pvalues(viability.assign(G19=np.nan), altered, pairs)
+    largest = pair_pvalues(viability.assign(G19=100.0), altered, pairs)
+    pd.testing.assert_frame_equal(missing, largest)
+    assert (missing["wt_pvalue"] > 0).all()
+
+
+def test_the_queried_pairs_do_not_change_the_p_values_of_a_pair():
+    rng = np.random.default_rng(0)
+    lines = [f"L{i}" for i in range(12)]
+    genes = ["DRV", "SLP", "G7", "G8"]
+    effect = pd.DataFrame(rng.normal(size=(12, 4)), index=lines, columns=genes)
+    # L0-L3 carry DRV, L4-L5 only G7: with the queried genes as the drivers, L4 and L5
+    # dropped out unless a G7 pair was queried
+    mutated = pd.DataFrame(0, index=lines, columns=genes)
+    mutated.loc[lines[:4], "DRV"] = 1
+    mutated.loc[lines[4:6], "G7"] = 1
+    copy_number = pd.DataFrame(1.0, index=lines, columns=genes)
+    config = {"min_lines": 5, "min_mutated": 2, "wt_pvalue": 0.1}
+    pair = pd.DataFrame({"gene_a": ["DRV"], "gene_b": ["SLP"]})
+    both = pd.DataFrame({"gene_a": ["DRV", "G7"], "gene_b": ["SLP", "G8"]})
+
+    def planted(pairs):
+        tests, _ = lineage_scores(pairs, lines, effect, [mutated], copy_number, config)
+        drv = tests[tests["driver"].eq("DRV") & tests["partner"].eq("SLP")]
+        return drv.reset_index(drop=True)
+
+    pd.testing.assert_frame_equal(planted(pair), planted(both))

@@ -26,7 +26,8 @@ Rows without expression or ranks are dropped (not covered); missing PPI and GO v
 are 0 for expression and 18,000 for ranks, as the notebooks do. Pairs with a DepMap
 common essential gene are dropped (01_annotate_DepMap). Deviations: DepMap 26Q1, not
 22Q4; mutations and common essentials from DepMap 24Q4 (26Q1's portal links need a
-browser); a line absent from the mutation table has missing mutation features, not 0;
+browser), joined by Entrez ID to the 26Q1 symbols as the notebooks join them; a line
+absent from the mutation table has missing mutation features, not 0;
 STRING and GO are named by symbol, not by Ensembl ID; GO is GOA human release 218
 (2023-07-12), not an Ensembl BioMart export; no PC9 or HeLa screen fills a line without
 GeneEffect.
@@ -188,21 +189,38 @@ def smallest_go(
     return out
 
 
-def mutation_counts(path: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
+def mutation_counts(
+    path: Path, symbols: dict[str, str]
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """(line, gene) -> has a somatic mutation, has a damaging one (DepMap's LikelyLoF,
     or CCLEDeleterious where the release has it), as 0/1 wide tables over the lines
-    the table has."""
+    the table has. The gene is the ``symbols`` name of the row's Entrez ID, as the
+    notebooks join by Entrez ID; a row without a match is dropped."""
     table = pd.read_csv(path, low_memory=False)
     line = "ModelID" if "ModelID" in table else "DepMap_ID"
     flags = [c for c in ("LikelyLoF", "CCLEDeleterious") if c in table]
     damaging = np.zeros(len(table), bool)
     for c in flags:
         damaging |= table[c].astype(str).str.upper().isin(["TRUE", "Y", "YES", "1"])
+    # the column holds floats (7157.0) and NaN; NaN becomes "<NA>" and has no match
+    entrez = pd.to_numeric(table["EntrezGeneID"]).astype("Int64").astype(str)
     rows = pd.DataFrame(
-        {"line": table[line].astype(str), "gene": table["HugoSymbol"].str.upper(),
+        {"line": table[line].astype(str), "gene": entrez.map(symbols),
          "mut": 1, "damaging": damaging.astype(int)}
-    ).dropna(subset=["gene"])  # fmt: skip
-    agg = rows.groupby(["line", "gene"])[["mut", "damaging"]].max()
+    )  # fmt: skip
+    unmatched = int(rows["gene"].isna().sum())
+    matched = rows.dropna(subset=["gene"])
+    agg = matched.groupby(["line", "gene"])[["mut", "damaging"]].max()
+    print(
+        json.dumps(
+            {
+                "mutation_rows": len(rows),
+                "mutation_rows_without_entrez_match": unmatched,
+                "mutated_line_genes": len(agg),
+            }
+        ),
+        flush=True,
+    )
     return agg["mut"].unstack(fill_value=0), agg["damaging"].unstack(fill_value=0)
 
 
@@ -345,7 +363,9 @@ def main() -> None:
     expression = read_depmap_matrix(
         DEPMAP / "OmicsExpressionTPMLogp1HumanProteinCodingGenes.csv"
     )
-    mut, damaging = mutation_counts(BASELINES / "depmap24q4/OmicsSomaticMutations.csv")
+    mut, damaging = mutation_counts(
+        BASELINES / "depmap24q4/OmicsSomaticMutations.csv", symbols
+    )
     copy_number = read_copy_number(DEPMAP / "PortalOmicsCNGeneLog2.csv")
     if cli.mean_input:
         fit_lines = rows.loc[rows["side"].isin(FIT_SIDES), "model_id"].unique()

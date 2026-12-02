@@ -1,6 +1,8 @@
 # MiT4SL's released environment (torch 1.12.1 + CUDA 11.3) has no Hopper kernels, and its torch-geometric 1.6.0
 # pin cannot import the code (HGTConv, HGTLoader and torch_geometric.explain need PyG >= 2.3). torch 2.6.0 on
 # CUDA 12.4 (as hpc/cilantro) and PyG 2.6.1; torch-sparse (HGTLoader's hgt_sample) is built from source by setup.sh.
+# train.py does not use the HGTConv of PyG 2.6.1 (one softmax over all relations): it loads the HGTConv of PyG 2.3.1
+# (third_party/pyg_hgt_conv; group='sum', one softmax in each relation), as the released code used.
 --extra-index-url https://download.pytorch.org/whl/cu124
 torch==2.6.0
 torch-geometric==2.6.1

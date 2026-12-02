@@ -6,7 +6,10 @@ line's viabilities are ranked over all genes; a partner's ranks are summed over 
 mutated lines and divided by the gene count, and the Irwin-Hall CDF of that sum is the
 mutated-lines p-value (small: the partner is more essential where the driver is
 mutated). The same test on the wild-type lines, two-sided, filters pairs that are
-essential everywhere (R's ``WT_pval_thresh`` 0.1).
+essential everywhere (R's ``WT_pval_thresh`` 0.1). The candidate drivers are every gene
+of the GeneEffect table, so the queried pairs do not change which lines a test reads. A
+missing viability takes the gene's mean over the lineage's lines; a gene with no value
+in any line ranks last (least essential) in each line, as R's ``rank`` puts NA last.
 
 A benchmark pair is tested in both orientations (each gene as the driver). Its score is
 -log10 of the smaller mutated-lines p-value among the orientations that pass the
@@ -99,12 +102,14 @@ def pair_pvalues(
 ) -> pd.DataFrame:
     """For each (driver, partner) row of ``pairs`` with both in the data: R's
     mutated-lines p-value and two-sided wild-type p-value. ``viability`` is lines x
-    genes (NaN filled with the gene's mean, as R does); ``altered`` lines x drivers."""
+    genes (NaN filled with the gene's mean, as R does; a gene with no value ranks
+    last); ``altered`` lines x drivers."""
     from scipy.stats import rankdata
 
     lines = altered.index
     values = viability.loc[lines]
-    values = values.fillna(values.mean())
+    # a gene with no value in any line ranks last, as R's rank puts NA last
+    values = values.fillna(values.mean()).fillna(np.inf)
     # a line's genes ranked by viability (1 = most essential), / the gene count
     ranks = rankdata(values.to_numpy(np.float64), axis=1) / values.shape[1]
     total = ranks.sum(axis=0)
@@ -210,9 +215,9 @@ def lineage_scores(
         none = pd.DataFrame(columns=["driver", "partner", "mutated_lines",
                                      "mut_pvalue", "wt_pvalue"])  # fmt: skip
         return none, pairs.assign(score=UNTESTED, covered=False)
-    genes = sorted((set(pairs["gene_a"]) | set(pairs["gene_b"])) & set(effect.columns))
+    # every gene is a candidate driver, so the queried pairs do not select the lines
     altered = mutation_matrix(
-        lines, genes, mutated, copy_number, int(config["min_mutated"])
+        lines, effect.columns, mutated, copy_number, int(config["min_mutated"])
     )
     orientations = pd.concat(
         [

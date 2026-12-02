@@ -10,10 +10,12 @@
   genetic rows, and the validation and test lines' rows in ``sl_val_0.csv`` and
   ``sl_test_0.csv``.
 
-A benchmark row is kept when both genes are PrimeKG genes with a sequence embedding
-and its line has DepMap expression. One row per (line, pair): SL when half or more of
-its labels are SL. Every PrimeKG and reference-PPI edge between the two genes of a
-benchmark pair is removed, so no label leaks through the graphs (as hpc/kg4sl).
+A benchmark row is kept when both genes (matched in upper case, as the PrimeKG names)
+are PrimeKG genes with a sequence embedding and its line has DepMap expression. One row
+per (line, stored gene order); its label is SL when half or more of the labels of the
+unordered pair in that line are SL, so the two orders of one pair get the same label.
+Every PrimeKG and reference-PPI edge between the two genes of a benchmark pair is
+removed, so no label leaks through the graphs (as hpc/kg4sl).
 
 For the mean-input control (the "recall: own - mean input" column), one more graph,
 with the last cell id (``mean_input_cell_id`` in prepare.json), is built the same way
@@ -43,6 +45,7 @@ from sl_common import (  # noqa: E402
     HELD_SIDES,
     benchmark_rows,
     split_sides,
+    upper_pairs,
 )
 
 from src.data.depmap import read_depmap_matrix  # noqa: E402
@@ -164,17 +167,19 @@ def main() -> None:
     }
 
     side = split_sides(cli.split)
-    rows = benchmark_rows(cli.labels, cli.split)
+    # the node names are upper case; some benchmark genes are not (C1orf112)
+    rows = upper_pairs(benchmark_rows(cli.labels, cli.split))
+    rows = rows.assign(a=rows["gene_a"].str.upper(), b=rows["gene_b"].str.upper())
     expression = read_depmap_matrix(cli.expression)
     # every benchmark pair's edges go, the held-out ones included
-    all_pairs = rows[rows["gene_a"].isin(known) & rows["gene_b"].isin(known)]
+    all_pairs = rows[rows["a"].isin(known) & rows["b"].isin(known)]
     blocked_index = pair_keys(
-        all_pairs["gene_a"].map(name_to_index).to_numpy(),
-        all_pairs["gene_b"].map(name_to_index).to_numpy(),
+        all_pairs["a"].map(name_to_index).to_numpy(),
+        all_pairs["b"].map(name_to_index).to_numpy(),
     )
     keep = (
-        rows["gene_a"].isin(known)
-        & rows["gene_b"].isin(known)
+        rows["a"].isin(known)
+        & rows["b"].isin(known)
         & rows["model_id"].isin(expression.index)
         & ((rows["condition"] == "genetic") | rows["side"].isin(HELD_SIDES))
     )
@@ -240,19 +245,22 @@ def main() -> None:
     files = {"train": FIT_SIDES, "val": ("val",), "test": ("test",)}
     counts = {}
     for name, members in files.items():
-        # one row for each stored order: the model reads the two genes in order
+        # one label for each unordered pair in a line; one row for each stored order,
+        # because the model reads the two genes in order
         part = rows[rows["side"].isin(members)]
-        part = part.groupby(["model_id", "gene_a", "gene_b"], as_index=False)[
-            "label"
-        ].mean()
+        part = part.assign(
+            label=part.groupby(["model_id", "gene_1", "gene_2"])["label"].transform(
+                "mean"
+            )
+        ).drop_duplicates(["model_id", "gene_a", "gene_b"])
         table = pd.DataFrame(
-            {"0": part["gene_a"].map(name_to_index),
-             "1": part["gene_b"].map(name_to_index),
+            {"0": part["a"].map(name_to_index),
+             "1": part["b"].map(name_to_index),
              "2": part["model_id"].map(cell_ids),
              "3": part["label"].ge(0.5).astype(int)}
         )  # fmt: skip
         table.to_csv(out / "task" / f"sl_{name}_0.csv", index=False)
-        part.drop(columns="label").to_csv(
+        part[["model_id", "gene_a", "gene_b"]].to_csv(
             out / "task" / f"keys_{name}_0.csv", index=False
         )
         counts[name] = {"rows": len(table), "sl": int(table["3"].sum()),

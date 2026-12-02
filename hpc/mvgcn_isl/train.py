@@ -3,7 +3,9 @@
 The official model (GCN_pool), loss, optimiser step and early stopping are imported
 from the vendored code; one epoch is one official training step for each fit line, on
 that line's node features and expression-filtered graphs. Checkpoint selection reads
-the validation lines' loss only. Run after prepare.py:
+the validation lines' loss only: the mean loss over all validation pairs (each line's
+loss weighted by its number of pairs), as the official one loss over its validation
+pairs. Run after prepare.py:
 
     PYTHONPATH=third_party/mvgcn_isl/code OMP_NUM_THREADS=16 \
         .venv-mvgcn/bin/python hpc/mvgcn_isl/train.py \
@@ -143,14 +145,19 @@ def main() -> None:
             train_loss += official.train_model(
                 model, optimizer, line_data(raw[m]), device, pos, neg
             )
+        # official.test_model gives the mean loss over the pairs of one line; weighted
+        # by the line's pairs, this is the official loss over all validation pairs
         val_loss = float(
-            np.mean(
+            np.average(
                 [
                     official.test_model(
                         model, optimizer, line_data(raw[m]), device, *edges
                     )[0]
                     for m, edges in val_edges.items()
-                ]
+                ],
+                weights=[
+                    pos.shape[1] + neg.shape[1] for pos, neg in val_edges.values()
+                ],
             )
         )
         seconds.append(time.time() - start)

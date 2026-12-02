@@ -20,9 +20,12 @@ Unavoidable deviations (R/ranger/Boruta vs the port; sklearn trees, numpy RNG):
 - Permutation importance: ranger's out-of-bag estimator (MSE rise when a feature's OOB values are permuted, summed over
   trees, divided by 500) is reimplemented exactly for each tree, but the permutations are drawn with numpy and each tree's
   predictions come from a vectorised walk over sklearn's tree arrays. Only features a tree splits on can change it.
-- Corrected impurity: the permuted copies follow ranger (one row permutation per tree, `mtry` drawn from the 2p columns,
-  SSE decrease of the real feature minus its copy's, divided by the trees); the decrease comes from sklearn's node
-  impurities.
+- Corrected impurity: the permuted copies follow ranger (one row permutation for the forest, as ranger's `permuteSampleIDs` in the
+  forest set-up, since 2026-12-02; `mtry` drawn from the 2p columns, SSE decrease of the real feature minus its copy's,
+  divided by the trees); the decrease comes from sklearn's node impurities.
+- A gene with fewer than ten lines after `na.omit` gets no forest and no selected feature (`MIN_LINES`); R has no such
+  limit. On the benchmark fit (2026-12-02) this is 96 of the 18,531 GeneEffect genes among the 1,119 training-side
+  lines with GeneEffect (the fewest lines of a gene: 3).
 - Boruta's `getImpRfRaw` also uses 500 trees per run; shadows (at least five, duplicated as in R) are drawn with
   `Generator.permuted`; the loop stops after `maxRuns - 1 = 499` runs as R's does; the Bonferroni factor is the number of
   attributes, as `p.adjust` over the full vector.

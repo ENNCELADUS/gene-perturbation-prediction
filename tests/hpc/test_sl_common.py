@@ -161,3 +161,14 @@ def test_scores_with_a_repeated_key_are_refused(tmp_path):
     )
     with pytest.raises(ValueError, match="repeated keys"):
         common.write_line_scores(tmp_path, rows_of(tmp_path), scores)
+
+
+def test_pairs_are_matched_in_upper_case_and_sorted_again():
+    rows = pd.DataFrame({"gene_a": ["C1orf112", "C1QA"], "gene_b": ["C1QA", "A1BG"]})
+    out = common.upper_pairs(rows)
+    # C1ORF112 sorts before C1QA once both are upper case
+    assert out[["gene_1", "gene_2"]].values.tolist() == [
+        ["C1ORF112", "C1QA"],
+        ["A1BG", "C1QA"],
+    ]
+    assert out["gene_a"].tolist() == ["C1orf112", "C1QA"]

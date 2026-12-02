@@ -89,19 +89,19 @@ extra_scores:
   # the earlier model of this project: logistic regression on predicted GeneEffect
   buffer_head: outputs/sl/conditional/conditional_buffer_seed0_auprc/scores/head.parquet
   # published baselines, each with the selection rule of its own paper
-  promptcasl: outputs/sl/promptcasl/seed0/scores.parquet
+  promptcasl: outputs/sl/promptcasl/seed0_fidelity/scores.parquet
   musl: outputs/sl/musl/seed0/scores.parquet
-  kebabci_paralog_predicted: outputs/sl/kebabci/predicted_seed0/scores.parquet
+  kebabci_paralog_predicted: outputs/sl/kebabci/predicted_seed0_fidelity/scores.parquet
   slmgae: outputs/sl/slmgae/seed0/scores.parquet
-  kg4sl: outputs/sl/kg4sl/fit_lines_seed0/scores.parquet
-  mvgcn_isl: outputs/sl/mvgcn_isl/seed0/scores.parquet
+  kg4sl: outputs/sl/kg4sl/fit_lines_seed0_fidelity/scores.parquet
+  mvgcn_isl: outputs/sl/mvgcn_isl/seed0_fidelity/scores.parquet
   esm4sl: outputs/sl/esm4sl/seed0/scores.parquet
-  mit4sl: outputs/sl/mit4sl/seed0_mean_input/scores.parquet
+  mit4sl: outputs/sl/mit4sl/seed0_fidelity/scores.parquet
   cilantro_sl: outputs/cilantro_reproduction/benchmark_gc95M/benchmark/scores.parquet
-  slidr: outputs/sl/slidr/seed0/scores.parquet
-  slidr_own_line: outputs/sl/slidr/own_line_seed0/scores.parquet
+  slidr: outputs/sl/slidr/seed0_fidelity/scores.parquet
+  slidr_own_line: outputs/sl/slidr/own_line_seed0_fidelity/scores.parquet
   dekegel_paralog: outputs/sl/dekegel/scores.parquet
-  kebabci_paralog: outputs/sl/kebabci/seed0/scores.parquet
+  kebabci_paralog: outputs/sl/kebabci/seed0_fidelity/scores.parquet
   paris: outputs/sl/paris_benchmark/seed0/scores.parquet
 top_k: 20
 bootstrap: 1000

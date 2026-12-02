@@ -63,6 +63,23 @@ def test_gene_effect_gives_held_lines_the_prediction_on_its_genes():
     assert set(out.index) == {"FIT", "HELD"}
 
 
+def test_mutation_counts_join_by_entrez_id_to_the_current_symbol(tmp_path):
+    path = tmp_path / "mutations.csv"
+    pd.DataFrame(
+        {
+            "ModelID": ["L0", "L0", "L1"],
+            "HugoSymbol": ["OLDNAME", "TP53", "GONE"],
+            "EntrezGeneID": [1234.0, 7157.0, 999.0],
+            "LikelyLoF": [True, False, True],
+        }
+    ).to_csv(path, index=False)
+    mut, damaging = kebabci.mutation_counts(path, {"1234": "NEWNAME", "7157": "TP53"})
+    # the old symbol flags the gene's current symbol; Entrez 999 has no match
+    assert mut.loc["L0"].to_dict() == {"NEWNAME": 1, "TP53": 1}
+    assert damaging.loc["L0"].to_dict() == {"NEWNAME": 1, "TP53": 0}
+    assert "L1" not in mut.index and "GONE" not in mut.columns
+
+
 def test_mean_input_gives_held_lines_the_training_mean_and_adds_no_line():
     table = pd.DataFrame(
         {"A": [1, 3, 9, 7], "B": [2.0, np.nan, 5.0, 6.0]},

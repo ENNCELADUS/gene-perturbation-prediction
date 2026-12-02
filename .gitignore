@@ -126,6 +126,7 @@ csc286_eval.py
 !/third_party/musl/
 !/third_party/musl/*.ipynb
 !/third_party/promptcasl/
+!/third_party/pyg_hgt_conv/
 /.venv-cilantro/
 /.venv-esm4sl/
 /.venv-kg4sl/

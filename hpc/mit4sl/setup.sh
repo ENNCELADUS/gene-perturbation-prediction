@@ -24,3 +24,14 @@ import torch, torch_geometric, torch_sparse
 from model import MiT4SL
 from torch_geometric.loader import HGTLoader
 print('torch', torch.__version__, 'pyg', torch_geometric.__version__, 'cuda', torch.cuda.is_available())"
+# train.py uses the HGTConv of PyG 2.3.1: build it on a toy graph (two node types, two relations into one
+# destination type) and run one forward pass, so that a broken import or API stops here, not in training
+.venv-mit4sl/bin/python -c "
+import importlib.util, sys, torch
+spec = importlib.util.spec_from_file_location('pyg231_hgt_conv', 'third_party/pyg_hgt_conv/hgt_conv.py')
+module = importlib.util.module_from_spec(spec); sys.modules['pyg231_hgt_conv'] = module; spec.loader.exec_module(module)
+edges = {('a', 'to', 'b'): torch.tensor([[0, 1, 2], [0, 0, 1]]), ('b', 'self', 'b'): torch.tensor([[0, 1], [1, 0]])}
+conv = module.HGTConv(8, 8, (['a', 'b'], list(edges)), heads=2, group='sum')
+out = conv({'a': torch.randn(3, 8), 'b': torch.randn(2, 8)}, edges)
+assert out['b'].shape == (2, 8) and out['a'] is None, out
+print('HGTConv of PyG 2.3.1: ok')"

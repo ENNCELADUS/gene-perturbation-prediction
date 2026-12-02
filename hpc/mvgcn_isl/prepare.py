@@ -3,7 +3,11 @@ features of every line, and the labelled rows (data/mvgcn_isl/benchmark/).
 
 A held-out line (val, test) reads stage one's predicted GeneEffect, never its measured
 GeneEffect, in its node features; the co-essentiality graph is computed on the split's
-train and bulk_labelled lines (labelled or not), never a val or test line.
+train and bulk_labelled lines (labelled or not), never a val or test line. The pair
+genes are matched in upper case (``sl_common.upper_pairs``), as the graph genes and the
+DepMap columns: ``rows.parquet`` keeps the stored ``gene_a``, ``gene_b`` and the
+upper-case sorted ``gene_1``, ``gene_2`` that train.py reads. The graphs keep the
+official edge multiplicity (``graph_edges``).
 Run from the repo root with the vendored code on the path:
 
     PYTHONPATH=third_party/mvgcn_isl/code MPLBACKEND=Agg \
@@ -87,16 +91,19 @@ def line_edges(edges, expressed):
 
 
 def graph_edges(
-    edges: pd.DataFrame, rows: pd.DataFrame, index: dict[str, int]
+    name: str, edges: pd.DataFrame, rows: pd.DataFrame, index: dict[str, int]
 ) -> np.ndarray:
-    """One graph as a symmetric 2 x E node-index array, without the edges between the
-    two genes of a benchmark pair (they can carry the label)."""
+    """One official graph (``load_graph_data``: each record and its reverse) as a
+    2 x E node-index array, without the edges between the two genes of a benchmark pair
+    (they can carry the label). As in the official ``generate_torch_geo_data``, only
+    PPI-genetic removes repeated edges (a set); the other graphs keep one edge for each
+    record, and GCN normalisation counts each of them."""
     edges = edges[["gene1", "gene2"]].astype(str).apply(lambda s: s.str.upper())
     edges = sl_common.drop_pair_edges(edges, rows)
     pairs = np.stack(
         [edges["gene1"].map(index).to_numpy(), edges["gene2"].map(index).to_numpy()]
     )
-    return np.unique(np.concatenate([pairs, pairs[::-1]], axis=1), axis=1)
+    return np.unique(pairs, axis=1) if name == "PPI-genetic" else pairs
 
 
 def pseudo_bulk_cpm(path: Path) -> pd.Series:
@@ -170,7 +177,10 @@ def main() -> None:
     # imported here: train.py imports this file without the project's packages
     from src.data.depmap import read_copy_number, read_depmap_matrix
 
-    rows = sl_common.benchmark_rows(cli.labels, cli.split)
+    # the pair genes in upper case, as the graph genes and the DepMap columns
+    rows = sl_common.upper_pairs(sl_common.benchmark_rows(cli.labels, cli.split))
+    stored = pd.unique(rows[["gene_a", "gene_b"]].to_numpy().ravel())
+    upper_cased = [g for g in stored if g != g.upper()]
     fit_lines = set(rows.loc[rows["side"].isin(sl_common.FIT_SIDES), "model_id"])
     held_lines = sorted(
         rows.loc[rows["side"].isin(sl_common.HELD_SIDES), "model_id"].unique()
@@ -240,7 +250,7 @@ def main() -> None:
         )
     )
     index = {g: i for i, g in enumerate(genes)}
-    edges = {name: graph_edges(graphs[name], rows, index) for name in GRAPHS}
+    edges = {name: graph_edges(name, graphs[name], rows, index) for name in GRAPHS}
 
     kept = [line for line in all_lines if line not in no_effect]
     features = {
@@ -261,6 +271,7 @@ def main() -> None:
     rows.to_parquet(cli.out / "rows.parquet", index=False)
     report = {
         "genes": len(genes),
+        "pair_genes_upper_cased": len(upper_cased),
         "edges_per_graph": {name: int(e.shape[1]) for name, e in edges.items()},
         "fit_lines": len(fit_lines),
         "coessentiality_lines": len(coess_effect),
