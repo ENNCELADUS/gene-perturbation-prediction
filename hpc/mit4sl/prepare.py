@@ -42,7 +42,6 @@ from sl_common import (  # noqa: E402
     FIT_SIDES,
     HELD_SIDES,
     benchmark_rows,
-    line_pair_labels,
     split_sides,
 )
 
@@ -241,15 +240,16 @@ def main() -> None:
     files = {"train": FIT_SIDES, "val": ("val",), "test": ("test",)}
     counts = {}
     for name, members in files.items():
-        # the labels store each pair sorted: gene_1, gene_2 are gene_a, gene_b
-        part = line_pair_labels(rows[rows["side"].isin(members)]).rename(
-            columns={"gene_1": "gene_a", "gene_2": "gene_b"}
-        )
+        # one row for each stored order: the model reads the two genes in order
+        part = rows[rows["side"].isin(members)]
+        part = part.groupby(["model_id", "gene_a", "gene_b"], as_index=False)[
+            "label"
+        ].mean()
         table = pd.DataFrame(
             {"0": part["gene_a"].map(name_to_index),
              "1": part["gene_b"].map(name_to_index),
              "2": part["model_id"].map(cell_ids),
-             "3": part["label"]}
+             "3": part["label"].ge(0.5).astype(int)}
         )  # fmt: skip
         table.to_csv(out / "task" / f"sl_{name}_0.csv", index=False)
         part.drop(columns="label").to_csv(

@@ -154,17 +154,22 @@ def main() -> None:
     rows["covered"] = (rows["ia"] >= 0) & (rows["ib"] >= 0)
 
     def labelled_pairs(sides: tuple[str, ...]) -> np.ndarray:
-        """(entity a, entity b, label) of each covered pair, in entity order."""
-        pairs = sl_common.pair_labels(rows[rows["covered"]], sides)
-        out = np.stack(
+        """(entity a, entity b, label) of each covered pair in its stored order: the
+        model's score depends on the order."""
+        chosen = rows[
+            rows["side"].isin(sides)
+            & (rows["condition"] == "genetic")
+            & rows["covered"]
+        ]
+        rate = chosen.groupby(["ia", "ib"])["label"].mean()
+        return np.stack(
             [
-                entities.get_indexer(pairs["gene_1"].map(symbol_entity)),
-                entities.get_indexer(pairs["gene_2"].map(symbol_entity)),
-                pairs["label"],
+                rate.index.get_level_values(0),
+                rate.index.get_level_values(1),
+                (rate.to_numpy() >= 0.5).astype(int),
             ],
             axis=1,
         ).astype(np.int64)
-        return out[np.lexsort((out[:, 1], out[:, 0]))]
 
     train = labelled_pairs(sl_common.FIT_SIDES)
     val = labelled_pairs(("val",))
@@ -176,7 +181,7 @@ def main() -> None:
     np.random.shuffle(train)
     # every scored pair: the held-out ones, and the training lines' ones in sample
     held = rows[rows["side"].isin(sl_common.SCORED_SIDES)]
-    held_covered = held[held["covered"]].drop_duplicates(["gene_1", "gene_2"])
+    held_covered = held[held["covered"]].drop_duplicates(["gene_a", "gene_b"])
     held_pairs = held_covered[["ia", "ib"]].to_numpy(np.int64)
 
     model = KG4SL(args, len(entities), len(relations), adj_entity, adj_relation)
@@ -229,10 +234,10 @@ def main() -> None:
 
     scores = pd.Series(
         best["scores"],
-        index=pd.MultiIndex.from_frame(held_covered[["gene_1", "gene_2"]]),
+        index=pd.MultiIndex.from_frame(held_covered[["gene_a", "gene_b"]]),
     )
     report = {
-        **sl_common.write_pair_scores(cli.out, rows, scores),
+        **sl_common.write_pair_scores(cli.out, rows, scores, oriented=True),
         "best_epoch": best["epoch"],
         "best_val_auroc": best["val_auroc"],
         "curve": curve,

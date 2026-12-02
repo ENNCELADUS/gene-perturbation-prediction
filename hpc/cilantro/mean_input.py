@@ -103,14 +103,14 @@ def main() -> None:
         to_ensembl = pickle.load(f)
     labels = benchmark_rows(SL_LABELS, SL_SPLIT)
     labels = labels[labels["side"].isin(HELD_SIDES)]
-    every = labels[["model_id", "gene_1", "gene_2"]].drop_duplicates()
+    every = labels[["model_id", "gene_a", "gene_b"]].drop_duplicates()
     every = every.assign(
-        ens_a=every["gene_1"].map(to_ensembl), ens_b=every["gene_2"].map(to_ensembl)
+        ens_a=every["gene_a"].map(to_ensembl), ens_b=every["gene_b"].map(to_ensembl)
     )
 
     def score(v: pd.DataFrame) -> pd.Series:
         """benchmark.py's pair frame and classifier on the rows that ``v`` covers,
-        indexed by (model_id, gene_1, gene_2)."""
+        indexed by the stored (model_id, gene_a, gene_b)."""
         have = set(v.index)
         covered = [
             (m, a) in have and (m, b) in have
@@ -121,22 +121,23 @@ def main() -> None:
         vb = v.reindex(pd.MultiIndex.from_arrays([pairs["model_id"], pairs["ens_b"]]))
         frame = pd.DataFrame(np.hstack([va.to_numpy(), vb.to_numpy()]))
         frame["SL"] = 0
-        keys = ["model_id", "gene_1", "gene_2", "ens_a", "ens_b"]
+        keys = ["model_id", "gene_a", "gene_b", "ens_a", "ens_b"]
         for i, (name, key) in enumerate(zip(NAMES, keys)):
             frame.insert(i, name, pairs[key].to_numpy())
         _, _, _, probs = pc._predict(*pc._tensors(frame))
-        index = pd.MultiIndex.from_frame(pairs[["model_id", "gene_1", "gene_2"]])
+        index = pd.MultiIndex.from_frame(pairs[["model_id", "gene_a", "gene_b"]])
         return pd.Series(probs[:, 1], index=index)
 
     own_scores = score(own)
     mean_scores = score(mean)
-    # the labels store each pair sorted: the saved gene_a, gene_b are gene_1, gene_2
     saved = pd.read_parquet(out / "scores.parquet")
     saved = saved[saved["covered"] & saved["model_id"].isin(labels["model_id"])]
     saved = saved.set_index(["model_id", "gene_a", "gene_b"])["score"]
     if not own_scores.index.sort_values().equals(saved.index.sort_values()):
         raise ValueError("the recomputed own-input rows differ from scores.parquet")
-    written = write_line_scores(out, labels, mean_scores, name="scores_mean_input")
+    written = write_line_scores(
+        out, labels, mean_scores, name="scores_mean_input", oriented=True
+    )
     report = {
         "held_rows": written["scored_rows"],
         "own_input_covered": len(own_scores),
