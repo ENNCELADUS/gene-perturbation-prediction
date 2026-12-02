@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import anndata as ad
-import h5py
 import numpy as np
 import pandas as pd
 import pytest
@@ -15,7 +14,6 @@ from scipy.sparse import csr_matrix
 from src.data.basal import (
     align_columns,
     assert_tx1_input_contract,
-    materialize_rows,
     require_raw_counts,
     symbol_column,
 )
@@ -88,46 +86,6 @@ def test_tx1_input_contract():
     bad.var.index = ["GENE"]
     with pytest.raises(ValueError, match="Ensembl"):
         assert_tx1_input_contract(bad)
-
-
-@pytest.mark.parametrize("dense", [True, False])
-def test_materialize_rows_chunks_keep_requested_order(tmp_path, dense):
-    values = np.arange(60, dtype=np.float32).reshape(20, 3)
-    rows = np.array([17, 2, 9, 3, 11, 0])
-    if dense:
-        with h5py.File(tmp_path / "x.h5", "w") as handle:
-            handle["X"] = values
-        with h5py.File(tmp_path / "x.h5", "r") as handle:
-            out = materialize_rows(handle["X"], rows, chunk_size=4)
-            sparsified = materialize_rows(
-                handle["X"], rows, chunk_size=4, sparsify_chunks=True
-            )
-        np.testing.assert_array_equal(out, values[rows])
-        np.testing.assert_array_equal(sparsified.toarray(), values[rows])
-    else:
-        out = materialize_rows(csr_matrix(values), rows, chunk_size=4)
-        np.testing.assert_array_equal(out.toarray(), values[rows])
-
-
-def test_materialize_rows_holds_one_dense_chunk_at_a_time():
-    import gc
-    import weakref
-
-    values = np.arange(60, dtype=np.float32).reshape(12, 5)
-    alive = []
-
-    class Backed:
-        def __getitem__(self, key):
-            gc.collect()
-            assert sum(ref() is not None for ref in alive) == 0
-            chunk = values[key[0]].copy()
-            alive.append(weakref.ref(chunk))
-            return chunk
-
-    out = materialize_rows(
-        Backed(), np.arange(12)[::-1], chunk_size=3, sparsify_chunks=True
-    )
-    np.testing.assert_array_equal(out.toarray(), values[::-1])
 
 
 @pytest.mark.parametrize("ensembl_index", [False, True])

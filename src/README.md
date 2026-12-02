@@ -31,7 +31,6 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 
 ### `data/builders/`
 
-- `bootstrap_exp13_uniprot_cache`: Build the Exp13 UniProt cache from local reviewed artifacts.
 - `build_cell_line_geneeffect_226_split`: Build the 226-context GeneEffect split (the final split's single-cell core).
 - `build_cell_line_geneeffect_split`: Build the final cell-line split (docs/data/cell-line-geneeffect-split.md), its JSON and ``.csv`` table, from the 226 split and the two extra-line files, which stay its provenance and enter no fit.
 - `build_context_reference`: Fetch and pin the linear model's reference tables, committed under configs/linear_model/reference/ because the H20 cannot fetch them.
@@ -39,7 +38,6 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `build_extra_bulk_lines`: Build configs/benchmarks/extra_bulk_lines_26Q1.json from the 26Q1 files (docs/data/extra-bulk-lines-26q1.md).
 - `build_extra_single_cell_lines`: The frozen single-cell identity map and the extra single-cell membership built from it (docs/data/single-cell-atlas-search.md).
 - `build_extra_single_cell_sources`: Build the extra single-cell lines' raw-UMI h5ad from their public deposits, one wave of ``configs/data/extra_single_cell_sources_26Q1.json`` per run.
-- `build_pc9_hela_basal`: Build Tx1-ready PC9 and HeLa basal-count artifacts on the HPC.
 - `build_sl_screen_benchmark`: Build the SL screen benchmark (docs/data/sl-benchmark.html, blueprint §5).
 - `build_sl_split`: Build the SL split from the final split and the multi-study SL benchmark's lists; a reviewed placement (``configs/benchmarks/sl_split_placements.csv``) keeps a line and its patient on the training side.
 - `build_sl_study_benchmark`: Build the multi-study SL benchmark's labels from configs/benchmarks/sl_label_rules.csv (docs/data/sl-benchmark.html).
@@ -48,9 +46,7 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `cellosaurus_context`: Cellosaurus text of the labelled lines as PIE's ``context_text``, keyed by ModelID.
 - `demultiplex`: Naming each called cell's line in a deposited library.
 - `embed_protein_sources`: Protein gene sources for the stage-one gene encoder (ladder design §4.4).
-- `materialize_exp13_original47_raw_umi`: Materialize the 47 original Exp13 contexts as capped raw-UMI h5ads.
 - `plan_second_sources`: Plan one second deposit per labelled single-cell training line for the noise diagnosis's deposit swap (protocol §14), from tracked files only; the plan is what ``build_extra_single_cell_sources --second-source`` builds.
-- `precompute_esm2_embeddings`: Fetch UniProt sequences for a supplied gene universe and embed them with ESM2, writing the table with its UniProt mapping and provenance.
 - `prepare_cell_line_atlas_raw_umi`: Convert the 27 Breast/CCLA raw-UMI lines to audited Tx1-contract h5ad.
 - `prepare_kinker_umi_h5ad`: Build per-line raw-UMI Kinker h5ads that pass the Tx1 input contract from Broad SCP542's ``UMIcount_data.txt``, since published CPM cannot be turned back into counts.
 - `recount_extra_single_cell_sources`: Re-count the extra single-cell libraries whose deposits hold no raw counts.

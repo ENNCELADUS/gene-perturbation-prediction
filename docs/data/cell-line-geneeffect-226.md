@@ -47,6 +47,12 @@ error.
   source semantics and label availability.
 - `configs/benchmarks/cell_line_geneeffect_226_split_audit.json`: counts.
 - `src/data/builders/build_cell_line_geneeffect_226_split.py`: reproducible builder.
+- The commands that built the raw-UMI basal h5ad files of the 47 original lines, the PC9 and HeLa basal counts, the
+  UniProt cache and the ESM2 table are removed. Their outputs on the HPC stay in use. Read the code with
+  `git show c15f2c9:<path>`: `src/data/builders/materialize_exp13_original47_raw_umi.py` (with its input
+  `configs/benchmarks/context_screen_v2_basal_registry.json`), `src/data/builders/build_pc9_hela_basal.py`,
+  `src/data/builders/bootstrap_exp13_uniprot_cache.py` (with its input
+  `configs/benchmarks/exp13_uniprot_accession_aliases.json`) and `src/data/builders/precompute_esm2_embeddings.py`.
 - HPC: `data/sl_dependency_v0/processed/cell_line_geneeffect_226/benchmark_split_v1/`.
 
 The benchmark has 17,931 genes with at least five finite train labels and at least
