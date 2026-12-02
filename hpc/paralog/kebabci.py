@@ -73,6 +73,7 @@ from sl_common import (  # noqa: E402
     SCORED_SIDES,
     benchmark_rows,
     line_pair_labels,
+    write_line_scores,
 )
 
 from src.data.depmap import read_depmap_matrix  # noqa: E402
@@ -391,12 +392,17 @@ def main() -> None:
     covered = x_held[REQUIRED].notna().all(axis=1)
     score = pd.Series(np.nan, index=held.index)
     score[covered.index[covered]] = forest.predict_proba(x_held[covered])[:, 1]
-    fill = float(score[held["side"].isin(HELD_SIDES)].median())
-    out = held[["model_id", "gene_a", "gene_b"]].assign(
-        score=score.fillna(fill).to_numpy(), covered=score.notna().to_numpy()
+    covered_rows = held[score.notna()]
+    written = write_line_scores(
+        cli.out,
+        rows,
+        pd.Series(
+            score.dropna().to_numpy(),
+            index=pd.MultiIndex.from_frame(
+                covered_rows[["model_id", "gene_1", "gene_2"]]
+            ),
+        ),
     )
-    cli.out.mkdir(parents=True, exist_ok=True)
-    out.to_parquet(cli.out / "scores.parquet", index=False)
     scored = held.assign(score=score).dropna(subset=["score"])
     scored = scored[scored["condition"] == "genetic"]
 
@@ -409,9 +415,7 @@ def main() -> None:
         "training_rows": int(len(x_fit)),
         "training_sl_share": float(y_fit.mean()),
         "training_lines": int(fit.loc[keep, "model_id"].nunique()),
-        "held_rows": len(out),
-        "held_rows_covered_share": float(out["covered"].mean()),
-        "uncovered_score": fill,
+        **written,
         "auroc_covered_genetic": {
             side: auroc(scored[scored["side"] == side]) for side in SCORED_SIDES
         },

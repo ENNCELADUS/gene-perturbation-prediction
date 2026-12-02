@@ -5,8 +5,8 @@ dependencies of 2020 and no screen labels, so it reads no benchmark line; it is 
 refitted; it scores the pairs of the training lines as well as the held-out ones. A
 pair is matched by Entrez ID, named by DepMap 26Q1's symbol for that ID
 (Table S8's 2020 symbol when DepMap lacks the ID), in either order. A pair
-that is not in the table gets the table's median score (``covered`` false), so these
-pairs tie in the middle of the released scores (0.01-0.43; 0.5 would rank them first).
+that is not in the table gets the median score of the covered held-out rows (``covered``
+false), so these pairs tie.
 
     .venv/bin/python hpc/paralog/dekegel_scores.py --out outputs/sl/dekegel
 """
@@ -22,7 +22,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "hpc" / "common"))
 
-from sl_common import SCORED_SIDES, benchmark_rows  # noqa: E402
+from sl_common import benchmark_rows, write_pair_scores  # noqa: E402
 
 #: SHA-256 of the downloaded Table S8 (2026-11-12).
 TABLE_S8_SHA256 = "8925be5cf847b201f986b2326507e6ec8204f174a03dcfd627e8d08879e9ca6f"
@@ -81,26 +81,10 @@ def main() -> None:
     cli = parser.parse_args()
     table = table_s8(cli.table, entrez_symbols(cli.gene_effect))
     rows = benchmark_rows(cli.labels, cli.split)
-    pairs = rows.loc[rows["side"].isin(SCORED_SIDES), ["gene_a", "gene_b"]]
-    pairs = pairs.drop_duplicates().reset_index(drop=True)
-    key = pd.MultiIndex.from_arrays(
-        [
-            np.minimum(pairs["gene_a"], pairs["gene_b"]),
-            np.maximum(pairs["gene_a"], pairs["gene_b"]),
-        ]
-    )
-    score = table.set_index(["gene_1", "gene_2"])["score"].reindex(key).to_numpy()
-    covered = np.isfinite(score)
-    fill = float(table["score"].median())
-    out = pairs.assign(score=np.where(covered, score, fill), covered=covered)
-    cli.out.mkdir(parents=True, exist_ok=True)
-    out.to_parquet(cli.out / "scores.parquet", index=False)
+    scores = table.set_index(["gene_1", "gene_2"])["score"]
     metrics = {
         "table_pairs": len(table),
-        "uncovered_score": fill,
-        "pairs": len(out),
-        "pairs_covered": int(covered.sum()),
-        "pairs_covered_share": float(covered.mean()),
+        **write_pair_scores(cli.out, rows, scores),
     }
     (cli.out / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
     print(json.dumps(metrics))

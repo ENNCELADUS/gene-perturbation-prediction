@@ -12,7 +12,8 @@ could not keep (a gene outside PrimeKG, a line without DepMap expression, a trai
 row outside a genetic screen) gets the median of the scored held-out rows, so these
 rows tie. The chosen weights also score the validation and test rows on the fitted-side
 lines' mean expression graph (prepare.py's ``mean_input_cell_id``) into
-scores_mean_input.parquet, with the same fill.
+scores_mean_input.parquet, where an uncovered row gets the median of that table's
+scored held-out rows.
 
     PYTHONPATH=third_party/mit4sl/src .venv-mit4sl/bin/python hpc/mit4sl/train.py \
         --data data/mit4sl/benchmark --out outputs/sl/mit4sl/seed0 --device 0
@@ -93,7 +94,7 @@ official_model.CellLineGraphEncoder.forward = _cell_graphs
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "hpc" / "common"))
-from sl_common import HELD_SIDES  # noqa: E402
+from sl_common import HELD_SIDES, benchmark_rows, write_line_scores  # noqa: E402
 
 OFFICIAL_CODE = ROOT / "third_party/mit4sl"
 OFFICIAL_DATA = ROOT / "data/mit4sl/official/MultiOmics_feature"
@@ -237,35 +238,27 @@ def main() -> None:
         data[2] = ori[2] = mean_id  # every row on the mean-input graph
         mean_scores[n] = predict(model, loader[n], data, num_nodes, ori, device)
 
-    sides = json.loads(cli.split.read_text())
-    held_lines = {m for s in HELD_SIDES for m in sides[s]}
-    scored_lines = held_lines | set(sides["train"])
-    labels = pd.read_parquet(
-        cli.labels, columns=["model_id", "gene_a", "gene_b", "label"]
-    )
-    held = labels[labels["label"].notna() & labels["model_id"].isin(scored_lines)]
-    held = held[["model_id", "gene_a", "gene_b"]].drop_duplicates()
-
-    def table(scores: dict, names: tuple, lines: set, fill=None):
+    def keyed(scores: dict, names: tuple) -> pd.Series:
+        """The scores of prepare.py's keys files, by (model_id, gene_1, gene_2): the
+        labels store each pair sorted, so the keys' gene_a, gene_b are gene_1,
+        gene_2."""
         keys = pd.concat(
             [pd.read_csv(task / f"keys_{n}_0.csv").assign(score=scores[n])
              for n in names],
             ignore_index=True,
         )  # fmt: skip
-        out = held[held["model_id"].isin(lines)].merge(
-            keys, on=["model_id", "gene_a", "gene_b"], how="left"
-        )
-        if fill is None:
-            fill = float(out.loc[out["model_id"].isin(held_lines), "score"].median())
-        return out.assign(
-            covered=out["score"].notna(), score=out["score"].fillna(fill)
-        ), fill
+        return keys.set_index(["model_id", "gene_a", "gene_b"])["score"]
 
-    out, fill = table(best["scores"], ("train", *HELD_SIDES), scored_lines)
-    mean_out, _ = table(mean_scores, HELD_SIDES, held_lines, fill)
-    cli.out.mkdir(parents=True, exist_ok=True)
-    out.to_parquet(cli.out / "scores.parquet", index=False)
-    mean_out.to_parquet(cli.out / "scores_mean_input.parquet", index=False)
+    rows = benchmark_rows(cli.labels, cli.split)
+    written = write_line_scores(
+        cli.out, rows, keyed(best["scores"], ("train", *HELD_SIDES))
+    )
+    written_mean = write_line_scores(
+        cli.out,
+        rows[rows["side"].isin(HELD_SIDES)],
+        keyed(mean_scores, HELD_SIDES),
+        name="scores_mean_input",
+    )
     metrics = {
         "epochs": epochs,
         "learning_rate": hparams["effective_lr"],
@@ -274,9 +267,8 @@ def main() -> None:
         "best_val_auroc": best["val_auroc"],
         "train_auroc_at_best_epoch": train_auroc,
         "history": history,
-        "held_rows": len(out),
-        "held_rows_covered_share": float(out["covered"].mean()),
-        "uncovered_score": fill,
+        **written,
+        "mean_input": written_mean,
     }
     (cli.out / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
 

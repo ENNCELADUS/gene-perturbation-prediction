@@ -14,7 +14,8 @@ refitted on the SL split's lines (run.json "benchmark": true; after the deletion
   copies one global SynLethDB label to every line; here each line has its own.
 - Output: the SL probability of each (line, gene a, gene b) of the validation, test
   and (in sample) training lines; a pair whose genes are not both among the line's
-  deleted genes (its top 2,048 tokens) gets 0.5 and ties.
+  deleted genes (its top 2,048 tokens) gets the median score of the covered held-out
+  rows and ties.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ from sl_common import (  # noqa: E402
     benchmark_rows,
     line_pair_labels,
     split_sides,
+    write_line_scores,
 )
 
 NAMES = ["patient", "gene 1", "gene 2", "gene 1 ensembl", "gene 2 ensembl"]
@@ -159,13 +161,14 @@ def main() -> None:
     held_scores = held[["patient", "gene 1", "gene 2"]].assign(score=probs[:, 1])
     held_scores.columns = ["model_id", "gene_a", "gene_b", "score"]
 
-    every = labels[labels["side"].isin(SCORED_SIDES)]
-    every = every[["model_id", "gene_a", "gene_b"]].drop_duplicates()
-    scores = every.merge(held_scores, how="left", on=["model_id", "gene_a", "gene_b"])
-    scores = scores.assign(
-        covered=scores["score"].notna(), score=scores["score"].fillna(0.5)
+    written = write_line_scores(
+        out,
+        labels,
+        pd.Series(
+            probs[:, 1],
+            index=pd.MultiIndex.from_frame(held[["patient", "gene 1", "gene 2"]]),
+        ),
     )
-    scores.to_parquet(out / "scores.parquet", index=False)
     val_scores = held_scores.merge(
         val[["patient", "gene 1", "gene 2", "SL"]].set_axis(
             ["model_id", "gene_a", "gene_b", "SL"], axis=1
@@ -185,7 +188,7 @@ def main() -> None:
             roc_auc_score(val_scores["SL"].astype(int), val_scores["score"])
         ),
         "held_rows": len(held_rows),
-        "held_rows_covered_share": float(held_rows["covered"].mean()),
+        **written,
         "held_genetic_rows_covered_share": float(
             held_rows.loc[held_rows["condition"] == "genetic", "covered"].mean()
         ),
