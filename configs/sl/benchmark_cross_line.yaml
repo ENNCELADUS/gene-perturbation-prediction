@@ -1,14 +1,14 @@
 # The cross-line loss and the local gene-in-line data (SL protocol §20; design
 # docs/specs/2026-11-24-context-specific-sl-architecture-design.md §5, §6; plan
-# docs/specs/2026-11-24-cross-line-loss-plan.md) beside the finished run without cell tokens of SL protocol §19
+# docs/specs/2026-11-24-cross-line-loss-plan.md) beside the finished run without basal cell tokens of SL protocol §19
 # and the published baselines. The five runs are `hpc/run.sh sl-embedding configs/sl/<config>.yaml --run-id
 # <config>_seed0` for cross_line_frozen, cross_line_joint, cross_line_genes_input, cross_line_wide and
 # cross_line_depmap_dna. The reference run gets its four other-line controls from
 # `hpc/run.sh sl-embedding configs/sl/embedding_direct_mean_token.yaml --run-id embedding_direct_mean_token_seed0_v2
-# --line-input-controls`.
+# --basal-input-controls`.
 # `hpc/run.sh sl-baselines configs/sl/benchmark_cross_line.yaml --run-id benchmark_cross_line_seed0_v2` (CPU; `_v2`
 # since 2026-11-25: recall at 10% false positives, the chance-corrected AUPRC, and the cross-line ordering of every
-# scorer, with the model with cell tokens of SL protocol §19 and Kebabci on measured GeneEffect as two more rows).
+# scorer, with the model with basal cell tokens of SL protocol §19 and Kebabci on measured GeneEffect as two more rows).
 kind: sl_benchmark_baselines
 seed: 0
 output_root: outputs/sl
@@ -21,7 +21,7 @@ model: data/sl_dependency_v0/raw/depmap/Model.csv
 # the genes of the scored rows (the model's own stage-one numbers are in its results.md)
 stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
 extra_scores:
-  # the reference: the finished run without cell tokens (SL protocol §19), its model, its line-input controls,
+  # the reference: the finished run without basal cell tokens (SL protocol §19), its model, its basal-input controls,
   # its score with the line term and that score read in four other lines
   direct_mean_token: outputs/sl/embedding/embedding_direct_mean_token_seed0_v2/scores/embedding.parquet
   direct_mean_token_mean_input: outputs/sl/embedding/embedding_direct_mean_token_seed0_v2/scores/embedding_mean_input.parquet
@@ -30,7 +30,7 @@ extra_scores:
   direct_mean_token_line_term_other_line_2: outputs/sl/embedding/embedding_direct_mean_token_seed0_v2/scores/embedding_line_term_other_line_2.parquet
   direct_mean_token_line_term_other_line_3: outputs/sl/embedding/embedding_direct_mean_token_seed0_v2/scores/embedding_line_term_other_line_3.parquet
   direct_mean_token_line_term_other_line_4: outputs/sl/embedding/embedding_direct_mean_token_seed0_v2/scores/embedding_line_term_other_line_4.parquet
-  # the model with Tx1-3B cell tokens and the line term on own expression and PIE change (SL protocol §19)
+  # the model with Tx1-3B basal cell tokens and the line term on own expression and PIE change (SL protocol §19)
   direct_pie_change_line_term: outputs/sl/embedding/embedding_direct_pie_change_seed0_v2/scores/embedding_line_term.parquet
   # each run of the study: the score with the line term, the pair head alone, the model on the mean input, and
   # the score with the line term read in each of four other lines

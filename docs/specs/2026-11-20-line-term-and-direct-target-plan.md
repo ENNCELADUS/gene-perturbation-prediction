@@ -19,7 +19,7 @@ its results are in the [run record](../../results/sl_embedding_seed0/summary.htm
 
 Date: 2026-11-20. Status: run on 2026-11-20 (SL protocol §19, [record](../../results/sl_line_term_seed0/summary.html)): the
 direct target gives stage two trained weights and the score now changes with the line; the gain over the residual
-target holds on validation only; the line term and the cell tokens add nothing. The line term's base was changed
+target holds on validation only; the line term and the basal cell tokens add nothing. The line term's base was changed
 after the first runs (§3).
 
 ## 1. Question
@@ -32,8 +32,8 @@ Findings of the runs of 2026-11-19 and 2026-11-20 (run record, Tables 2, 6, 7, 8
 
 - **The model does not use the line.** With the fit lines' mean input in place of the line's own, the full model
   scores 0.509 / 0.498 against 0.500 / 0.485 (validation / test).
-- **The cell tokens add nothing.** Tx1-3B cell tokens minus no cell tokens: −0.008 [−0.029, +0.015] /
-  −0.016 [−0.052, +0.018]. CellNet's cell tokens give the same result, so the encoder is not the cause.
+- **The basal cell tokens add nothing.** Tx1-3B basal cell tokens minus no basal cell tokens: −0.008 [−0.029, +0.015] /
+  −0.016 [−0.052, +0.018]. CellNet's basal cell tokens give the same result, so the encoder is not the cause.
 - **The pretrained weights never reached stage two.** The early stop kept the model with the lowest GeneEffect loss on
   the SL training lines. That was the untrained model in all four runs (1.0503 before training, higher after every
   epoch). Its line tokens are zero, so the head on the frozen model read a constant and scored 0.1092.
@@ -50,7 +50,7 @@ Findings of the runs of 2026-11-19 and 2026-11-20 (run record, Tables 2, 6, 7, 8
 
 **Stage one trains on GeneEffect itself.** The target is `(GeneEffect − c) / s`, with one centre `c` and one scale `s`
 for every gene, fitted on the fit lines. The model must then learn how essential each gene is, as well as how a gene
-differs between lines. The bias of the mean-token map gives the model a term that is the same in every line, so no
+differs between lines. The bias of the basal-mean-token map gives the model a term that is the same in every line, so no
 new module is needed. The early stop does not change: the kept checkpoint has the lowest loss on the SL training
 lines, which stage one does not fit. With this target the untrained model predicts one value for every gene. Its loss
 is then far above that of a trained epoch (the gene mean alone gives a whole-line Pearson of about 0.92), so it cannot
@@ -76,7 +76,7 @@ s(c, A, B) = f(c, A, B) + D(c, A, B) − mean over r in R of D(r, A, B)
   is `s − f`.
 - Changed on 2026-11-20 after the first runs: the base was the pair score on the mean input; that score is weak for a
   model that reads the line (recall in the top 10% of 0.466 / 0.430 against 0.553 / 0.496 for the model with Tx1-3B
-  cell tokens), and the line term on it scored 0.288 / 0.279.
+  basal cell tokens), and the line term on it scored 0.288 / 0.279.
 
 ## 4. Gene-in-line features
 
@@ -96,10 +96,10 @@ value reads zeros and a presence flag of 0.
 ## 5. Rows of the study
 
 One config each, seed 0, run id `<config name>_seed0_v2` (the `_seed0` runs of 2026-11-20 used the old base, the pair
-score on the mean input). Every run writes five score tables: the model, its two line-input controls, the model with
+score on the mean input). Every run writes five score tables: the model, its two basal-input controls, the model with
 the line term, and the model and the line term on another line's input.
 
-| Config (`configs/sl/`) | Cell tokens | Gene-in-line features |
+| Config (`configs/sl/`) | Basal cell tokens | Gene-in-line features |
 | --- | --- | --- |
 | `embedding_direct.yaml` | Tx1-3B | own expression |
 | `embedding_direct_mean_token.yaml` | none | own expression |
@@ -117,7 +117,7 @@ The rows with the residual target are the finished runs `embedding_seed0`, `embe
   and minus itself on another line's input.
 - What the pretraining on the direct target adds: `embedding_direct` and `embedding_direct_mean_token` minus the
   finished runs of 2026-11-19 with the same inputs.
-- What the cells add: a row with Tx1-3B cell tokens minus the same row without cell tokens; the Tx1-3B gene-level row
+- What the cells add: a row with Tx1-3B basal cell tokens minus the same row without basal cell tokens; the Tx1-3B gene-level row
   and the PIE row minus `embedding_direct`.
 - The same differences on the harness's row sets: pairs on which the training lines differ, pairs that no training
   line called SL, new pairs.
@@ -468,7 +468,7 @@ def test_line_term_is_a_deviation_from_the_training_lines():
     pairs = embedding.pair_rows(data)
     every = np.arange(len(data.rows))
     torch.nn.init.normal_(model.mean_token[-1].weight, std=0.5)
-    on_mean = embedding.line_input_controls(model, data, pairs, LINE_CONFIG)["mean_input"]
+    on_mean = embedding.basal_input_controls(model, data, pairs, LINE_CONFIG)["mean_input"]
     # an untrained line head gives 0: the score is the pair score on the mean input
     start = embedding.line_term_scores(model, data, pairs, every, LINE_CONFIG)
     assert np.allclose(start, on_mean, atol=1e-5)
@@ -515,7 +515,7 @@ Expected: FAIL (`line_term_scores` is not defined).
 
 - A helper gives `D` for row positions read in one line: the gene-in-line features are
   `data.in_line[name][data.in_line_at[line]][genes].float()`, and index −1 reads the zero row.
-- `line_term_scores`: `p` from `model.pair` on the mean input (as `line_input_controls` builds it); `D` of the row's
+- `line_term_scores`: `p` from `model.pair` on the mean input (as `basal_input_controls` builds it); `D` of the row's
   line (or of `read(line)`); minus the mean of `D` over `R`. Compute each reference line's tokens once, with every
   cell of the line; chunk rows by `eval.rows_per_chunk`.
 - The step loss: lines and rows drawn as `pair_loss` draws them; `R` is `line_term.reference_lines` lines drawn with
@@ -527,7 +527,7 @@ Expected: FAIL (`line_term_scores` is not defined).
   `requires_grad` at the end.
 - `train`: after the chosen phase's scores and controls, when `config["line_term"]` is a mapping, run
   `fit_line_term`, load its weights and add the result. The other-line control uses the same seeded order as
-  `line_input_controls`.
+  `basal_input_controls`.
 - `run`: write the two new score tables and the two `metrics.json` keys. `rescore` writes the line term's other-line
   table too when the config has a line term.
 - `results_markdown`: a new table after Table 1, models as rows (the model; the model on the mean input; the model
@@ -726,7 +726,7 @@ Expected: FAIL (no such config).
   `[direct, embedding]`, `[direct_mean_token, embedding_mean_token]` and
   `[direct_line_term, kebabci_paralog_predicted]`.
 - `NAMES`: one entry for each scorer key. The model name is "Gene-knowledge, cell-set model, direct GeneEffect
-  target" (`direct`), with "without cell tokens", "PIE change in the line term" or "Tx1-3B gene embeddings in the line
+  target" (`direct`), with "without basal cell tokens", "PIE change in the line term" or "Tx1-3B gene embeddings in the line
   term" as the config says. The suffixes are ", context-ablated (the fit lines' mean input)", " on another line's
   input", " with the line term" and " with the line term on another line's input".
 - SL protocol §19, "The direct GeneEffect target and the line term (2026-11-20)": the content of §3 to §6 of this plan as rules

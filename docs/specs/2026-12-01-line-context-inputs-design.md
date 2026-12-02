@@ -1,19 +1,19 @@
-# Line-context inputs: comparison with PIE, and the study that ranks them
+# Context inputs: comparison with PIE, and the study that ranks them
 
 Date: 2026-12-01. Status: run on 2026-12-01; the record is SL protocol §23. Result: the linear pair head is the
-default model, and no input of the line makes it better in unseen lines. §8 to §10 hold the user's decisions of
+default model, and no context input makes it better in unseen lines. §8 to §10 hold the user's decisions of
 2026-12-01 that change §4: the success measure, the merge layers and the head study. The text ran with the open
 encoder `BAAI/bge-m3` (the `text-embedding-3-large` source of §1 is gone and the OpenAI account has no credits). Builds on the gene-knowledge, cell-set model of
 [SL protocol §18–§21](../04-sl-ranking-protocol.md) and on the
-[design of 2026-11-24](2026-11-24-context-specific-sl-architecture-design.md), which deferred the global line state
+[design of 2026-11-24](2026-11-24-context-specific-sl-architecture-design.md), which deferred the global basal state
 (its §7). The default training lines of §6 are in force now (SL protocol §22).
 
 ## 1. What the deep model reads today
 
 The best SL model (`src/model/sl_embedding.py`, `configs/sl/embedding_direct.yaml`) reads **no text about the cell
-line**. Its line input is expression only:
+line**. It reads the line through its basal expression only:
 
-- a mean token from the line's bridged pseudo-bulk (6,523 genes; DepMap bulk RNA for a bulk-only line);
+- a basal mean token from the line's bridged pseudo-bulk (6,523 genes; DepMap bulk RNA for a bulk-only line);
 - one token for each cell, from the cell's frozen Tx1-3B embedding;
 - in the line term, the line's own expression of the two genes.
 
@@ -32,13 +32,13 @@ output (`pie_change`) in one finished row, not PIE's inputs.
 | Perturbation token: STRING | network position of the gene | read (`string_space`) |
 | Perturbation token: DepMap | the gene's GeneEffect profile over DepMap lines | **excluded by a project rule** (no GeneEffect as model input, 2026-10-23) |
 | Perturbation token: PubChem, SMILES (and the drug profiles of its config: L1000, PRISM, JUMP) | drug text, structure and profiles | not applicable (genetic screens only) |
-| Evidence: unperturbed control mean | mean expression of the line's control cells | read (the mean token) |
+| Evidence: unperturbed control mean | mean expression of the line's control cells | read (the basal mean token) |
 | Evidence: same perturbation in other training contexts | the response to this perturbation where it was measured | not read as an input; the SL analogue is the pair's label in the training lines, which the pair head and the free gene deviation learn |
 | Evidence: same context, other training perturbations | the line's response to other perturbations | not applicable (a held-out line has no label; PIE's unseen-context setting has none either) |
 | Gene queries with NCBI Gene Info | one learned query for each output gene | the gene vector `u_g` |
 | — | — | read, not in PIE: one token for each cell (Tx1-3B) |
 
-One PIE input of the line is thus missing: the context text. Stage one tried it (GeneEffect protocol §16,
+One PIE context input is thus missing: the context text. Stage one tried it (GeneEffect protocol §16,
 [record](../../results/stage_one_architecture/README.md)): the reader on the text alone gave a per-line residual
 Spearman of 0.083 validation / 0.103 test, below the reader on lineage alone (0.109 / 0.143; text minus lineage
 −0.026 [−0.065, +0.010] / −0.040 [−0.072, −0.011]). That is a GeneEffect result, not an SL result, and it gives the
@@ -91,10 +91,10 @@ the two is the noise of one training (SL protocol §8 records that one config's 
 Two entry points, one for each grain. Both end in a zero layer, so the untrained row is the base.
 
 - **A line-level input** `x(c)` (text, lineage, signatures, a profile in principal components) becomes one more
-  token: `h_g(c) = t_0 + T(x(c)) + Σ_i α_gi t_i`. `T` is an MLP of the mean token's form. This is the first of the
-  five merge layers of §9 (config `model.line_inputs`).
-- **A gene-in-line input** `x(c, g)` (mutation, copy number, protein, methylation) enters the embedding of the gene
-  in the line: `h_g(c) = t_0 + Σ_i α_gi t_i + E(x(c, g))`, with `E` linear (config `model.gene_inputs`, merge
+  token: `h_g(c) = t_0 + T(x(c)) + Σ_i α_gi t_i`. `T` is an MLP of the basal mean token's form. This is the first of the
+  five merge layers of §9 (config `model.context_inputs`).
+- **A gene-level context input** `x(c, g)` (mutation, copy number, protein, methylation) enters the embedding of the gene
+  in the line: `h_g(c) = t_0 + Σ_i α_gi t_i + E(x(c, g))`, with `E` linear (config `model.gene_context_inputs`, merge
   `add`). The second form, `scale`, is `h_g(c) ⊙ (1 + E(x(c, g)))`.
 
 Both entry points train in stage one and in stage two. Stage one has 928 fit lines, so a line-level vector cannot
@@ -173,8 +173,8 @@ records did not show the group.
 
   | Model | Lines with GeneEffect (12 / 11) | Lines without GeneEffect (5 / 5) |
   | --- | --- | --- |
-  | Model with Tx1-3B cell tokens, PIE change in the line term | 0.616 / 0.527 | 0.406 / 0.445 |
-  | Model without cell tokens, with the line term | 0.594 / 0.552 | 0.441 / 0.402 |
+  | Model with Tx1-3B basal cell tokens, PIE change in the line term | 0.616 / 0.527 | 0.406 / 0.445 |
+  | Model without basal cell tokens, with the line term | 0.594 / 0.552 | 0.441 / 0.402 |
   | The wide row with the bulk-RNA training lines | 0.601 / 0.512 | 0.416 / **0.496** |
   | PromptCASL | 0.535 / 0.466 | 0.369 / 0.406 |
   | MuSL | 0.493 / 0.469 | 0.343 / 0.343 |
@@ -186,7 +186,7 @@ records did not show the group.
   baseline's and the random level: the lines differ (three are non-cancer lines, two are HeLa lines). For the model with cell
   tokens, the test AUROC is 0.779 in the lines without GeneEffect and 0.786 in the lines with it; on validation
   0.767 and 0.840. The score follows the line's input on validation and not on test: own input minus another
-  line's input is +0.070 [+0.046, +0.098] / −0.006 [−0.029, +0.014] (the model without cell tokens). Five lines on
+  line's input is +0.070 [+0.046, +0.098] / −0.006 [−0.029, +0.014] (the model without basal cell tokens). Five lines on
   each side: an interval between the two groups is not computed.
 - **In the study.** The five test lines are the second test set (SL protocol §22): every row of §4 reports the
   four ranking metrics on it. No new data is needed.
@@ -201,7 +201,7 @@ value: each is the record of its run.
 - **Record of the one finished row** (§21, on the wide row): recall 0.525 / 0.498 against 0.511 / 0.488, inside the
   interval. In the runs trained again on 2026-11-26 (§5), the five test lines without GeneEffect score 0.496 with
   the bulk-RNA lines against 0.445 without; the five validation lines 0.416 against 0.429.
-- **Not yet run**: the best model's config with these lines and with cell tokens. A bulk-only line has no cells.
+- **Not yet run**: the best model's config with these lines and with basal cell tokens. A bulk-only line has no cells.
 - **Two consequences, part of §4.5.** The harness counts a pair as seen from the split's 44 training lines, so a
   pair that only a bulk-RNA line holds is a new pair there (`results.md` of a run gives the count); the harness
   must read the 80 lines (done: `bulk_training_lines` of a harness config). By their code, KG4SL, PromptCASL,
@@ -235,27 +235,27 @@ lines. Line specificity is in no choice and no table of this study.
 4. **Training noise**: the difference between the two trainings of the base is printed beside every table, as a
    reference for the reader.
 
-## 9. Merge layers of a line input
+## 9. Merge layers of a context input
 
-`x` is the line input with its presence flag; every layer ends in a zero layer (`src/model/sl_embedding.py`,
-`LINE_MERGES`).
+`x` is the context input with its presence flag; every layer ends in a zero layer (`src/model/sl_embedding.py`,
+`CONTEXT_MERGES`).
 
 | Merge layer | Formula | Trains in |
 | --- | --- | --- |
 | Added token (`token`) | `t_0 + T(x)` | stage one and two |
-| FiLM on the line state (`film`) | `(1 + γ(x)) ⊙ h_g(c) + β(x)` | stage one and two |
+| FiLM on the basal state (`film`) | `(1 + γ(x)) ⊙ h_g(c) + β(x)` | stage one and two |
 | Token in the cell attention (`attention`) | `T(x)` is one more token of the softmax over the line's cells | stage one and two |
 | Gated sum (`gate`) | `t_0 + σ(G[t_0 ; x]) ⊙ T(x)` | stage one and two |
 | FiLM on the pair head (`head_film`) | `(1 + γ(x)) ⊙ a + β(x)`, `a` the head's first-layer output | stage two only |
 
-- The gate reads the mean token `t_0`, not `h_g(c)`: one gate for the line, not one for each gene.
+- The gate reads the basal mean token `t_0`, not `h_g(c)`: one gate for the line, not one for each gene.
 - The attention token has the value zero when untrained and takes one share of the softmax (one cell among the
   line's cells), so this row is not exactly the base before training. A line without cells reads `t_0 + T(x)`.
 - For the linear head, the head's FiLM scales its input; for the factorization head, the two genes' factors.
 - The text and the lineage each run with all five layers. The layer chosen by §8 is the layer of the other
   line-level rows (DNA signatures, RPPA, metabolites, miRNA, histone marks).
-- Left out: concatenation at the mean token's input (the weakest form), a low-rank hypernetwork on the head (the
-  highest capacity for 80 lines) and conditional normalization (the base has no norm on the line state).
+- Left out: concatenation at the basal mean token's input (the weakest form), a low-rank hypernetwork on the head (the
+  highest capacity for 80 lines) and conditional normalization (the base has no norm on the basal state).
 
 ## 10. The head study: a simpler stage-two predictor
 
@@ -275,7 +275,7 @@ a score for an anchor without a gene vector (`model.head`, `HEADS`).
 | `set` | `ρ(g(V_A) + g(V_B))`, `g` one layer, `ρ` an MLP (64) |
 
 Each of the five single-head arms runs without and with the line's own expression of each gene at the gene-level
-entry (`model.gene_inputs.expression`), the value the line term read: twelve trainings
+entry (`model.gene_context_inputs.expression`), the value the line term read: twelve trainings
 (`configs/sl/head_*.yaml`, harness `configs/sl/benchmark_head_study.yaml`). The head chosen by §8, with its
 own-expression setting, is the base of every later arm. A training under one seed gives the same numbers again on
 the H20, so the spread between trainings is read from a second training with seed 1.

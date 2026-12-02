@@ -1,6 +1,7 @@
 """The gene-knowledge, cell-set model: the untrained model predicts the gene mean, the
-pair score does not change with the order of the two genes, the order and the number
-of the cells do not change the output, and a line without cells reads its mean token."""
+pair score does not change with the order of the two genes, the order and the number of
+the cells do not change the output, and a line without cells reads its basal mean
+token."""
 
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ import torch
 from src.model.sl_embedding import (
     GENE_MERGES,
     HEADS,
-    LINE_MERGES,
+    CONTEXT_MERGES,
     PAIR_WIDTH,
     WIDTH,
     GeneLineModel,
@@ -29,8 +30,8 @@ def model(
     line_input: str = "model",
     pair_width: int = 0,
     head: str = "full",
-    gene_inputs: dict | None = None,
-    line_inputs: dict | None = None,
+    gene_context_inputs: dict | None = None,
+    context_inputs: dict | None = None,
 ) -> GeneLineModel:
     torch.manual_seed(seed)
     present = torch.ones(GENES, dtype=torch.bool)
@@ -42,8 +43,8 @@ def model(
         hidden=16,
         head_hidden=16,
         head=head,
-        gene_inputs=gene_inputs or {},
-        line_inputs=line_inputs or {},
+        gene_context_inputs=gene_context_inputs or {},
+        context_inputs=context_inputs or {},
         gene_in_line={"own": 3},
         line_input=line_input,
         pair_in_line=pair_width,
@@ -68,7 +69,7 @@ def test_untrained_model_predicts_the_gene_mean():
     fresh = GeneLineModel(
         {"text": (torch.randn(GENES, 5), torch.ones(GENES, dtype=torch.bool))},
         expression_dim=EXPRESSION, cell_dim=CELL, hidden=16, head_hidden=16,
-        head="full", gene_inputs={}, line_inputs={},
+        head="full", gene_context_inputs={}, context_inputs={},
         gene_in_line={}, line_input="model", pair_in_line=0,
     )  # fmt: skip
     z = fresh.dependency(fresh.gene_vectors()[:-1], fresh.tokens(*inputs()))
@@ -206,7 +207,7 @@ def test_the_genes_input_reads_no_line_token_and_no_gene_deviation():
     mean = line.mean
     base = term(mean, own)
     assert base.abs().sum() > 0
-    assert torch.allclose(base, term(mean + 3.0, own))  # another mean token
+    assert torch.allclose(base, term(mean + 3.0, own))  # another basal mean token
     with torch.no_grad():
         built.deviation.add_(1.0)
     assert torch.allclose(base, term(mean, own))  # another gene deviation
@@ -237,7 +238,7 @@ def test_the_genes_input_is_the_same_for_both_orders_and_reads_a_zero_anchor():
 
 @pytest.mark.parametrize("head", HEADS)
 def test_every_head_form_is_the_same_for_both_orders_and_reads_a_zero_anchor(head):
-    built = model(head=head, line_inputs={"text": (4, "head_film")})
+    built = model(head=head, context_inputs={"text": (4, "head_film")})
     expression, cells, mask = inputs(lines=1)
     u = built.gene_vectors()
     a, b = torch.tensor([0, 2, -1, 5]), torch.tensor([1, 4, 3, 5])
@@ -263,9 +264,9 @@ def test_every_head_form_is_the_same_for_both_orders_and_reads_a_zero_anchor(hea
     assert not film & {id(p) for p in built.backbone()}
 
 
-@pytest.mark.parametrize("merge", LINE_MERGES)
-def test_an_untrained_line_input_leaves_the_model_as_it_is(merge):
-    built = model(line_inputs={"text": (4, merge)})
+@pytest.mark.parametrize("merge", CONTEXT_MERGES)
+def test_an_untrained_context_input_leaves_the_model_as_it_is(merge):
+    built = model(context_inputs={"text": (4, merge)})
     expression, cells, mask = inputs()
     u = built.gene_vectors()
     text = {"text": torch.randn(3, 4)}
@@ -300,8 +301,8 @@ def test_an_untrained_line_input_leaves_the_model_as_it_is(merge):
 
 
 @pytest.mark.parametrize("merge", GENE_MERGES)
-def test_a_gene_input_enters_the_line_state_of_its_gene(merge):
-    built = model(gene_inputs={"copy": (3, merge)})
+def test_a_gene_context_input_enters_the_basal_state_of_its_gene(merge):
+    built = model(gene_context_inputs={"copy": (3, merge)})
     expression, cells, mask = inputs()
     u = built.gene_vectors()
     table = torch.randn(3, GENES + 1, 3)
@@ -328,16 +329,18 @@ def test_a_gene_input_enters_the_line_state_of_its_gene(merge):
     assert torch.allclose(forward, backward, atol=1e-5)
     assert torch.all(built.gene_pair(u[a], u[b], one, one.of(a), one.of(b))[0][1] == 0)
     with pytest.raises(TypeError):
-        built.embed(u[:-1], line)  # a model with a gene input does not run without it
+        built.embed(
+            u[:-1], line
+        )  # a model with a gene-level context input does not run without it
 
 
 def test_unknown_forms_are_refused():
     with pytest.raises(ValueError, match="head"):
         model(head="deep")
     with pytest.raises(ValueError, match="merge"):
-        model(line_inputs={"text": (4, "concat")})
+        model(context_inputs={"text": (4, "concat")})
     with pytest.raises(ValueError, match="merge"):
-        model(gene_inputs={"copy": (3, "token")})
+        model(gene_context_inputs={"copy": (3, "token")})
 
 
 def test_an_unknown_line_input_is_refused():

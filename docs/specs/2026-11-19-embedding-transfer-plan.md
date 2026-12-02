@@ -2,7 +2,7 @@
 
 Date: 2026-11-19. Status: run on 2026-11-19 (SL protocol §18,
 [record](../../results/sl_embedding_seed0/summary.html)): above the published baselines on all pairs; the pretraining and
-the cell tokens add nothing. This plan follows the goal set on 2026-11-19 (blueprint §5):
+the basal cell tokens add nothing. This plan follows the goal set on 2026-11-19 (blueprint §5):
 the result that counts is SL ranking in held-out lines. Stage one is pretraining. Its GeneEffect accuracy is reported
 and is no bar. Stage two reads the deep model's embeddings, not its predicted GeneEffect. It is a plan, not a
 protocol. The study asks one question of one architecture (§3): can a deep model beat the baselines on SL?
@@ -35,8 +35,8 @@ validation, 16 test). Exact counts are fixed when the inputs are built.
 | DepMap GeneEffect 26Q1, every GeneEffect gene | about 935: the 979 labelled fit lines of the SL split less the SL training lines | the pretraining target, `(GeneEffect − gene mean) / residual SD` |
 | GeneEffect of the SL training lines | up to 44 | not fitted; the early stop of pretraining (out of sample), and the stage-one numbers |
 | GeneEffect of the SL validation and test lines | 33 | never read by a model; stage-one numbers only |
-| Bulk RNA | the bulk-only labelled lines (about 600) | line input for a line without cells |
-| Basal single cells | 455 lines with cells, median about 260 cells | line input: their mean, or the cells themselves (§3) |
+| Bulk RNA | the bulk-only labelled lines (about 600) | basal input for a line without cells |
+| Basal single cells | 455 lines with cells, median about 260 cells | basal input: their mean, or the cells themselves (§3) |
 
 No SL line, training or held out, gives a GeneEffect label to the fit. Thus one model reads every SL line out of
 sample, in one coordinate system, and no fold models are needed. Gene means, the residual SD and input scaling are
@@ -62,8 +62,8 @@ pair (A, B) in line c ──► pair head on V and on the cells ──► SL sco
 | Module | Form | Frozen models and sources | Inductive bias |
 | --- | --- | --- | --- |
 | Gene encoder | `u_g = P_text(k_text) + P_prot(k_prot) + P_net(k_net) + r_g`: one linear projection for each source, summed, plus a free deviation `r_g` pulled to zero by weight decay; 32 wide | function text (text-embedding-3-large over NCBI Gene descriptions, PIE's source), ESM C 600M protein embedding, STRING v12 network space | genes with related function, protein or network position start close together; the free part holds what GeneEffect adds |
-| Line encoder | tokens, 32 wide: the mean token `t_0`, an MLP over the mean expression of the line; a cell token `t_i = W e_i` for each cell `i`. Any number of cells: a random subset at each training step, all at scoring. A bulk-only line has `t_0` only. The number of cells is no input | Tx1-3B embedding `e_i` of each cell (cached) | the line is a set of cells, not one profile; order and count of the cells do not change the output |
-| Gene-specific reading | `α_g = softmax_i(q(u_g) · t_i)` over the cells, `h_g(c) = t_0 + Σ_i α_gi t_i`, `V(g, c) = u_g ⊙ h_g(c)`, `z(g, c) = Σ_k V_k(g, c)` | none | each gene weights the line's cells in its own way; the weights are normalised over the cells alone, so the number of cells does not move the mean token's share |
+| Line encoder | tokens, 32 wide: the basal mean token `t_0`, an MLP over the mean expression of the line; a basal cell token `t_i = W e_i` for each cell `i`. Any number of cells: a random subset at each training step, all at scoring. A bulk-only line has `t_0` only. The number of cells is no input | Tx1-3B embedding `e_i` of each cell (cached) | the line is a set of cells, not one profile; order and count of the cells do not change the output |
+| Gene-specific reading | `α_g = softmax_i(q(u_g) · t_i)` over the cells, `h_g(c) = t_0 + Σ_i α_gi t_i`, `V(g, c) = u_g ⊙ h_g(c)`, `z(g, c) = Σ_k V_k(g, c)` | none | each gene weights the line's cells in its own way; the weights are normalised over the cells alone, so the number of cells does not move the basal mean token's share |
 | Pair head | line level: `[V_A + V_B ; \|V_A − V_B\| ; V_A ⊙ V_B]`. Cell level: `Σ_i w_i (u_A ⊙ t_i) ⊙ (u_B ⊙ t_i)`, with `w_i` the normalised product `α_Ai α_Bi` over the cells. Both, with the design of the screen, go into one MLP that gives `s(c, A, B)` | none | the score is the same for (A, B) and (B, A); the cell-level term holds whether the two genes' states are in the same cells, which no line vector can hold |
 
 No perturbation-response data and no perturbation model are used. PIE describes a gene by the same sources as the
@@ -91,13 +91,13 @@ between designs are not part of this plan yet.
 | Part | Reuses |
 | --- | --- |
 | Stage-one inputs on the SL split, with the SL lines as input only; Tx1 embeddings of the SL lines that lack them | the stage-one input steps (`src/experiments/stage_one/ladder_inputs.py`), the Tx1 cache |
-| The model: gene encoder with the free deviation, cell tokens, the gene-specific reading | the gene encoder, `GeneReader` and the per-channel attention of `src/model/stage_one.py`; the stage-one trainer |
+| The model: gene encoder with the free deviation, basal cell tokens, the gene-specific reading | the gene encoder, `GeneReader` and the per-channel attention of `src/model/stage_one.py`; the stage-one trainer |
 | A stage-two module on the benchmark rows that trains the pair head, trains the whole model further and writes score tables for the harness | `fit_head` (`src/experiments/sl/stage_two.py`); rows and weights of `src/experiments/sl/conditional.py` |
 
 ## 6. Background
 
-Earlier candidates, not in the study now: the same model with a free gene vector only, with the mean token only, or
-with PCA cell tokens; an additive form `Γ(u_g + h(c))` (C3TL, arXiv 2603.13051); PIE's predicted response as the
+Earlier candidates, not in the study now: the same model with a free gene vector only, with the basal mean token only, or
+with PCA basal cell tokens; an additive form `Γ(u_g + h(c))` (C3TL, arXiv 2603.13051); PIE's predicted response as the
 gene-in-line embedding.
 
 Survey of the latest AIVC models (2026-11-19, an agent's reading of abstracts and project pages; two sources
@@ -109,7 +109,7 @@ checked directly):
   perturbation response or dependency.
 - "Cross-Cell-Line Perturbation Prediction Needs Controls" (NeurIPS 2026 poster 139089): none of five frozen
   single-cell foundation-model encoders, as the context of each cell, matches a PCA or an empty encoder in a strict
-  held-out-line test. This is the main risk of the Tx1 cell tokens.
+  held-out-line test. This is the main risk of the Tx1 basal cell tokens.
 - Cole et al. (bioRxiv 10.64898/2026.02.18.706454): knowledge embeddings of genes (STRING, text) are above
   foundation-model gene embeddings for perturbation prediction.
 - Stack (bioRxiv 10.64898/2026.01.09.698608) and X-Cell (Xaira): a set of cells as the unit, gene tokens that attend

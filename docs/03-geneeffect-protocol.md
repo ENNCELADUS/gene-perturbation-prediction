@@ -1225,13 +1225,13 @@ commands; the record is [results/stage_one_gene_reader/](../results/stage_one_ge
   54 outside the decode panel, which the linear model predicts. So epoch 0 equals the linear model row on every gene
   the selector and within-gene R² read. The loss (§16: MSE plus the dependency term) covers these genes; every other
   gene predicts the base.
-- **Line input.** `input: components`: the linear model's 128 expression components (fitted on the frame, or outside
+- **Basal input.** `input: components`: the linear model's 128 expression components (fitted on the frame, or outside
   fold k in a fold run); `input: expression`: the mean channel (`mean/mean_channel.parquet`, 9,929 genes). Each column
   is standardised on the run's training lines.
 - **Fold runs.** `stage-one-linear-model` also writes `predictions_fold<k>.parquet` for every ladder line: fold k,
   validation and test from the fit without fold k, every other frame line out of fold within that fit (fit without
   folds k and j). A fold run reads these with its own base `m_g`, so no input it reads saw fold k's labels.
-- **Control** (`data.permuted: true` with a line-level input). One seeded permutation of all lines moves the line input
+- **Control** (`data.permuted: true` with a line-level input). One seeded permutation of all lines moves the basal input
   (line c reads line π(c)'s input); the linear model's prediction, the targets and the genes stay each line's own.
 - **Rows.** The reader on components and on expression, each at weight decay 0.01 (the earlier arms' value) and 1.0
   (a strong pull toward the linear model), and the control of each: eight configs, each a main run and five fold runs.

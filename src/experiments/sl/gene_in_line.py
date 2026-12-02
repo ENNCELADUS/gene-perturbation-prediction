@@ -12,23 +12,23 @@ These CPU steps also write the bulk-only lines of the split file with a labelled
 (``bulk_only_lines``): such a line has no cell file, so its wide expression is its
 DepMap bulk RNA, mapped gene by gene onto the pseudo-bulk (``wide_profiles``).
 ``depmap_mutation`` and ``depmap_copy_number`` write every line of the split file,
-single-cell or bulk-only: as a gene input of the model (``model.gene_inputs`` of an
-``sl_embedding`` config) a cache is also read for stage one's fit lines.
+single-cell or bulk-only: as a gene-level context input of the model
+(``model.gene_context_inputs`` of an ``sl_embedding`` config) a cache is also read for
+stage one's fit lines.
 
-The ``line_*`` steps write the line inputs of the model (``model.line_inputs``), one
-table for each: ``<out>/line_inputs/<name>.parquet`` (ModelID x values, every line the
-source holds) and ``<name>.json`` (its lines, columns and the SL lines it covers).
+The ``line_*`` steps write the context inputs of the model (``model.context_inputs``),
+one table for each: ``<out>/line_inputs/<name>.parquet`` (ModelID x values, every line
+the source holds) and ``<name>.json`` (its lines, columns and the SL lines it covers).
 ``line_context_text``: the Cellosaurus text vector of the ladder's ``context_text``
 cache (PIE's encoder, ``text-embedding-3-large``). ``line_cellosaurus_text``: the same
 texts (``context.descriptions``, from ``src.data.builders.cellosaurus_context
 --texts-only``) embedded with the open model of ``context.text_model``
-(Qwen/Qwen3-Embedding-8B), on a GPU when there is one. ``line_lineage``: one 0/1
-column for each OncotreeLineage of DepMap's
-``Model.csv``. The five tables of the ``context`` files (docs/data/depmap-context.md):
-``line_dna_signatures`` (DepMap's global DNA signatures), ``line_rppa``,
-``line_metabolites``, ``line_mirna`` (``log2(1 + count)``) and ``line_histone`` (CCLE
-2019; a CCLE name is mapped to its ModelID through ``Model.csv``). The model fits the
-scale and the components on its own fit lines.
+(Qwen/Qwen3-Embedding-8B), on a GPU when there is one. ``line_lineage``: one 0/1 column
+for each OncotreeLineage of DepMap's ``Model.csv``. The five tables of the ``context``
+files (docs/data/depmap-context.md): ``line_dna_signatures`` (DepMap's global DNA
+signatures), ``line_rppa``, ``line_metabolites``, ``line_mirna`` (``log2(1 + count)``)
+and ``line_histone`` (CCLE 2019; a CCLE name is mapped to its ModelID through
+``Model.csv``). The model fits the scale and the components on its own fit lines.
 
 Two more caches of the ``context`` files, for every line of the split file:
 ``protein_abundance`` (the Sanger DIA protein matrix; a UniProt accession is mapped to
@@ -494,7 +494,7 @@ def sl_coverage(config: Mapping[str, Any], held: Any) -> dict[str, dict[str, int
 
 
 def write_line_table(config: Mapping[str, Any], name: str, frame: pd.DataFrame) -> None:
-    """The line input ``name`` (ModelID x values) and its report: the lines and
+    """The context input ``name`` (ModelID x values) and its report: the lines and
     columns it holds, and the labelled SL lines it covers (``sl_coverage``)."""
     frame = frame.astype(np.float32)
     frame.index = frame.index.astype(str)
@@ -822,8 +822,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             set(labels.loc[labels["label"].notna(), "model_id"]),
         ),
     ]
-    # every line of the split file: the DepMap caches are gene inputs of the model,
-    # which reads them for stage one's fit lines too
+    # every line of the split file: the DepMap caches are gene-level context inputs of
+    # the model, which reads them for stage one's fit lines too
     from src.data.extra_lines import load_bulk_lines
 
     split = split_of(config)

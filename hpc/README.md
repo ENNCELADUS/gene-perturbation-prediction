@@ -26,7 +26,7 @@ prints every command's arguments.
 | `sl-embedding-queue` | a queue of `sl-embedding` runs, one process for each listed GPU (a GPU listed twice runs two); run id `<config file name>_seed<N>` (`--seed N` replaces the config's seed; `--tag TAG` adds `_TAG`); a finished run is skipped; `--shard I/N` splits one list between containers (`sl.embedding_queue`) | the listed GPUs | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-slidr` | SLIdR, ported to Python, scores for `sl-baselines` (`sl.slidr`) | CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-pie-pass`, `sl-pie-editor` | the PIE editor of the SL backbone: PIE's profile changes, then the scores (`sl.pie_pass`, `sl.pie_editor`) | PIE on GPUs (`.venv-pie`); the editor on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
-| `sl-gene-in-line` | the gene-in-line caches of the SL model: Tx1-3B's gene embeddings, PIE's predicted changes, wide expression, spread over cells, paralog and complex buffers, DepMap mutations and copy number; and the line-input tables (`line_context_text`, `line_lineage`) (`sl.gene_in_line`) | Tx1-3B on GPUs; the others on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
+| `sl-gene-in-line` | the gene-in-line caches of the SL model: Tx1-3B's gene embeddings, PIE's predicted changes, wide expression, spread over cells, paralog and complex buffers, DepMap mutations and copy number; and the context-input tables (`line_context_text`, `line_lineage`) (`sl.gene_in_line`) | Tx1-3B on GPUs; the others on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 
 GPU use, measured on 30838 in October 2026 (one H20 per job unless noted; SM is `nvidia-smi dmon`'s busy share):
 
@@ -439,9 +439,9 @@ OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 nohup hpc/run.sh sl-baselines configs/sl/b
 The gene-knowledge, cell-set model (SL protocol §18) is one run on one GPU: `sl-embedding` pretrains the model on the
 GeneEffect of the lines without an SL label, trains the pair head on its gene-in-line embeddings, then the whole
 model, and writes `scores/embedding.parquet`, `predictions.parquet`, `metrics.json` and `results.md` under
-`outputs/sl/embedding/<run id>/`. It also writes the line-input controls, the same weights with each line's input
+`outputs/sl/embedding/<run id>/`. It also writes the basal-input controls, the same weights with each line's input
 replaced: `scores/embedding_mean_input.parquet` (the fit lines' mean input, no cells: the context-ablated row) and
-`scores/embedding_other_line.parquet` (another line's input). `--line-input-controls` writes these two tables for
+`scores/embedding_other_line.parquet` (another line's input). `--basal-input-controls` writes these two tables for
 a finished run from its `best.pt`, without training. It reads the gene sources of the stage-one inputs (`ladder/gene_sources/`) and the
 cache of every cell's embedding (`cell_embeddings`: Tx1's, or CellNet's), and stops if a line with cells is not in it. Two inputs are built first when they are
 absent: the three gene sources (function text, ESM C, STRING space; `--sources` leaves out ESM3 and Gene2vec) and the
@@ -476,11 +476,11 @@ for i in 0 1 2 3; do
 done
 CUDA_VISIBLE_DEVICES=2 setsid nohup hpc/run.sh sl-embedding configs/sl/embedding_cellnet.yaml \
   --run-id embedding_cellnet_seed0 > outputs/launches/embedding_cellnet_seed0.log 2>&1 < /dev/null &
-# the same model without its cell tokens (needs no Tx1 cache)
+# the same model without its basal cell tokens (needs no Tx1 cache)
 CUDA_VISIBLE_DEVICES=1 setsid nohup hpc/run.sh sl-embedding configs/sl/embedding_mean_token.yaml \
   --run-id embedding_mean_token_seed0 > outputs/launches/embedding_mean_token_seed0.log 2>&1 < /dev/null &
-# the line-input controls of a run that finished before 2026-11-20 (a later run writes them itself)
-CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding configs/sl/embedding.yaml --run-id embedding_seed0 --line-input-controls
+# the basal-input controls of a run that finished before 2026-11-20 (a later run writes them itself)
+CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding configs/sl/embedding.yaml --run-id embedding_seed0 --basal-input-controls
 hpc/run.sh sl-baselines configs/sl/benchmark_embedding.yaml --run-id benchmark_embedding_seed0_v3
 ```
 
@@ -529,7 +529,7 @@ for STEP in wide_expression cell_spread paralog_buffer complex_buffer partner_lo
 done
 # the reference run's four other-line controls, from its best.pt (no training)
 CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding configs/sl/embedding_direct_mean_token.yaml \
-  --run-id embedding_direct_mean_token_seed0_v2 --line-input-controls
+  --run-id embedding_direct_mean_token_seed0_v2 --basal-input-controls
 i=0
 for NAME in cross_line_frozen cross_line_joint cross_line_genes_input cross_line_wide cross_line_depmap_dna; do
   CUDA_VISIBLE_DEVICES=$((i % 4)) setsid nohup hpc/run.sh sl-embedding configs/sl/$NAME.yaml --run-id ${NAME}_seed0 \
@@ -541,7 +541,7 @@ hpc/run.sh sl-baselines configs/sl/benchmark_cross_line.yaml --run-id benchmark_
 ```
 
 The rows of SL protocol §21 are the wide row on the v2 caches (`cross_line_wide_v2`), then that row with one change
-each: the bulk-RNA training lines (`cross_line_80_lines`), the wide mean token (`cross_line_wide_token`) and the
+each: the bulk-RNA training lines (`cross_line_80_lines`), the wide basal mean token (`cross_line_wide_token`) and the
 pair-in-line features (`cross_line_pair_in_line`). The cache root is `data/sl_gene_in_line/v2` since 2026-11-25
 (each gene's 10th percentile is over the SL training lines that measure it); `v1` keeps the caches of the earlier
 runs, and `tx1_gene` and `pie_change` of `v2` are links to `v1`. The CPU cache steps also write the split file's
@@ -572,11 +572,11 @@ CUDA_VISIBLE_DEVICES=0 setsid nohup hpc/run.sh sl-embedding configs/sl/embedding
   --run-id embedding_direct_bulk_lines_seed0 > outputs/launches/embedding_direct_bulk_lines_seed0.log 2>&1 < /dev/null &
 ```
 
-The head study and the line-context input study (SL protocol §23,
+The head study and the context input study (SL protocol §23,
 [design](../docs/specs/2026-12-01-line-context-inputs-design.md) §8 to §10) run on a branch worktree of the H20
 (`/2023533015/VCC_Project_line_context`, with links to the shared `data`, `outputs` and environments) when the
-shared checkout must stay on `main`. First the CPU steps: the line-input tables, and the two DepMap caches for
-every line of the split file (a gene input is read for stage one's fit lines too). The Cellosaurus text source must
+shared checkout must stay on `main`. First the CPU steps: the context-input tables, and the two DepMap caches for
+every line of the split file (a gene-level context input is read for stage one's fit lines too). The Cellosaurus text source must
 be in `data/geneeffect_joint/v2/ladder/context_text/` (built on the Mac, as above):
 
 ```bash
@@ -625,7 +625,7 @@ from a second seed: `hpc/run.sh sl-embedding-queue --gpus 0 --seed 1 CONFIG`.
 
 **One text encoder** (SL protocol §24): the two texts the model reads come from one open encoder,
 `Qwen/Qwen3-Embedding-8B` (Apache-2.0, 15 GB; through the mirror into `HF_HOME=/2023533015/.cache/huggingface`; the
-mirror answers 429 at times, so try again). The line text of the five text arms is its table; the arm
+mirror answers 429 at times, so try again). The context text of the five text arms is its table; the arm
 `configs/sl/text_qwen3.yaml` reads the gene text from it also. One GPU for the two encodings (16 GB), then the gene
 axis (CPU), then the trainings.
 

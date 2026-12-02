@@ -218,7 +218,7 @@ hpc/run.sh stage-one-report configs/stage_one/architecture/report_3a.yaml
 
 **Tests:**
 - State masses times inputs reproduce the line's PIE input, after merging too.
-- Permuted memberships keep each state's mass, effective count and the line input.
+- Permuted memberships keep each state's mass, effective count and the basal input.
 - A fit rejects validation and test lines; projecting twice gives identical memberships.
 - Two states of one line give different PIE outputs.
 - A `|whole` context equals the main pass.

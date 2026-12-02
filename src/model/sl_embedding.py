@@ -1,11 +1,11 @@
 """The gene-knowledge, cell-set model (SL protocol §18): a gene vector from frozen gene
-sources plus a free deviation, a line as its mean token plus a set of cell tokens (one
-from each cell's frozen embedding), a reading in which each gene weights the line's
-cells in its own way, and a pair head on the gene-in-line embeddings.
+sources plus a free deviation, a line as its basal mean token plus a set of basal cell
+tokens (one from each cell's frozen embedding), a reading in which each gene weights the
+line's cells in its own way, and a pair head on the gene-in-line embeddings.
 
     u_g      = sum over sources of P_s(k_gs) + r_g
     alpha_g  = softmax over the line's cells i of q(u_g) . t_i / sqrt(width)
-    h_g(c)   = t_0 + sum_i alpha_gi t_i          (t_0: the mean token)
+    h_g(c)   = t_0 + sum_i alpha_gi t_i          (t_0: the basal mean token)
     V(g, c)  = u_g * h_g(c)                      z(g, c) = sum_k V_k(g, c)
     s(c, A, B) = head([V_A + V_B ; |V_A - V_B| ; V_A * V_B ;
                        u_A * u_B * sum_i w_i t_i^2 ; combinatorial])
@@ -34,8 +34,8 @@ The pair head has one of five forms (``HEADS``; ``head`` above is ``full``):
 Two kinds of input widen what the model reads of a line. Every one enters through a zero
 layer, so the untrained model is the model without it.
 
-A line input ``x(c)`` (a vector of the line, the last value its presence flag) enters in
-``tokens`` by its merge layer (``LINE_MERGES``):
+A context input ``x(c)`` (a vector of the line, the last value its presence flag) enters
+in ``tokens`` by its merge layer (``CONTEXT_MERGES``):
 
     token       t_0 + T(x)
     film        (1 + gamma(x)) * h_g(c) + beta(x)
@@ -44,15 +44,15 @@ A line input ``x(c)`` (a vector of the line, the last value its presence flag) e
     head_film   (1 + gamma(x)) * a + beta(x), a the pair head's first-layer output
                 (linear: its input; factorization: P V_A and P V_B)
 
-A gene input ``x(c, g)`` (a value of the gene in the line) enters the line state the
-gene reads (``GENE_MERGES``): ``add``, ``h_g(c) + E(x)``; ``scale``,
+A gene-level context input ``x(c, g)`` (a value of the gene in the line) enters the
+basal state the gene reads (``GENE_MERGES``): ``add``, ``h_g(c) + E(x)``; ``scale``,
 ``h_g(c) * (1 + E(x))``.
 
 ``z`` is the scaled GeneEffect stage one trains on; the pair head reads ``V`` and the
-cell tokens, never ``z``. The cells' weights are normalised over the cells alone, so
-neither their order nor their number changes the output, and a line without cells reads
-``h = t_0``. The token projections end in a zero layer, so the untrained model predicts
-``z = 0`` (the one centre of every gene)."""
+basal cell tokens, never ``z``. The cells' weights are normalised over the cells alone,
+so neither their order nor their number changes the output, and a line without cells
+reads ``h = t_0``. The token projections end in a zero layer, so the untrained model
+predicts ``z = 0`` (the one centre of every gene)."""
 
 from __future__ import annotations
 
@@ -72,18 +72,18 @@ WIDTH = VIABILITY_WIDTH
 PAIR_WIDTH = 12
 #: The forms of the pair head.
 HEADS = ("full", "linear", "factorization", "mlp", "set")
-#: How a line input enters, and how a gene input enters (the module docstring).
-LINE_MERGES = ("token", "film", "attention", "gate", "head_film")
+#: How a context input and a gene-level context input enter (the module docstring).
+CONTEXT_MERGES = ("token", "film", "attention", "gate", "head_film")
 GENE_MERGES = ("add", "scale")
 
 
 class Line(NamedTuple):
     """What the model reads of one line (``GeneLineModel.tokens``), or of a block of
     lines (one more leading dimension): the ``mean`` token (width,), the ``cells``
-    tokens (k, width) and their ``mask`` (k,); ``scale`` (width,), the FiLM scale of
-    the cells' part of the line state (its shift is in ``mean``); ``head`` (2, n), the
-    FiLM scale minus one and shift of the pair head; ``genes``, each gene input's
-    table of the line (genes + 1, width; the last row is "no gene")."""
+    tokens (k, width) and their ``mask`` (k,); ``scale`` (width,), the FiLM scale of the
+    cells' part of the basal state (its shift is in ``mean``); ``head`` (2, n), the FiLM
+    scale minus one and shift of the pair head; ``genes``, each gene-level context
+    input's table of the line (genes + 1, width; the last row is "no gene")."""
 
     mean: Tensor
     cells: Tensor | None = None
@@ -93,7 +93,7 @@ class Line(NamedTuple):
     genes: Mapping[str, Tensor] | None = None
 
     def of(self, index: Tensor) -> dict[str, Tensor]:
-        """The gene inputs of the genes at ``index``."""
+        """The gene-level context inputs of the genes at ``index``."""
         return {n: t[..., index, :].float() for n, t in (self.genes or {}).items()}
 
     def one(self, i: int) -> Line:
@@ -177,7 +177,7 @@ def _zero_last(module: nn.Sequential) -> nn.Sequential:
 
 
 def _mlp(inputs: int, hidden: int, outputs: int) -> nn.Sequential:
-    """The mean token's form: one hidden layer and a zero last layer."""
+    """The basal mean token's form: one hidden layer and a zero last layer."""
     return _zero_last(
         nn.Sequential(nn.Linear(inputs, hidden), nn.GELU(), nn.Linear(hidden, outputs))
     )
@@ -211,9 +211,9 @@ class GeneLineModel(nn.Module):
     """``sources`` maps a gene source to its vectors (genes x dim, zero where absent)
     and presence (genes,), on the model's gene axis; they are fixed inputs, kept as
     buffers outside the checkpoint. ``head``: the form of the pair head (``HEADS``).
-    ``gene_inputs`` and ``line_inputs`` map an input's name to its width and its merge
-    layer (``GENE_MERGES``, ``LINE_MERGES``). ``pair_in_line``: the width of the
-    pair-in-line features the line head reads (0 for none)."""
+    ``gene_context_inputs`` and ``context_inputs`` map an input's name to its width and
+    its merge layer (``GENE_MERGES``, ``CONTEXT_MERGES``). ``pair_in_line``: the width
+    of the pair-in-line features the line head reads (0 for none)."""
 
     def __init__(
         self,
@@ -223,8 +223,8 @@ class GeneLineModel(nn.Module):
         hidden: int,
         head_hidden: int,
         head: str,
-        gene_inputs: Mapping[str, tuple[int, str]],
-        line_inputs: Mapping[str, tuple[int, str]],
+        gene_context_inputs: Mapping[str, tuple[int, str]],
+        context_inputs: Mapping[str, tuple[int, str]],
         gene_in_line: Mapping[str, int],
         line_input: str,
         pair_in_line: int,
@@ -232,12 +232,14 @@ class GeneLineModel(nn.Module):
         super().__init__()
         if line_input not in ("model", "genes"):
             raise ValueError(f"line_input: model or genes, not {line_input!r}")
-        for name, (_, merge) in gene_inputs.items():
+        for name, (_, merge) in gene_context_inputs.items():
             if merge not in GENE_MERGES:
                 raise ValueError(f"{name}: merge one of {GENE_MERGES}, not {merge!r}")
-        for name, (_, merge) in line_inputs.items():
-            if merge not in LINE_MERGES:
-                raise ValueError(f"{name}: merge one of {LINE_MERGES}, not {merge!r}")
+        for name, (_, merge) in context_inputs.items():
+            if merge not in CONTEXT_MERGES:
+                raise ValueError(
+                    f"{name}: merge one of {CONTEXT_MERGES}, not {merge!r}"
+                )
         self.line_input = line_input
         self.head_form = head
         self.source_names = tuple(sources)
@@ -269,9 +271,14 @@ class GeneLineModel(nn.Module):
         self.in_line = nn.ModuleDict(
             {name: nn.Linear(width, WIDTH) for name, width in gene_in_line.items()}
         )
-        self.gene_merge = {name: merge for name, (_, merge) in gene_inputs.items()}
+        self.gene_merge = {
+            name: merge for name, (_, merge) in gene_context_inputs.items()
+        }
         self.gene_input = nn.ModuleDict(
-            {name: nn.Linear(width, WIDTH) for name, (width, _) in gene_inputs.items()}
+            {
+                name: nn.Linear(width, WIDTH)
+                for name, (width, _) in gene_context_inputs.items()
+            }
         )
         for layer in self.gene_input.values():
             nn.init.zeros_(layer.weight)
@@ -280,22 +287,26 @@ class GeneLineModel(nn.Module):
         filmed = 2 * WIDTH + 1 if head == "linear" else head_hidden
         outputs = {"token": WIDTH, "attention": WIDTH, "gate": WIDTH,
                    "film": 2 * WIDTH, "head_film": 2 * filmed}  # fmt: skip
-        self.line_merge = {name: merge for name, (_, merge) in line_inputs.items()}
+        # line_token, line_gate and gene_input keep their names: the checkpoints hold
+        # them
+        self.context_merge = {
+            name: merge for name, (_, merge) in context_inputs.items()
+        }
         self.line_token = nn.ModuleDict(
             {name: _mlp(width, hidden, outputs[merge])
-             for name, (width, merge) in line_inputs.items()}
+             for name, (width, merge) in context_inputs.items()}
         )  # fmt: skip
         self.line_gate = nn.ModuleDict(
             {name: nn.Linear(WIDTH + width, WIDTH)
-             for name, (width, merge) in line_inputs.items() if merge == "gate"}
+             for name, (width, merge) in context_inputs.items() if merge == "gate"}
         )  # fmt: skip
 
     def head_parameters(self) -> list[nn.Parameter]:
-        """The parameters of the pair head and of the line inputs that enter it: what
+        """The parameters of the pair head and of the context inputs that enter it: what
         stage two trains on the frozen stage-one model."""
         return [
             *self.head.parameters(),
-            *(p for name, merge in self.line_merge.items() if merge == "head_film"
+            *(p for name, merge in self.context_merge.items() if merge == "head_film"
               for p in self.line_token[name].parameters()),
         ]  # fmt: skip
 
@@ -339,13 +350,13 @@ class GeneLineModel(nn.Module):
         inputs: Mapping[str, Tensor] | None = None,
     ) -> Line:
         """A block of lines: ``expression`` (lines, genes), the padded ``cells``
-        (lines, k, cell_dim) with their ``mask``, and each line input of ``inputs``
+        (lines, k, cell_dim) with their ``mask``, and each context input of ``inputs``
         (lines, width), merged by its layer. ``genes`` of the result is not set."""
         mean = self.mean_token(expression)
         if cells is not None:
             cells = self.cell_token(cells.float())
         scale = head = None
-        for name, merge in self.line_merge.items():
+        for name, merge in self.context_merge.items():
             x = inputs[name].float()
             out = self.line_token[name](x)
             if merge == "token":
@@ -377,8 +388,8 @@ class GeneLineModel(nn.Module):
         return alpha * some[:, None, None].to(alpha.dtype)
 
     def _read(self, h: Tensor, x: Mapping[str, Tensor] | None) -> Tensor:
-        """The line state ``h`` (..., width) with the gene inputs ``x`` (each
-        (..., its width)) of the genes that read it."""
+        """The basal state ``h`` (..., width) with the gene-level context inputs ``x``
+        (each (..., its width)) of the genes that read it."""
         for name, layer in self.gene_input.items():
             out = layer(x[name])
             h = h * (1 + out) if self.gene_merge[name] == "scale" else h + out
@@ -388,7 +399,8 @@ class GeneLineModel(nn.Module):
         self, u: Tensor, line: Line, x: Mapping[str, Tensor] | None = None
     ) -> Tensor:
         """``V`` (lines, genes, width) of the genes ``u`` in a block of lines; ``x``:
-        the gene inputs of these genes in these lines (lines, genes, width of each)."""
+        the gene-level context inputs of these genes in these lines (lines, genes, width
+        of each)."""
         h = line.mean.unsqueeze(1)
         if line.cells is not None:
             part = self.weights(u, line.cells, line.mask) @ line.cells
@@ -409,9 +421,10 @@ class GeneLineModel(nn.Module):
         x_a: Mapping[str, Tensor] | None = None,
         x_b: Mapping[str, Tensor] | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
-        """``V_A``, ``V_B`` and the cell term (each (rows, width)) of rows (A, B) of
-        one ``line``: ``u_a``, ``u_b`` (rows, width) and the two genes' gene inputs. A
-        zero ``u_a`` gives a zero ``V_A``; without cells the cell term is 0."""
+        """``V_A``, ``V_B`` and the cell term (each (rows, width)) of rows (A, B) of one
+        ``line``: ``u_a``, ``u_b`` (rows, width) and the two genes' gene-level context
+        inputs. A zero ``u_a`` gives a zero ``V_A``; without cells the cell term is
+        0."""
         h_a = h_b = line.mean.unsqueeze(0)
         cell = torch.zeros_like(u_a)
         cells, mask = line.cells, line.mask

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 1035" width="2000" height="1035" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" fill="#1a1a1a">
-<title>Contextual gene-embedding model: no cell tokens, line term and cross-line loss trained with the model</title>
-<!-- The version of configs/sl/cross_line_joint.yaml (SL protocol §19, §20): the line is its mean token alone. -->
+<title>Contextual gene-embedding model: no basal cell tokens, line term and cross-line loss trained with the model</title>
+<!-- The version of configs/sl/cross_line_joint.yaml (SL protocol §19, §20): the line is its basal mean token alone. -->
 <defs>
   <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a1a1a"/></marker>
   <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a8d93"/></marker>
@@ -43,7 +43,7 @@
   <linearGradient id="gauge" x1="0" x2="1">
     <stop offset="0" stop-color="#8fca8a"/><stop offset="0.5" stop-color="#f2d36b"/><stop offset="1" stop-color="#e2766b"/>
   </linearGradient>
-  <!-- panel a in small: gene sources -> u_g; cells -> pseudo-bulk -> mean token; their product V -->
+  <!-- panel a in small: gene sources -> u_g; cells -> pseudo-bulk -> basal mean token; their product V -->
   <g id="mini-pipeline">
     <rect x="0" y="0" width="178" height="150" rx="12" fill="#DCE6F5" stroke="#8FA7C8" stroke-width="2"/>
     <rect x="10" y="12" width="34" height="34" rx="5" fill="#E6E8EB" stroke="#A6A7AB"/><use href="#doc" x="18" y="17" width="18" height="24"/>
@@ -73,7 +73,7 @@
   <text x="25" y="64" font-size="38" font-weight="700">a</text>
   <text x="75" y="64" font-size="31">Stage 1: gene-in-line embedding (pretrained on GeneEffect)</text>
   <text transform="translate(50,238) rotate(-90)" font-size="29" text-anchor="middle">Gene g</text>
-  <text transform="translate(50,493) rotate(-90)" font-size="29" text-anchor="middle">Cell line c</text>
+  <text transform="translate(50,493) rotate(-90)" font-size="29" text-anchor="middle">Basal cells</text>
 
   <!-- gene sources (frozen) -->
   <g id="gene-sources" font-size="23" text-anchor="middle">
@@ -157,7 +157,7 @@
   <rect x="830" y="612" width="175" height="84" rx="10" fill="#fff" stroke="#8a8d93" stroke-width="2" stroke-dasharray="7 5"/>
   <g font-size="21" text-anchor="middle"><text x="917" y="637" font-weight="700">MSE loss</text><text x="917" y="661">vs standardised</text><text x="917" y="684">GeneEffect</text></g>
 
-  <!-- cell line lane: the mean token alone, no cell tokens -->
+  <!-- cell line lane: the basal mean token alone, no basal cell tokens -->
   <use href="#cells" x="125" y="493"/>
   <text x="127" y="584" font-size="23" text-anchor="middle">basal</text>
   <text x="127" y="609" font-size="23" text-anchor="middle">scRNA-seq</text>
@@ -181,8 +181,8 @@
     <rect x="734" y="481" width="23" height="24" fill="#E5EEFA"/><rect x="757" y="481" width="23" height="24" fill="#EFF4FC"/>
   </g>
   <path d="M766,481 V402" stroke="#1a1a1a" stroke-width="2.2" marker-end="url(#ah)"/>
-  <text x="688" y="536" font-size="25" text-anchor="middle"><tspan font-weight="700">t<tspan font-size="17" dy="6" font-weight="400">0</tspan></tspan><tspan dy="-6">(c)</tspan><tspan dx="8" font-size="22">(mean token)</tspan></text>
-  <text x="688" y="566" font-size="21" text-anchor="middle" fill="#555">no cell tokens</text>
+  <text x="688" y="536" font-size="25" text-anchor="middle"><tspan font-weight="700">t<tspan font-size="17" dy="6" font-weight="400">0</tspan></tspan><tspan dy="-6">(c)</tspan><tspan dx="8" font-size="22">(basal mean token)</tspan></text>
+  <text x="688" y="566" font-size="21" text-anchor="middle" fill="#555">no basal cell tokens</text>
 </g>
 
 <path d="M1043,22 V945 M20,722 H1043 M600,740 V940" stroke="#c5c9c9" stroke-width="2" fill="none"/>

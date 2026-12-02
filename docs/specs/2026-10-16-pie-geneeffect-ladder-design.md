@@ -232,7 +232,7 @@ sources.
 
 **Controls.**
 - **Permuted memberships**: each line's membership rows permuted across its cells (seeds 0–2), which keeps every state's
-  mass, effective cell count, overlap and the line input exactly while breaking the link between membership and
+  mass, effective cell count, overlap and the basal input exactly while breaking the link between membership and
   expression. The primary control for every vocabulary.
 - **QC states**: the same mixture fitted on log UMI, genes detected and mitochondrial fraction alone.
 - **Cycling-score-weighted input**: one whole-line input with each cell weighted by `p_i + 0.05` (its S plus G2/M
@@ -440,11 +440,11 @@ decoder and runs only when the direct readout or the hybrid wins. Arms, each wit
 | Summaries | the noise diagnosis's summaries as one token |
 | QC and cycle cells | per-cell QC and cycle tokens |
 | Mean as one cell | the mean HVG profile through the cell branch |
-| HVG cells | HVG cell tokens |
-| Shuffled HVG cells | HVG cell tokens of the shuffled cells |
-| Tx1 cells | Tx1 cell tokens |
-| Shuffled Tx1 cells | Tx1 cell tokens of the shuffled counts |
-| HVG cells, gene to cell | HVG cells, plus one decoder cross-attention block from gene queries to the cell tokens (direct-readout family only) |
+| HVG cells | HVG basal cell tokens |
+| Shuffled HVG cells | HVG basal cell tokens of the shuffled cells |
+| Tx1 cells | Tx1 basal cell tokens |
+| Shuffled Tx1 cells | Tx1 basal cell tokens of the shuffled counts |
+| HVG cells, gene to cell | HVG cells, plus one decoder cross-attention block from gene queries to the basal cell tokens (direct-readout family only) |
 
 | Contrast | Asks |
 | --- | --- |
@@ -502,7 +502,7 @@ measures what a nonlinear reader of the mean still sees after residualisation.
 - Held-out lines: the trained mean-only, HVG cells and Tx1 cells arms, and the default linear model, score validation and
   test lines read from 10, 25, 50, 100 and 200 cells and from all of them, 16 random draws per size and line (a line
   with fewer cells reads them all and is counted). Every input that depends on the bag is rebuilt from the same draw:
-  the mean channel, the cell tokens and, for a virtual-cell-family model, the frozen PIE's deltas (recomputed for 4 of
+  the mean channel, the basal cell tokens and, for a virtual-cell-family model, the frozen PIE's deltas (recomputed for 4 of
   the 16 draws and on the selective genes only, to bound the cost).
 - Training-bag stability (evaluation only): on training lines with at least 1,000 cells, each arm's prediction from all
   cells against 16 draws of 250 and 500 cells.
@@ -624,7 +624,7 @@ membership and load strictly, the vendored PIE included.
 
 On synthetic fixtures:
 - chunked cross-attention equals unchunked attention, per channel;
-- duplicating every cell token leaves the cell channel's output unchanged, with the mean channel present;
+- duplicating every basal cell token leaves the cell channel's output unchanged, with the mean channel present;
 - the HVG shuffle keeps every gene's values in its space in each line and removes the correlation between genes;
 - an unlisted gene masks only its own evidence;
 - a gene absent from training decodes (no per-gene parameter);
@@ -635,7 +635,7 @@ On synthetic fixtures:
 - the vendored PIE loads a released checkpoint strictly;
 - a two-line end-to-end run precomputes, trains, selects and scores;
 - state masses times state inputs reproduce the line's PIE input, after merging too;
-- permuted memberships keep every state's mass and effective cell count and the line input;
+- permuted memberships keep every state's mass and effective cell count and the basal input;
 - two states of one line produce different PIE outputs (no stale cached control encoding);
 - a vocabulary fit rejects validation and test lines, and projecting a line twice gives the same memberships;
 - saved state contributions reproduce the prediction under both combiners (the log-sum-exp with its KL term);

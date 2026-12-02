@@ -1,17 +1,17 @@
 # The text-encoder arm (SL protocol §24): every text the model reads comes from one open encoder,
 # Qwen/Qwen3-Embedding-8B. It is configs/sl/context_text_token.yaml (the default model with the Cellosaurus text of
-# the line as one more token beside the mean token) with the gene function text in the Qwen3 space also (PIE's texts,
+# the line as one more token beside the basal mean token) with the gene function text in the Qwen3 space also (PIE's texts,
 # `hpc/run.sh gene-sources text`; 4,096 values) in place of PIE's `text-embedding-3-large` vectors.
 # `hpc/run.sh sl-embedding configs/sl/text_qwen3.yaml --run-id text_qwen3_seed0_auprc` (one GPU).
 kind: sl_embedding
 seed: 0
 output_root: outputs/sl
 task: embedding
-# the SL backbone's line input: bridged pseudo-bulk on the SL split's training side
+# the SL backbone's basal input: bridged pseudo-bulk on the SL split's training side
 linear_model: configs/linear_model/default_linear_model.yaml
 labels: data/sl_studies/benchmark_v2/labels.parquet
 split: configs/benchmarks/cell_line_sl_split.json
-# the mean token's genes: null, the bulk genes that every held-out line measures; a share (0.5), the bulk genes that
+# the basal mean token's genes: null, the bulk genes that every held-out line measures; a share (0.5), the bulk genes that
 # at least that share of the labelled single-cell training lines measure (an unmeasured value takes the training mean)
 space_measured_share: null
 # true: the split file's bulk-only lines with a labelled row join stage two's training lines (bulk RNA, no cells)
@@ -24,15 +24,15 @@ gene_sources:
 # the cache of each cell's frozen embedding: Tx1-3B (hpc/run.sh ladder-inputs --steps tx1)
 cell_embeddings: data/tx1_basal_embeddings/v2_all/real
 top_k: 20
-# head: the pair head's form (src/model/sl_embedding.py, HEADS); gene_inputs: values of each gene in the line, which
-# enter the line state the gene reads; line_inputs: vectors of the line with their merge layer (none here)
+# head: the pair head's form (src/model/sl_embedding.py, HEADS); gene_context_inputs: values of each gene in the line, which
+# enter the basal state the gene reads; context_inputs: vectors of the line with their merge layer (none here)
 model:
   hidden: 256
   head_hidden: 64
   head: linear
-  gene_inputs: {}
-  line_inputs: {context_text: {components: 64, merge: token, table: data/sl_gene_in_line/v2/line_inputs/cellosaurus_text.parquet}}
-# cells of a line at one training step, and the rate at which a line reads its mean token alone
+  gene_context_inputs: {}
+  context_inputs: {context_text: {components: 64, merge: token, table: data/sl_gene_in_line/v2/line_inputs/cellosaurus_text.parquet}}
+# basal cells of a line at one training step, and the rate at which a line reads its basal mean token alone
 cells: {per_step: 256, dropout: 0.25}
 stage_one:
   max_epochs: 30

@@ -18,7 +18,7 @@ model: data/sl_dependency_v0/raw/depmap/Model.csv
 # the genes of the scored rows (the model's own stage-one numbers are in its results.md)
 stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
 extra_scores:
-  # the reference: the finished run without cell tokens (SL protocol §19), its model, its line-input controls,
+  # the reference: the finished run without basal cell tokens (SL protocol §19), its model, its basal-input controls,
   # its score with the line term and that score read in four other lines
   direct_mean_token: outputs/sl/embedding/embedding_direct_mean_token_seed0_select/scores/embedding.parquet
   direct_mean_token_mean_input: outputs/sl/embedding/embedding_direct_mean_token_seed0_select/scores/embedding_mean_input.parquet
@@ -27,7 +27,7 @@ extra_scores:
   direct_mean_token_line_term_other_line_2: outputs/sl/embedding/embedding_direct_mean_token_seed0_select/scores/embedding_line_term_other_line_2.parquet
   direct_mean_token_line_term_other_line_3: outputs/sl/embedding/embedding_direct_mean_token_seed0_select/scores/embedding_line_term_other_line_3.parquet
   direct_mean_token_line_term_other_line_4: outputs/sl/embedding/embedding_direct_mean_token_seed0_select/scores/embedding_line_term_other_line_4.parquet
-  # the model with Tx1-3B cell tokens and the line term on own expression and PIE change (SL protocol §19)
+  # the model with Tx1-3B basal cell tokens and the line term on own expression and PIE change (SL protocol §19)
   direct_pie_change_line_term: outputs/sl/embedding/embedding_direct_pie_change_seed0_select/scores/embedding_line_term.parquet
   # each run of the study: the score with the line term, the pair head alone, the model on the mean input, and
   # the score with the line term read in each of four other lines
@@ -67,7 +67,7 @@ extra_scores:
   cross_depmap_dna_other_line_3: outputs/sl/embedding/cross_line_depmap_dna_seed0_select/scores/embedding_line_term_other_line_3.parquet
   cross_depmap_dna_other_line_4: outputs/sl/embedding/cross_line_depmap_dna_seed0_select/scores/embedding_line_term_other_line_4.parquet
   # the rows of SL protocol §21: the wide row on the v2 caches, then that row with one change each (the bulk-RNA
-  # training lines, the wide mean token, the pair-in-line features)
+  # training lines, the wide basal mean token, the pair-in-line features)
   cross_wide_v2: outputs/sl/embedding/cross_line_wide_v2_seed0_select/scores/embedding_line_term.parquet
   cross_wide_v2_model: outputs/sl/embedding/cross_line_wide_v2_seed0_select/scores/embedding.parquet
   cross_wide_v2_mean_input: outputs/sl/embedding/cross_line_wide_v2_seed0_select/scores/embedding_mean_input.parquet

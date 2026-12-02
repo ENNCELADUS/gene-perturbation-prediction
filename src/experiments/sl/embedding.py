@@ -16,25 +16,26 @@
    classes). The validation normalized AUPRC (``SELECT``) selects the epoch of each
    phase and the phase (``choose_phase``). Test is scored once.
 
-The pair head has the form ``model.head`` (``src.model.sl_embedding.HEADS``). Two
-config sections add inputs of the line (design
-docs/specs/2026-12-01-line-context-inputs-design.md). ``model.line_inputs`` maps a
+The pair head has the form ``model.head`` (``src.model.sl_embedding.HEADS``). Two config
+sections add context inputs (design
+docs/specs/2026-12-01-line-context-inputs-design.md). ``model.context_inputs`` maps a
 name to a table of the lines (``table``: a parquet, ModelID x values; hpc/run.sh
 sl-gene-in-line, the ``line_*`` steps), the number of principal ``components`` it is
-read as (``null``: its columns) and its ``merge`` layer; ``read_line_input`` fits the
-scale and the components on stage one's fit lines. ``model.gene_inputs`` maps a name
-to a gene-in-line ``cache`` and its ``merge``; the name ``expression`` (``cache:
-null``) is the line's own expression of the gene. A gene input is read for every line
-of the model, scaled on the fit lines; both kinds train in stage one and in stage two.
-A line without a source reads zeros and a presence flag of 0.
+read as (``null``: its columns) and its ``merge`` layer; ``read_context_input`` fits the
+scale and the components on stage one's fit lines. ``model.gene_context_inputs`` maps a
+name to a gene-in-line ``cache`` and its ``merge``; the name ``expression`` (``cache:
+null``) is the line's own expression of the gene. A gene-level context input is read for
+every line of the model, scaled on the fit lines; both kinds train in stage one and in
+stage two. A line without a source reads zeros and a presence flag of 0.
 
-A line with cells reads its mean token (bridged pseudo-bulk, as the SL backbone) and
-one token for each cell (its cached Tx1-3B embedding): a random subset at each training
-step (or none, at ``cells.dropout``), all of them at scoring. A bulk-only line has the
-mean token alone. ``cell_embeddings`` names the cache of the cells' embeddings
-(``<ModelID>/embeddings.npy``): Tx1-3B's, or another frozen model's (CellNet's,
-``hpc/cellnet/embed_lines.py``). The run stops if a line with cells is not in it. With
-``cell_embeddings: null`` no line reads a cell: the same model on the mean token alone.
+A line with cells reads its basal mean token (bridged pseudo-bulk, as the SL backbone)
+and one token for each cell (its cached Tx1-3B embedding): a random subset at each
+training step (or none, at ``cells.dropout``), all of them at scoring. A bulk-only line
+has the basal mean token alone. ``cell_embeddings`` names the cache of the cells'
+embeddings (``<ModelID>/embeddings.npy``): Tx1-3B's, or another frozen model's
+(CellNet's, ``hpc/cellnet/embed_lines.py``). The run stops if a line with cells is not
+in it. With ``cell_embeddings: null`` no line reads a cell: the same model on the basal
+mean token alone.
 
 The line term (config section ``line_term``; ``null`` for none) trains last, on the
 chosen phase; with ``line_term.joint`` it trains with the whole model in each
@@ -60,20 +61,20 @@ lines of one study for one pair, one with the SL call and one without it:
 
 Three options widen what the model reads of a line (design
 docs/specs/2026-11-24-context-specific-sl-architecture-design.md, §5.4 and §6).
-``space_measured_share``: the mean token reads the bulk genes that at least that share
-of the labelled single-cell training lines measure (an unmeasured value takes the
+``space_measured_share``: the basal mean token reads the bulk genes that at least that
+share of the labelled single-cell training lines measure (an unmeasured value takes the
 training mean), not only the genes that every held-out line measures (``null``).
-``bulk_training_lines``: the split file's bulk-only lines with a labelled row join
-stage two's training lines; such a line reads its DepMap bulk RNA as the mean token's
-input and has no cells, and stage one's fit lines do not change (they hold no line
-with an SL label). ``line_term.pair_in_line``: the line head also reads the
-pair-in-line features (``src.model.sl_embedding.pair_in_line``), from the line's wide
-expression (the ``wide_expression`` gene-in-line cache), the paralog and complex
-tables of the linear model's reference and the model's own predicted dependency of
-each gene in the line (no gradient).
+``bulk_training_lines``: the split file's bulk-only lines with a labelled row join stage
+two's training lines; such a line reads its DepMap bulk RNA as the basal mean token's
+input and has no cells, and stage one's fit lines do not change (they hold no line with
+an SL label). ``line_term.pair_in_line``: the line head also reads the pair-in-line
+features (``src.model.sl_embedding.pair_in_line``), from the line's wide expression (the
+``wide_expression`` gene-in-line cache), the paralog and complex tables of the linear
+model's reference and the model's own predicted dependency of each gene in the line (no
+gradient).
 
 Outputs: ``scores/embedding.parquet`` for the benchmark harness (``extra_scores``);
-the line-input controls ``scores/embedding_mean_input.parquet`` (the fit lines' mean
+the basal-input controls ``scores/embedding_mean_input.parquet`` (the fit lines' mean
 input) and ``scores/embedding_other_line.parquet`` (another line's input; with
 ``eval.other_lines`` above 1 also ``embedding_other_line_2.parquet`` and on, one for
 each other line); with a line term, ``scores/embedding_line_term.parquet`` (``s``) and
@@ -115,7 +116,7 @@ from src.linear_model.targets import Definitions, residual_frame
 from src.model.sl_embedding import (
     GENE_MERGES,
     HEADS,
-    LINE_MERGES,
+    CONTEXT_MERGES,
     PAIR_WIDTH,
     GeneLineModel,
     Line,
@@ -129,7 +130,7 @@ log = logging.getLogger(__name__)
 
 SCORER = "embedding"
 SECTIONS = {
-    "model": {"hidden", "head_hidden", "head", "gene_inputs", "line_inputs"},
+    "model": {"hidden", "head_hidden", "head", "gene_context_inputs", "context_inputs"},
     "cells": {"per_step", "dropout"},
     "stage_one": {"max_epochs", "patience", "learning_rate", "weight_decay",
                   "lines_per_step", "genes_per_step"},
@@ -173,21 +174,25 @@ def load_config(path: Path) -> dict[str, Any]:
     model = config["model"]
     if model["head"] not in HEADS:
         raise ValueError(f"model.head: one of {HEADS}, not {model['head']!r}")
-    for name, spec in model["gene_inputs"].items():
-        require_keys(spec, {"cache", "merge"}, f"model.gene_inputs.{name}")
+    for name, spec in model["gene_context_inputs"].items():
+        require_keys(spec, {"cache", "merge"}, f"model.gene_context_inputs.{name}")
         if spec["merge"] not in GENE_MERGES:
-            raise ValueError(f"model.gene_inputs.{name}.merge: one of {GENE_MERGES}")
+            raise ValueError(
+                f"model.gene_context_inputs.{name}.merge: one of {GENE_MERGES}"
+            )
         if (spec["cache"] is None) != (name == "expression"):
             raise ValueError(
-                "model.gene_inputs: `expression` (the line's own expression) has no "
-                "cache; every other input names its gene-in-line cache"
+                "model.gene_context_inputs: `expression` (the line's own expression) "
+                "has no cache; every other input names its gene-in-line cache"
             )
-    for name, spec in model["line_inputs"].items():
+    for name, spec in model["context_inputs"].items():
         require_keys(
-            spec, {"table", "components", "merge"}, f"model.line_inputs.{name}"
+            spec, {"table", "components", "merge"}, f"model.context_inputs.{name}"
         )
-        if spec["merge"] not in LINE_MERGES:
-            raise ValueError(f"model.line_inputs.{name}.merge: one of {LINE_MERGES}")
+        if spec["merge"] not in CONTEXT_MERGES:
+            raise ValueError(
+                f"model.context_inputs.{name}.merge: one of {CONTEXT_MERGES}"
+            )
     if int(config["eval"]["other_lines"]) < 1:
         raise ValueError("eval.other_lines: 1 or more")
     if not config["gene_sources"]:
@@ -202,16 +207,16 @@ class Data:
     bulk-only line). ``targets`` (lines x genes) holds GeneEffect on one scale
     (``(GeneEffect - centre) / scale``) of the fit lines and of the early-stop lines
     only, NaN elsewhere. ``rows`` are the benchmark's rows with ``line`` (position in
-    ``lines``), ``a`` and ``b`` (positions in ``genes``; -1 for an anchor without a
-    gene vector). ``in_line`` holds each source's gene-in-line features (feature
-    lines x genes + 1 x width, float16; the last column is the presence flag, the last
-    gene row is zero); the feature lines are the lines with benchmark rows, and
-    ``in_line_at`` gives each line's row in them (-1 for a line without rows).
-    ``pair_index`` (``pair_index``; None without ``line_term.pair_in_line``) holds
-    the paralog and partner tables on the gene axis. ``gene_inputs`` holds each gene
-    input of the model (lines x genes + 1 x width, float16, as ``in_line`` but for
-    every line); ``line_inputs`` each line input (lines x width; the last value is
-    the presence flag)."""
+    ``lines``), ``a`` and ``b`` (positions in ``genes``; -1 for an anchor without a gene
+    vector). ``in_line`` holds each source's gene-in-line features (feature lines x
+    genes + 1 x width, float16; the last column is the presence flag, the last gene row
+    is zero); the feature lines are the lines with benchmark rows, and ``in_line_at``
+    gives each line's row in them (-1 for a line without rows). ``pair_index``
+    (``pair_index``; None without ``line_term.pair_in_line``) holds the paralog and
+    partner tables on the gene axis. ``gene_context_inputs`` holds each gene input of
+    the model (lines x genes + 1 x width, float16, as ``in_line`` but for every line);
+    ``context_inputs`` each context input (lines x width; the last value is the presence
+    flag)."""
 
     genes: list[str]
     lines: list[str]
@@ -229,8 +234,8 @@ class Data:
     in_line: dict[str, Tensor]
     in_line_at: Tensor
     pair_index: dict[str, Tensor] | None = None
-    gene_inputs: dict[str, Tensor] = field(default_factory=dict)
-    line_inputs: dict[str, Tensor] = field(default_factory=dict)
+    gene_context_inputs: dict[str, Tensor] = field(default_factory=dict)
+    context_inputs: dict[str, Tensor] = field(default_factory=dict)
 
     @property
     def device(self) -> torch.device:
@@ -246,13 +251,13 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
         hidden=int(config["model"]["hidden"]),
         head_hidden=int(config["model"]["head_hidden"]),
         head=config["model"]["head"],
-        gene_inputs={
-            name: (t.shape[2], config["model"]["gene_inputs"][name]["merge"])
-            for name, t in data.gene_inputs.items()
+        gene_context_inputs={
+            name: (t.shape[2], config["model"]["gene_context_inputs"][name]["merge"])
+            for name, t in data.gene_context_inputs.items()
         },
-        line_inputs={
-            name: (t.shape[1], config["model"]["line_inputs"][name]["merge"])
-            for name, t in data.line_inputs.items()
+        context_inputs={
+            name: (t.shape[1], config["model"]["context_inputs"][name]["merge"])
+            for name, t in data.context_inputs.items()
         },
         gene_in_line={name: t.shape[2] for name, t in data.in_line.items()},
         line_input="model" if term is None else term["input"],
@@ -302,14 +307,14 @@ def line_tokens(
     dropout: float = 0.0,
 ) -> Line:
     """What the model reads of the block ``lines``: their tokens, with the line
-    inputs merged, and their gene inputs."""
+    inputs merged, and their gene-level context inputs."""
     cells, mask = cell_batch(data, lines, per_line, generator, dropout)
     at = lines.to(data.device)
     block = model.tokens(
         data.expression[at], cells, mask,
-        {name: table[at] for name, table in data.line_inputs.items()},
+        {name: table[at] for name, table in data.context_inputs.items()},
     )  # fmt: skip
-    return block._replace(genes={n: t[at] for n, t in data.gene_inputs.items()})
+    return block._replace(genes={n: t[at] for n, t in data.gene_context_inputs.items()})
 
 
 def one_line(
@@ -552,7 +557,7 @@ def pair_scores(
     tokens_of: Callable[[int], Line] | None = None,
 ) -> np.ndarray:
     """The SL logit of each row position in ``rows``, with every cell of its line;
-    ``tokens_of`` gives a line other tokens than its own (``line_input_controls``)."""
+    ``tokens_of`` gives a line other tokens than its own (``basal_input_controls``)."""
     u = model.gene_vectors()
     chunk = int(config["eval"]["rows_per_chunk"])
     at = torch.tensor(rows, device=data.device)
@@ -599,7 +604,7 @@ def other_line_name(k: int) -> str:
 
 
 @torch.no_grad()
-def line_input_controls(
+def basal_input_controls(
     model: GeneLineModel, data: Data, pairs: PairRows, config: Mapping[str, Any]
 ) -> dict[str, np.ndarray]:
     """The SL logit of every row with the line's input replaced (no refit):
@@ -613,9 +618,9 @@ def line_input_controls(
         return {name: torch.zeros_like(table[:1]) for name, table in tables.items()}
 
     mean = model.tokens(
-        torch.zeros_like(data.expression[:1]), None, None, absent(data.line_inputs)
+        torch.zeros_like(data.expression[:1]), None, None, absent(data.context_inputs)
     )
-    mean = mean._replace(genes=absent(data.gene_inputs)).one(0)
+    mean = mean._replace(genes=absent(data.gene_context_inputs)).one(0)
     out = {
         "mean_input": pair_scores(model, data, pairs, every, config, lambda line: mean)
     }
@@ -1003,7 +1008,7 @@ def train(
         "phases": phases,
         "chosen": chosen,
         "scores": pair_scores(model, data, pairs, every, config),
-        "controls": line_input_controls(model, data, pairs, config),
+        "controls": basal_input_controls(model, data, pairs, config),
         "line_term": None,
     }
     if term is None:
@@ -1106,10 +1111,10 @@ def read_sources(
 def read_cells(
     cache: Path | None, lines: Sequence[str], fit: set[str]
 ) -> tuple[np.ndarray, np.ndarray]:
-    """The cell embeddings of ``lines`` (``<cache>/<ModelID>/embeddings.npy``)
-    stacked (float16) and each line's count, centred on the mean over the fit lines
-    of each line's mean cell. Without a ``cache`` (the mean-token variant), no line
-    has a cell."""
+    """The cell embeddings of ``lines`` (``<cache>/<ModelID>/embeddings.npy``) stacked
+    (float16) and each line's count, centred on the mean over the fit lines of each
+    line's mean cell. Without a ``cache`` (the basal-mean-token variant), no line has a
+    cell."""
     if cache is None:
         return np.zeros((0, 1), np.float16), np.zeros(len(lines), dtype=np.int64)
     missing = [m for m in lines if not (Path(cache) / m / "embeddings.npy").is_file()]
@@ -1182,10 +1187,10 @@ def read_in_line(
     return out
 
 
-def read_line_input(
+def read_context_input(
     table: Path, lines: Sequence[str], fit: Sequence[str], components: int | None
 ) -> np.ndarray:
-    """A line input (a parquet, ModelID x values) of ``lines``: (lines, width + 1),
+    """A context input (a parquet, ModelID x values) of ``lines``: (lines, width + 1),
     float32. A column that is constant over the ``fit`` lines in the table is dropped;
     every other column is centred and scaled (SD, ``ddof=0``) on them, but a column of
     zeros and ones is read as it is; a missing value is the fit mean. With
@@ -1436,14 +1441,14 @@ def load_data(
             in_line[name] = read_in_line(Path(path), feature_lines, genes, train)
     in_line_at = torch.full((len(lines),), -1)
     in_line_at[[position[m] for m in feature_lines]] = torch.arange(len(feature_lines))
-    gene_inputs = {
+    gene_context_inputs = {
         name: own_expression(expression, lines, genes) if spec["cache"] is None
         else read_in_line(Path(spec["cache"]), lines, genes, fit)
-        for name, spec in config["model"]["gene_inputs"].items()
+        for name, spec in config["model"]["gene_context_inputs"].items()
     }  # fmt: skip
-    line_inputs = {
-        name: read_line_input(Path(spec["table"]), lines, fit, spec["components"])
-        for name, spec in config["model"]["line_inputs"].items()
+    context_inputs = {
+        name: read_context_input(Path(spec["table"]), lines, fit, spec["components"])
+        for name, spec in config["model"]["context_inputs"].items()
     }
     pairs = None
     if config["line_term"] is not None and config["line_term"]["pair_in_line"]:
@@ -1477,8 +1482,12 @@ def load_data(
         in_line={n: torch.from_numpy(a).to(device) for n, a in in_line.items()},
         in_line_at=in_line_at.to(device),
         pair_index=pairs,
-        gene_inputs={n: torch.from_numpy(a).to(device) for n, a in gene_inputs.items()},
-        line_inputs={n: torch.from_numpy(a).to(device) for n, a in line_inputs.items()},
+        gene_context_inputs={
+            n: torch.from_numpy(a).to(device) for n, a in gene_context_inputs.items()
+        },
+        context_inputs={
+            n: torch.from_numpy(a).to(device) for n, a in context_inputs.items()
+        },
     )
     sides = {"fit": fit} | {
         s: sorted(set(rows.loc[rows["split"] == s, "model_id"]))
@@ -1506,14 +1515,16 @@ def load_data(
         "in_line_coverage": {
             n: int(np.count_nonzero(a[:, :, -1])) for n, a in in_line.items()
         },
-        # the lines of each side with the input (a gene input: with one gene or more)
-        "lines_with_gene_input": {
-            n: with_input(a[:, :, -1].any(axis=1)) for n, a in gene_inputs.items()
+        # the lines of each side with the input (a gene-level context input: with one
+        # gene or more)
+        "lines_with_gene_context_input": {
+            n: with_input(a[:, :, -1].any(axis=1))
+            for n, a in gene_context_inputs.items()
         },
-        "lines_with_line_input": {
-            n: with_input(a[:, -1] > 0) for n, a in line_inputs.items()
+        "lines_with_context_input": {
+            n: with_input(a[:, -1] > 0) for n, a in context_inputs.items()
         },
-        "line_input_width": {n: a.shape[1] - 1 for n, a in line_inputs.items()},
+        "context_input_width": {n: a.shape[1] - 1 for n, a in context_inputs.items()},
     }
     return data, base, counts_record
 
@@ -1535,7 +1546,7 @@ def controls_named(controls: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
 
 
 def rescore(config: Mapping[str, Any], run_id: str, device: str) -> Path:
-    """The line-input controls of a finished run, from its ``best.pt``; no training.
+    """The basal-input controls of a finished run, from its ``best.pt``; no training.
     With a line term, also the model and the line term on another line's input (the
     line term leaves the backbone and the pair head as they were)."""
     run_dir = Path(config["output_root"]) / config["task"] / run_id
@@ -1545,7 +1556,7 @@ def rescore(config: Mapping[str, Any], run_id: str, device: str) -> Path:
         torch.load(run_dir / "best.pt", map_location=device)["weights"]
     )
     pairs = pair_rows(data, config)
-    scores = controls_named(line_input_controls(model, data, pairs, config))
+    scores = controls_named(basal_input_controls(model, data, pairs, config))
     if config["line_term"] is not None:
         for k, other in enumerate(other_lines(data, config)):
             scores[f"{SCORER}_line_term_{other_line_name(k)}"] = line_term_scores(
@@ -1762,7 +1773,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--device", default="cuda" if torch.cuda.is_available() else "cpu"
     )
     parser.add_argument(
-        "--line-input-controls",
+        "--basal-input-controls",
         action="store_true",
         help="score a finished run again with each line's input replaced; no training",
     )
@@ -1779,7 +1790,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     config = load_config(args.config)
     if args.seed is not None:
         config["seed"] = args.seed
-    step = rescore if args.line_input_controls else run
+    step = rescore if args.basal_input_controls else run
     out = step(config, args.run_id, args.device)
     print(f"gene-knowledge, cell-set model: {out}", flush=True)
     return 0

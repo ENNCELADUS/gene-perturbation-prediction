@@ -14,14 +14,14 @@ source / genes with a value in at least one line: `wide_expression` 86 / 18,905;
 
 **Every line of the split file since 2026-12-01.** `depmap_mutation` and `depmap_copy_number` of `v2` hold every
 line of the SL split file, single-cell or bulk-only (1,724 lines; with the source 1,641 and 1,102; built on the
-H20 on 2026-12-01, code `31b0831`). The values of the 86 labelled lines did not change. The reason: as a gene input
-of the model (`model.gene_inputs`, SL protocol §23) a cache is read for stage one's fit lines too, and the model
+H20 on 2026-12-01, code `31b0831`). The values of the 86 labelled lines did not change. The reason: as a gene-level context input
+of the model (`model.gene_context_inputs`, SL protocol §23) a cache is read for stage one's fit lines too, and the model
 centres and scales each column on those fit lines.
 
-**Line-input tables since 2026-12-01.** The `line_*` steps write one table for each line input of the model
-(`model.line_inputs`) under `v2/line_inputs/`: `<name>.parquet` (ModelID x values, every line the source holds)
+**Context-input tables since 2026-12-01.** The `line_*` steps write one table for each context input of the model
+(`model.context_inputs`) under `v2/line_inputs/`: `<name>.parquet` (ModelID x values, every line the source holds)
 and `<name>.json` (lines, columns, and the labelled lines of each side of the SL split that it covers). The model
-fits the scale and the principal components on stage one's fit lines when it reads a table (`read_line_input`); a
+fits the scale and the principal components on stage one's fit lines when it reads a table (`read_context_input`); a
 line outside the table reads zeros and a presence flag of 0.
 
 | Table | Step | Source | Lines x columns | Labelled SL lines with the source (training / validation / test) |

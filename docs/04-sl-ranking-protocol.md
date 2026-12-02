@@ -678,7 +678,7 @@ gene-in-line embeddings, not its predicted GeneEffect. A better GeneEffect is no
     genes it covers: function text (`gene_text`), ESM C 600M protein (`esmc_600m`) and the STRING space
     (`string_space`). `P_s` is the stage-one gene encoder's projection. `r_g` is a free deviation for each gene, zero
     at the start and pulled to zero by weight decay.
-  - *Line:* a mean token `t_0` (an MLP over the line's bridged pseudo-bulk, the SL backbone's line input of §11; bulk
+  - *Line:* a basal mean token `t_0` (an MLP over the line's bridged pseudo-bulk, the SL backbone's basal input of §11; bulk
     RNA for a bulk-only line) and one token `t_i` for each cell (a linear map of its frozen Tx1-3B embedding, centred
     on the fit lines' mean cell). Any number of cells: at most `cells.per_step` drawn at a training step, none at the
     rate `cells.dropout`, all of them at scoring. A bulk-only line has `t_0` alone.
@@ -706,22 +706,22 @@ gene-in-line embeddings, not its predicted GeneEffect. A better GeneEffect is no
   `stage_two.geneeffect_weights`. Validation recall in the top 10% selects the epoch, the rule of §8 the phase; test is scored
   once.
 - **Outputs.** `scores/embedding.parquet` (one score per line, design and ordered pair) and the two tables of the
-  line-input controls (below) for the harness (`configs/sl/benchmark_embedding.yaml`), `predictions.parquet` (the model's GeneEffect of the SL lines with
+  basal-input controls (below) for the harness (`configs/sl/benchmark_embedding.yaml`), `predictions.parquet` (the model's GeneEffect of the SL lines with
   GeneEffect), `best.pt`, `metrics.json` and `results.md`: SL on training, validation and test; the stage-one numbers
   on the SL lines, beside those of the fit lines' gene mean alone; each phase's validation recall; stage one's loss
   per epoch.
-- **Variant without cell tokens** (`configs/sl/embedding_mean_token.yaml`, `cell_embeddings: null`): the same model and
-  training, every line on its mean token alone. The difference from the full model is what the cells add.
+- **Variant without basal cell tokens** (`configs/sl/embedding_mean_token.yaml`, `cell_embeddings: null`): the same model and
+  training, every line on its basal mean token alone. The difference from the full model is what the cells add.
 - **Variant with CellNet's cell embeddings** (`configs/sl/embedding_cellnet.yaml`): the same model and training with
   another frozen cell encoder. CellNet (arXiv:2610.21943, weights of the repository's release 0.1.5, Apache-2.0 code)
   draws each cell as an image; `hpc/cellnet/embed_lines.py` writes its native 768-wide readout for the same cells as
   the Tx1 cache, from raw counts, with genes matched by Ensembl ID. Nothing is known here about cancer cell lines in
   its pretraining data.
-- **Line-input controls.** The finished weights, scored again with each line's input replaced; no model is refitted.
+- **Basal-input controls.** The finished weights, scored again with each line's input replaced; no model is refitted.
   `mean_input`: the fit lines' mean expression and no cells, so the score reads the two genes alone and a pair has one
   score in every line (the context-ablated row of §8). `other_line`: the expression and the cells of another
   benchmark line, the next one in a seeded order. A run writes `scores/embedding_mean_input.parquet` and
-  `scores/embedding_other_line.parquet`; `--line-input-controls` writes them for a finished run from its `best.pt`.
+  `scores/embedding_other_line.parquet`; `--basal-input-controls` writes them for a finished run from its `best.pt`.
 - **Row sets of the harness** (`training_calls` in `src/experiments/sl/benchmark_baselines.py`, 2026-11-20). A pair
   is seen when the same study labelled it in a training line. The seen pairs divide by the calls of those training
   lines: no line called the pair SL, the lines differ, every line called it SL. No label of the held-out line defines
@@ -729,22 +729,22 @@ gene-in-line embeddings, not its predicted GeneEffect. A better GeneEffect is no
   genes or from the line. The two older strata (the label agrees with, or differs from, the training lines) read the
   held-out label: a score that follows the training lines is below random in the second one by its construction.
 - **Not in these runs.** A row without pretraining and any other ablation of a module; a model refitted without the
-  line input; a perturbation model or perturbation data. The full model's run stops if a line with cells has no Tx1
+  basal input; a perturbation model or perturbation data. The full model's run stops if a line with cells has no Tx1
   cache.
 - **Runs** (seed 0, one GPU each, about two minutes of training). 2026-11-19: `embedding_seed0` (H20 port 30838, code
   `232b4f0`), `embedding_mean_token_seed0` (port 30757, `ad355ee`), `embedding_cellnet_seed0` (port 30757, `64dbc5c`)
   and `embedding_mean_token_slow_stage_one_seed0` (`configs/sl/embedding_mean_token_slow_stage_one.yaml`: stage one
-  at a learning rate of 1e-4; port 30757, `232b4f0`). 2026-11-20: the line-input controls of the full model and of
-  the model without cell tokens (port 30838, `5500c8d`), then the harness run `benchmark_embedding_seed0_v3`
+  at a learning rate of 1e-4; port 30757, `232b4f0`). 2026-11-20: the basal-input controls of the full model and of
+  the model without basal cell tokens (port 30838, `5500c8d`), then the harness run `benchmark_embedding_seed0_v3`
   (`2d57c51`). [Record](../results/sl_embedding_seed0/summary.html).
 - **Result, all pairs.** Recall in the top 10%, AUROC and AUPRC over the positive rate, in that order, mean over lines
   (17 validation, 16 test):
 
   | Model | Validation | Test |
   | --- | --- | --- |
-  | Gene-knowledge, cell-set model (Tx1-3B cell tokens) | 0.500, 0.787, 20.0 | 0.485, 0.774, 7.9 |
+  | Gene-knowledge, cell-set model (Tx1-3B basal cell tokens) | 0.500, 0.787, 20.0 | 0.485, 0.774, 7.9 |
   | The same, context-ablated (the fit lines' mean input, no cells) | 0.509, 0.800, 16.7 | 0.498, 0.781, 8.0 |
-  | Gene-knowledge model without cell tokens | **0.508**, 0.789, 17.5 | **0.501**, 0.776, 8.5 |
+  | Gene-knowledge model without basal cell tokens | **0.508**, 0.789, 17.5 | **0.501**, 0.776, 8.5 |
   | The same, context-ablated (the fit lines' mean input) | 0.460, 0.785, 8.3 | 0.485, 0.776, 7.7 |
   | Gene-knowledge, cell-set model with CellNet's cell embeddings | 0.486, 0.783, 9.8 | 0.473, 0.766, 8.0 |
   | Backbone head on the buffer-aware reader's terms (§12) | 0.394, 0.743, 5.1 | 0.361, 0.716, 4.2 |
@@ -755,16 +755,16 @@ gene-in-line embeddings, not its predicted GeneEffect. A better GeneEffect is no
   Paired differences in recall of the full model, 95% line bootstrap, validation / test: against Kebabci
   +0.145 [+0.090, +0.205] / +0.090 [+0.038, +0.145]; against KG4SL +0.133 [+0.059, +0.214] / +0.147 [+0.063, +0.228]; against the backbone
   head +0.106 [+0.051, +0.162] / +0.124 [+0.056, +0.195]; against pan-essentiality +0.121 [+0.001, +0.240] / +0.188 [+0.044, +0.329]; against
-  the model without cell tokens −0.008 [−0.029, +0.015] / −0.016 [−0.052, +0.018]. CellNet's variant against the model
-  without cell tokens: −0.023 [−0.054, +0.005] / −0.028 [−0.076, +0.007].
+  the model without basal cell tokens −0.008 [−0.029, +0.015] / −0.016 [−0.052, +0.018]. CellNet's variant against the model
+  without basal cell tokens: −0.023 [−0.054, +0.005] / −0.028 [−0.076, +0.007].
 - **Result, seen and unseen lines and pairs.** Recall in the top 10%, each row set ranked inside it in each screen
   (validation / test; the training lines are in sample):
 
   | Model | Seen lines (training) | Unseen lines, seen pairs | Unseen lines, new pairs | Seen pairs that no training line called SL | Seen pairs, the training lines differ |
   | --- | --- | --- | --- | --- | --- |
-  | Gene-knowledge, cell-set model (Tx1-3B cell tokens) | 0.782 | 0.518 / 0.514 | 0.475 / 0.354 | 0.388 / 0.375 | 0.411 / 0.564 |
+  | Gene-knowledge, cell-set model (Tx1-3B basal cell tokens) | 0.782 | 0.518 / 0.514 | 0.475 / 0.354 | 0.388 / 0.375 | 0.411 / 0.564 |
   | The same, context-ablated | — | 0.532 / 0.521 | 0.461 / 0.427 | 0.338 / 0.366 | 0.424 / 0.592 |
-  | Gene-knowledge model without cell tokens | 0.898 | 0.529 / 0.525 | 0.472 / 0.403 | 0.366 / 0.347 | 0.427 / 0.552 |
+  | Gene-knowledge model without basal cell tokens | 0.898 | 0.529 / 0.525 | 0.472 / 0.403 | 0.366 / 0.347 | 0.427 / 0.552 |
   | The same, context-ablated | — | 0.477 / 0.503 | 0.296 / 0.329 | 0.371 / 0.367 | 0.374 / 0.582 |
   | Backbone head on the buffer-aware reader's terms (§12) | 0.407 | 0.364 / 0.359 | 0.419 / 0.534 | 0.216 / 0.232 | 0.329 / 0.438 |
   | Kebabci 2026 paralog classifier on predicted GeneEffect | — | 0.355 / 0.412 | 0.330 / 0.411 | 0.229 / 0.303 | 0.371 / 0.564 |
@@ -784,7 +784,7 @@ gene-in-line embeddings, not its predicted GeneEffect. A better GeneEffect is no
   +0.050 [−0.043, +0.157] / +0.009 [−0.073, +0.104]; pairs on which the training lines differ
   −0.012 [−0.058, +0.033] / −0.028 [−0.116, +0.050]; new pairs +0.014 [−0.063, +0.109] / −0.073 [−0.317, +0.114].
   The full model minus itself on another line's input: all pairs +0.054 [+0.005, +0.120] / −0.011 [−0.042, +0.015]; pairs
-  that no training line called SL +0.075 [+0.006, +0.153] / +0.072 [+0.003, +0.154]. The model without cell tokens
+  that no training line called SL +0.075 [+0.006, +0.153] / +0.072 [+0.003, +0.154]. The model without basal cell tokens
   minus its context-ablated version: all pairs +0.049 [+0.014, +0.088] / +0.016 [−0.012, +0.045];
   new pairs +0.177 [−0.024, +0.448] / +0.075 [−0.049, +0.230]; minus itself on another line's
   input: all pairs +0.053 [+0.001, +0.131] / +0.010 [−0.010, +0.031]; new pairs
@@ -792,21 +792,21 @@ gene-in-line embeddings, not its predicted GeneEffect. A better GeneEffect is no
 - **Result, training and stage one.** In all four runs the loss on the SL training lines is lowest at epoch 0 (1.0503,
   then 1.0725 for the full model and 1.0521 at the lower learning rate), so the untrained model is kept; the head on
   that frozen model scores 0.109 on validation, and the phase that trains the whole model is chosen. The slower stage
-  one thus gives the scores of the model without cell tokens. Stage-one numbers of the full model on the SL lines with
+  one thus gives the scores of the model without basal cell tokens. Stage-one numbers of the full model on the SL lines with
   GeneEffect: per-line residual Spearman 0.033 validation (12 lines), 0.035 test (11 lines); the linear expression
   model gives 0.183, 0.194.
 - **Reading.** A deep model is above every published baseline on all pairs, and every interval against a baseline is
   above zero. The gain does not come from the parts that the plan set out to test. GeneEffect pretraining gives
   nothing: the untrained model is kept, its embeddings are zero, and the result comes from the training of the whole
-  model on the SL labels. The cells give nothing: the model without cell tokens is the highest row. From the training
+  model on the SL labels. The cells give nothing: the model without basal cell tokens is the highest row. From the training
   lines to unseen lines the recall falls by a third, and from seen pairs to new pairs it falls again, most on test,
   where the difference from Kebabci is not above zero. On the pairs that no training line called SL the model ranks
   the held-out line's SL pairs above random and above Kebabci on validation, so it does not only copy the training
   lines' calls; but its context-ablated version and pan-essentiality, which read no line, score the same there. The
-  full model does not read the line: with its line input taken away it scores the same on all pairs and in every row
+  full model does not read the line: with its basal input taken away it scores the same on all pairs and in every row
   set, also where the training lines differ. A wrong line's input lowers its score on the pairs that no training
   line called SL, so the score depends on the input, but the right line is not above no line. The model without
-  cell tokens is above its context-ablated version on validation and not on test, and its gain over the mean input
+  basal cell tokens is above its context-ablated version on validation and not on test, and its gain over the mean input
   on new pairs is the same with another line's input. Thus no row here is context evidence (§8): the score is a
   score of the gene pair. The open parts are a stage one that learns something that transfers to the SL lines, a
   model that must use the line to fit the training lines, and new pairs.
@@ -821,7 +821,7 @@ parts of §18. All other parts of §18 stay.
 
 - **Stage one.** The target is GeneEffect itself, `(GeneEffect − c) / s`, mean squared error. `c` and `s` are one
   centre and one scale, shared by every gene: the mean and the SD of all the fit lines' values (`target_scale`). The
-  model must learn how essential each gene is, and how a gene differs between lines. The bias of the mean-token map
+  model must learn how essential each gene is, and how a gene differs between lines. The bias of the basal-mean-token map
   gives a term that is the same in every line. The fit lines and the early stop do not change: the epoch kept has the
   lowest loss on the SL training lines, which stage one does not fit. The untrained model predicts one value for
   every gene. In the runs of 2026-11-20 its loss was 1.0224 and the kept epoch (1 or 2) had 0.196 to 0.207, so stage
@@ -845,7 +845,7 @@ parts of §18. All other parts of §18 stay.
     line's gain is `s − f`.
   - Changed on 2026-11-20 after the first runs: the base was the pair score on the mean input; that score is weak for
     a model that reads the line (recall in the top 10% of 0.466 / 0.430 against 0.553 / 0.496 for the model with
-    Tx1-3B cell tokens), and the line term on it scored 0.288 / 0.279.
+    Tx1-3B basal cell tokens), and the line term on it scored 0.288 / 0.279.
 - **Gene-in-line features.** Each source gives one vector for each (line, gene). A linear projection takes it to
   width 32, the sources are summed to `e_g`, and the line head reads `[e_A + e_B ; |e_A − e_B| ; e_A ⊙ e_B]`.
   - *Own expression* (`line_term.own_expression`): the line's scaled bridged pseudo-bulk value of the gene and a
@@ -866,7 +866,7 @@ parts of §18. All other parts of §18 stay.
   `configs/sl/embedding.yaml` with a `line_term` section (8 reference lines, at most 30 epochs, patience 5, learning
   rate 1e-3, own expression on):
 
-  | Config (`configs/sl/`) | Cell tokens | Gene-in-line features |
+  | Config (`configs/sl/`) | Basal cell tokens | Gene-in-line features |
   | --- | --- | --- |
   | `embedding_direct.yaml` | Tx1-3B | own expression |
   | `embedding_direct_mean_token.yaml` | none | own expression |
@@ -877,7 +877,7 @@ parts of §18. All other parts of §18 stay.
   `embedding_cellnet_seed0` (§18). They are not run again; they are the rows without pretraining.
 - **Outputs.** Each run writes five score tables under `outputs/sl/embedding/<run id>/scores/`:
   `embedding.parquet` (the model of the chosen phase), `embedding_mean_input.parquet` and
-  `embedding_other_line.parquet` (the line-input controls of §18), `embedding_line_term.parquet` (`s`) and
+  `embedding_other_line.parquet` (the basal-input controls of §18), `embedding_line_term.parquet` (`s`) and
   `embedding_line_term_other_line.parquet` (`s` with `f` and `D` read in another line, the next one in a seeded order;
   `R` does not change). `metrics.json` has two keys for the line term: `sl_line_term` (SL metrics of `mean_input`,
   `line_term` and `line_term_other_line`) and `line_term` (the validation recall and the history of each epoch).
@@ -889,7 +889,7 @@ parts of §18. All other parts of §18 stay.
   and test. Validation selects; test is scored once.
   - *The line's gain:* in each run, the model with the line term minus the context-ablated model, minus itself on
     another line's input, and minus the model without the line term.
-  - *What the cells add:* Tx1-3B cell tokens minus no cell tokens (`direct` against `direct_mean_token`, with and
+  - *What the cells add:* Tx1-3B basal cell tokens minus no basal cell tokens (`direct` against `direct_mean_token`, with and
     without the line term); the PIE row and the Tx1-3B gene-level row minus `embedding_direct`, with the line term.
   - *What pretraining on the direct target adds:* `direct` and `direct_mean_token` minus the finished runs of
     2026-11-19 with the same inputs (`embedding`, `embedding_mean_token`).
@@ -906,7 +906,7 @@ parts of §18. All other parts of §18 stay.
   embeddings: its raw file lists Ensembl IDs with a version suffix, which Tx1-3B's vocabulary does not hold
   ([card](data/gene-in-line-features.md)). It is one of the 53 SL training lines of the feature scaling. Its
   Tx1-3B caches were encoded again on 2026-11-23 (code `63f5010`), and the three runs that read them were trained
-  again (`_seed0_v3`, harness `benchmark_cache_repair_seed0`; the run without cell tokens, trained again, gives the
+  again (`_seed0_v3`, harness `benchmark_cache_repair_seed0`; the run without basal cell tokens, trained again, gives the
   same scores to the last digit). No conclusion changes: the model scores 0.553 / 0.499, each new − old difference is
   inside ±0.02 (intervals across zero except the mean-input control on validation, −0.009), and the model minus the same weights on the mean input is +0.100 / +0.069
   ([record](../results/sl_line_term_seed0/summary.html), Table 11).
@@ -922,43 +922,43 @@ parts of §18. All other parts of §18 stay.
 
   | Model | Model | On the mean input | On another line's input | With the line term |
   | --- | --- | --- | --- | --- |
-  | Direct target, Tx1-3B cell tokens; own expression in the line term | 0.553 / 0.496 | 0.466 / 0.430 | 0.512 / 0.490 | 0.553 / 0.497 |
-  | Direct target, no cell tokens; own expression in the line term | 0.545 / **0.505** | 0.398 / 0.399 | 0.485 / 0.471 | 0.549 / **0.505** |
-  | Direct target, Tx1-3B cell tokens; PIE change in the line term | 0.553 / 0.496 | 0.466 / 0.430 | 0.512 / 0.490 | **0.555** / 0.501 |
-  | Direct target, Tx1-3B cell tokens; Tx1-3B gene embeddings in the line term | 0.553 / 0.496 | 0.466 / 0.430 | 0.512 / 0.490 | 0.507 / 0.484 |
-  | Residual target, Tx1-3B cell tokens (§18) | 0.500 / 0.485 | 0.509 / 0.498 | 0.447 / 0.496 | — |
-  | Residual target, no cell tokens (§18) | 0.508 / 0.501 | 0.460 / 0.485 | 0.456 / 0.491 | — |
+  | Direct target, Tx1-3B basal cell tokens; own expression in the line term | 0.553 / 0.496 | 0.466 / 0.430 | 0.512 / 0.490 | 0.553 / 0.497 |
+  | Direct target, no basal cell tokens; own expression in the line term | 0.545 / **0.505** | 0.398 / 0.399 | 0.485 / 0.471 | 0.549 / **0.505** |
+  | Direct target, Tx1-3B basal cell tokens; PIE change in the line term | 0.553 / 0.496 | 0.466 / 0.430 | 0.512 / 0.490 | **0.555** / 0.501 |
+  | Direct target, Tx1-3B basal cell tokens; Tx1-3B gene embeddings in the line term | 0.553 / 0.496 | 0.466 / 0.430 | 0.512 / 0.490 | 0.507 / 0.484 |
+  | Residual target, Tx1-3B basal cell tokens (§18) | 0.500 / 0.485 | 0.509 / 0.498 | 0.447 / 0.496 | — |
+  | Residual target, no basal cell tokens (§18) | 0.508 / 0.501 | 0.460 / 0.485 | 0.456 / 0.491 | — |
 
   Paired differences, 95% line bootstrap, validation / test:
-  - Direct minus residual target: +0.052 [+0.019, +0.088] / +0.011 [−0.027, +0.055] with cell tokens;
+  - Direct minus residual target: +0.052 [+0.019, +0.088] / +0.011 [−0.027, +0.055] with basal cell tokens;
     +0.036 [+0.009, +0.067] / +0.004 [−0.018, +0.025] without. The gain holds on validation only.
   - The model with the line term minus its row on the mean input: +0.088 [+0.049, +0.128] / +0.067 [+0.015, +0.119]
-    with cell tokens; +0.150 [+0.090, +0.218] / +0.107 [+0.039, +0.183] without. Minus its row on another line's
-    input: +0.045 [+0.007, +0.083] / +0.012 [−0.007, +0.030] with cell tokens;
+    with basal cell tokens; +0.150 [+0.090, +0.218] / +0.107 [+0.039, +0.183] without. Minus its row on another line's
+    input: +0.045 [+0.007, +0.083] / +0.012 [−0.007, +0.030] with basal cell tokens;
     +0.062 [+0.032, +0.099] / +0.032 [+0.005, +0.067] without. The score reads the line; against another line's
-    input the test interval is above zero only without cell tokens.
+    input the test interval is above zero only without basal cell tokens.
   - The line term minus the model: +0.001 [−0.005, +0.006] / +0.001 [−0.004, +0.005] (own expression);
     +0.002 [−0.001, +0.005] / +0.005 [−0.000, +0.010] (PIE change);
     −0.046 [−0.073, −0.018] / −0.012 [−0.035, +0.007] (Tx1-3B gene embeddings). The line term adds nothing, and with
     the Tx1-3B gene embeddings it fits the training lines (recall 0.914) and lowers validation.
-  - Cell tokens minus no cell tokens: +0.008 [−0.011, +0.027] / −0.009 [−0.039, +0.020].
+  - Basal cell tokens minus no basal cell tokens: +0.008 [−0.011, +0.027] / −0.009 [−0.039, +0.020].
   - The model with the line term minus the Kebabci classifier: +0.198 [+0.121, +0.274] / +0.102 [+0.054, +0.149].
-- **Result, row sets** (the model with Tx1-3B cell tokens; recall in the top 10%, validation / test). Seen pairs
+- **Result, row sets** (the model with Tx1-3B basal cell tokens; recall in the top 10%, validation / test). Seen pairs
   0.560 / 0.520; new pairs 0.548 / 0.518 (residual target 0.475 / 0.354; the difference is
   +0.073 [−0.010, +0.159] / +0.164 [−0.048, +0.413]); pairs that no training line called SL 0.443 / 0.330; pairs on
   which the training lines differ 0.438 / 0.627. On the pairs on which the training lines differ, the model with the
   line term minus its row on the mean input is +0.142 [+0.029, +0.255] / +0.211 [+0.121, +0.288], and minus its row on
   another line's input −0.025 [−0.095, +0.036] / +0.029 [−0.002, +0.059].
 - **The first base of the line term.** With `p`, the pair score on the mean input, as the base (the `_seed0` runs),
-  the model with the line term scored 0.288 / 0.279 with cell tokens and 0.277 / 0.314 without, below `p` itself
+  the model with the line term scored 0.288 / 0.279 with basal cell tokens and 0.277 / 0.314 without, below `p` itself
   (0.466 / 0.430 and 0.398 / 0.399). `p` is a weak base for a model that reads the line, and a deviation with zero
   mean over the lines cannot repair it.
 - **Stage one, for the record.** Per-line residual Spearman of the model's GeneEffect on the SL lines:
-  0.033 / 0.033 with cell tokens and 0.070 / 0.070 without. It decides nothing.
+  0.033 / 0.033 with basal cell tokens and 0.070 / 0.070 without. It decides nothing.
 - **Reading.** Stage one on GeneEffect itself gives stage two trained weights: the head on the frozen pretrained model
-  scores 0.425 (0.464 without cell tokens) on validation, against 0.109 in §18. The score now changes with the line.
+  scores 0.425 (0.464 without basal cell tokens) on validation, against 0.109 in §18. The score now changes with the line.
   The all-pairs gain over the residual target holds on validation and not on test. A line term on gene-in-line
-  features of the cells adds nothing; cell tokens add nothing. One seed.
+  features of the cells adds nothing; basal cell tokens add nothing. One seed.
 
 ## 20. The cross-line loss and local gene-in-line data (2026-11-24)
 
@@ -993,7 +993,7 @@ score `s = f + D − mean over R of D` are those of §19.
   SD minus the depth-expected SD. `paralog_buffer`, `complex_buffer`, `partner_low`: the partner columns of the
   linear model's `knowledge_features` on the wide expression. `depmap_mutation`: DepMap's damaging and hotspot
   mutation values. `depmap_copy_number`: DepMap's `log2(relative copy number + 1)` and a flag for a log2 ratio
-  below −0.8. A line without the source has a file of absent rows. The mean token still reads the 6,523 bridged
+  below −0.8. A line without the source has a file of absent rows. The basal mean token still reads the 6,523 bridged
   genes.
 - **Measures added to the harness.**
   - *The other-line control over four lines* (`eval.other_lines: 4`, harness `scorer_means`): the score is read in
@@ -1018,7 +1018,7 @@ score `s = f + D − mean over R of D` are those of §19.
     block shares its places, and the last top place counts in part, as in the recall. The reports name and order the
     four metrics as `model-status.html` does: normalized AUPRC (the chance-corrected AUPRC above), AUROC, recall @ top
     10%, NDCG @ top 10%. A record written before this date holds `recall_fpr10` and no `ndcg_top10`.
-- **Rows of the study.** One config each, seed 0, run id `<config>_seed0`, without cell tokens; each row is the row
+- **Rows of the study.** One config each, seed 0, run id `<config>_seed0`, without basal cell tokens; each row is the row
   above with one change:
 
   | Config (`configs/sl/`) | The change |
@@ -1031,7 +1031,7 @@ score `s = f + D − mean over R of D` are those of §19.
   | `cross_line_depmap_dna.yaml` | DepMap mutations and copy number (the multi-omic row) |
 
 - **Not in this study.** The 36 bulk-only lines with a two-class genetic screen as training lines (32 labelled, 4
-  unlabelled bulk lines of the split; `benchmark_rows` drops them), Tx1-3B cell tokens, the ramp target, and every
+  unlabelled bulk lines of the split; `benchmark_rows` drops them), Tx1-3B basal cell tokens, the ramp target, and every
   deferred part of the design (§7 there).
 - **Limits.** The line-specific part of the labels repeats at 0.35 to 0.39 inside one study (§16), which bounds the
   ordering; its top value is not measured. One seed.
@@ -1049,7 +1049,7 @@ score `s = f + D − mean over R of D` are those of §19.
   every GPU of both containers was in use by another project; the harness run `benchmark_cross_line_seed0` starts
   when the five runs have finished. No result yet.
 
-## 21. More training lines, a wide mean token and pair-in-line features (2026-11-25)
+## 21. More training lines, a wide basal mean token and pair-in-line features (2026-11-25)
 
 `src/experiments/sl/embedding.py`, `src/model/sl_embedding.py`, `src/experiments/sl/gene_in_line.py`,
 `src/experiments/sl/target_options.py`, the three configs below, `configs/sl/benchmark_context_rows.yaml`; the
@@ -1074,7 +1074,7 @@ between two unseen lines?
   such a screen in place of 44). They share studies with the single-cell training lines (Flister 2025, Klingbeil
   2024, Ito 2021, Ebright 2026, Najm 2023, Harle 2025) and add Chan 2025, so they add cross-line examples to those
   studies. Such a line has no cells.
-  - *The mean token* reads the line's DepMap bulk RNA on the mean token's genes, quantile-normalised to the training
+  - *The basal mean token* reads the line's DepMap bulk RNA on the basal mean token's genes, quantile-normalised to the training
     side's profile, as stage one's bulk-only fit lines are. 5 of the 36 lines are myeloid lines, which the linear
     model's training side leaves out, so the runner reads the bulk matrix for these lines itself.
   - *The wide expression* (`wide_expression`, and the buffer caches on it) is the bulk RNA mapped onto the
@@ -1088,7 +1088,7 @@ between two unseen lines?
     effect. The harness reads the split's 44 training lines alone: a held-out pair that only the bulk-RNA lines
     hold is a new pair in the harness, and the run's `results.md` gives the count of such rows. Another line's
     input in the other-line control can be a bulk-RNA line's.
-- **The wide mean token** (`space_measured_share: 0.5`, `cross_line_wide_token.yaml`). The mean token reads the
+- **The wide basal mean token** (`space_measured_share: 0.5`, `cross_line_wide_token.yaml`). The basal mean token reads the
   bulk genes that at least half of the labelled single-cell training lines measure in pseudo-bulk (about 18,300),
   not the 6,523 genes that every held-out line measures (`null`). It is the space of §13
   (`conditional_wide.yaml`): a value that a line does not measure takes the training mean, the bridge is fitted on
@@ -1127,22 +1127,22 @@ between two unseen lines?
   | `cross_line_pair_in_line.yaml` | `line_term.pair_in_line: true` |
 - **Result** (2026-11-26, [record](../results/sl_context_rows_seed0/summary.html); runs on H20 port 30757, code
   `b54b426`, harness run `benchmark_context_rows_seed0`). Recall in the top 10%, validation / test: v2 base 0.511 /
-  0.488, bulk-RNA training lines 0.525 / 0.498, wide mean token 0.528 / 0.497, pair-in-line features 0.504 / 0.493.
+  0.488, bulk-RNA training lines 0.525 / 0.498, wide basal mean token 0.528 / 0.497, pair-in-line features 0.504 / 0.493.
   Each change minus the v2 base is within ±0.017 and every interval includes zero; the v2 caches minus the v1 caches
   −0.014 [−0.049, +0.017] / −0.008 [−0.061, +0.061]. Every row is above the Kebabci classifier on predicted
   GeneEffect (+0.093 to +0.103 on test) and none is above the cross-line loss row of §20 (0.555 / 0.514). Own input
   minus another line's input (mean over four lines) is positive in every row (+0.026 to +0.049 / +0.015 to +0.044;
-  test interval clear of zero for the wide mean token only). The wide mean token makes the score depend most on its
+  test interval clear of zero for the wide basal mean token only). The wide basal mean token makes the score depend most on its
   input (minus the mean input +0.189 / +0.156). The line term adds at most +0.013. Cross-line ordering on held-out
   lines: v2 base 0.554 [0.521, 0.585] / 0.595 [0.551, 0.635], the first row above 0.5 on both splits beyond the
-  interval over gene pairs; bulk-RNA lines 0.580 / 0.530, wide mean token 0.549 / 0.530, pair-in-line 0.523 / 0.616.
+  interval over gene pairs; bulk-RNA lines 0.580 / 0.530, wide basal mean token 0.549 / 0.530, pair-in-line 0.523 / 0.616.
   The same weights on another line's input reach 0.423 to 0.615, and the change of the cache flag alone moves the
   base row by +0.03 / +0.05, so that interval does not cover the variation between lines and runs, and the ordering
   in unseen lines is not shown. The replicate ceiling inside Harle 2025 (run `target_options_seed0_v3`) is 0.695 on
   all lines, 0.602 on validation lines and 0.709 on test lines (mean of two replicates against the third 0.724);
   inside that study the four rows reach 0.37 to 0.48 / 0.47 to 0.57.
 
-## 22. Default training lines, lines without GeneEffect and the line-context input study (2026-12-01)
+## 22. Default training lines, lines without GeneEffect and the context input study (2026-12-01)
 
 [Design](specs/2026-12-01-line-context-inputs-design.md). The runs are in §23.
 
@@ -1160,7 +1160,7 @@ between two unseen lines?
 - **Lines without GeneEffect.** The SL split holds 16 single-cell lines with SL labels and no DepMap GeneEffect (6
   training, 5 validation, 5 test); every harness run scores them as the group `without_geneeffect`. The model reads
   no SL line's GeneEffect (§18), so the group is a different set of lines, not a different input. Recall in the top
-  10%, validation / test, harness run `benchmark_context_rows_seed0_select`: the model with Tx1-3B cell tokens and
+  10%, validation / test, harness run `benchmark_context_rows_seed0_select`: the model with Tx1-3B basal cell tokens and
   the PIE change in the line term 0.406 / 0.445 (0.616 / 0.527 in the lines with GeneEffect); the wide row with the
   bulk-RNA training lines 0.416 / 0.496 (0.601 / 0.512); a random score 0.083 / 0.097 (0.110 / 0.136). PromptCASL,
   from the harness run of the published baselines: 0.369 / 0.406 (0.535 / 0.466). Five lines on each side; three of
@@ -1178,14 +1178,14 @@ between two unseen lines?
   minus the published form, recall: −0.001 [−0.005, +0.001] validation, −0.004 [−0.008, −0.001] test. Both forms are
   at the random level: one line among the 16 to 116 lines of a lineage does not move the test, and the test covers
   19% of the scored rows.
-- **The line-context input study.** The model reads no text about the line. The design compares its inputs with
+- **The context input study.** The model reads no text about the line. The design compares its inputs with
   PIE's, lists the data of the line that it does not read (context text, lineage, DNA signatures, protein
   abundance, promoter methylation, RPPA, metabolites, miRNA, histone marks; mutations and copy number have one
   finished row, §20) and fixes the rows: the default model, trained two times for the noise of one training, then
   one input for each row, with two controls scored from the finished weights (the new input absent, the new input
   of another line). A row is read on the four ranking metrics of the two test sets.
 
-## 23. A simpler pair head, and inputs of the line with merge layers (2026-12-01)
+## 23. A simpler pair head, and context inputs with merge layers (2026-12-01)
 
 [Design](specs/2026-12-01-line-context-inputs-design.md) §8 to §10; data cards
 [gene-in-line features](data/gene-in-line-features.md) and [context sources](data/depmap-context.md). H20 port
@@ -1194,8 +1194,8 @@ between two unseen lines?
 `benchmark_line_context_seed0_final`). Selection and success follow §8: validation recall chooses, test recall on the
 two test sets is the result, the 16 test lines decide.
 
-- **Code.** The model has five forms of the pair head (`model.head`), line inputs with five merge layers
-  (`model.line_inputs`) and gene inputs at the line state (`model.gene_inputs`); every new layer starts at zero.
+- **Code.** The model has five forms of the pair head (`model.head`), context inputs with five merge layers
+  (`model.context_inputs`) and gene-level context inputs at the basal state (`model.gene_context_inputs`); every new layer starts at zero.
   `hpc/run.sh sl-embedding-queue` runs one config for each listed GPU. A training under one seed gives the same
   numbers again on this host (the default of §22 trained two times: every metric equal), so the spread between
   trainings is read from seed 1 of the base.
@@ -1233,7 +1233,7 @@ two test sets is the result, the 16 test lines decide.
   line; the other published baselines fit on the `train` and `bulk_labelled` lines of the split file (76 of the
   model's 80 training lines with a two-class genetic screen; the four others are bulk-RNA lines without
   GeneEffect). No baseline was trained again.
-- **Inputs of the line.** Each arm is the base with one input. The Cellosaurus text is embedded with the open
+- **Context inputs.** Each arm is the base with one input. The Cellosaurus text is embedded with the open
   encoder `BAAI/bge-m3` and read as 64 components: the 1,108-line source of `text-embedding-3-large` vectors is no
   longer on the H20 or the Mac, and the OpenAI account has no credits to build it again. The text and its control,
   the lineage, ran with all five merge layers. On validation the gated sum is the one layer above the added token
@@ -1248,12 +1248,12 @@ two test sets is the result, the 16 test lines decide.
   | --- | --- | ---: | ---: | ---: | ---: |
   | Base: linear head, no added input | — | 0.545 | 0.531 | 0.478 | — |
   | Cellosaurus text | added token | 0.531 | 0.499 | 0.456 | −0.033 [−0.060, −0.009] |
-  | Cellosaurus text | FiLM on the line state | 0.546 | 0.506 | 0.476 | −0.025 [−0.068, +0.006] |
+  | Cellosaurus text | FiLM on the basal state | 0.546 | 0.506 | 0.476 | −0.025 [−0.068, +0.006] |
   | Cellosaurus text | token in the cell attention | 0.538 | 0.533 | 0.459 | +0.002 [−0.020, +0.024] |
   | Cellosaurus text | gated sum | **0.565** | 0.517 | 0.487 | −0.015 [−0.045, +0.009] |
   | Cellosaurus text | FiLM on the pair head | 0.553 | 0.518 | 0.478 | −0.013 [−0.038, +0.011] |
   | Lineage | added token | 0.533 | 0.518 | 0.492 | −0.014 [−0.045, +0.010] |
-  | Lineage | FiLM on the line state | 0.546 | 0.494 | 0.442 | −0.037 [−0.079, +0.001] |
+  | Lineage | FiLM on the basal state | 0.546 | 0.494 | 0.442 | −0.037 [−0.079, +0.001] |
   | Lineage | token in the cell attention | 0.530 | 0.491 | **0.496** | −0.041 [−0.094, +0.001] |
   | Lineage | gated sum | 0.538 | 0.506 | 0.469 | −0.025 [−0.054, +0.004] |
   | Lineage | FiLM on the pair head | 0.555 | 0.533 | 0.481 | +0.002 [−0.026, +0.026] |
@@ -1275,7 +1275,7 @@ two test sets is the result, the 16 test lines decide.
   two seeds differ by more than its gain (−0.035 [−0.066, −0.004] on test). The text as an added token and two
   context tables (DNA signatures, miRNA) are below the base. A merge layer changes validation recall of the text by
   up to +0.034 and gives no gain on test. No combined row was trained: no two inputs are above the base.
-- **Stage one behind it.** A line input does raise the GeneEffect reading and that gain does not reach SL:
+- **Stage one behind it.** A context input does raise the GeneEffect reading and that gain does not reach SL:
   per-line residual Spearman on the SL lines with GeneEffect (12 validation / 11 test lines) is 0.049 / 0.046 for
   the base, 0.182 / 0.121 with the text as a gated sum, 0.173 / 0.090 with the lineage as an added token and
   0.207 / 0.153 with copy number as a scale. Whole-line Pearson stays at 0.89 to 0.92.

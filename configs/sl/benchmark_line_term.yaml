@@ -18,17 +18,17 @@ stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
 extra_scores:
   embedding: outputs/sl/embedding/embedding_seed0/scores/embedding.parquet
   # the same weights with each line's input replaced (no refit): by the fit lines' mean, and by
-  # another line's input; `hpc/run.sh sl-embedding <config> --run-id <id> --line-input-controls`
+  # another line's input; `hpc/run.sh sl-embedding <config> --run-id <id> --basal-input-controls`
   # writes them for a run that finished before 2026-11-20
   embedding_mean_input: outputs/sl/embedding/embedding_seed0/scores/embedding_mean_input.parquet
   embedding_other_line: outputs/sl/embedding/embedding_seed0/scores/embedding_other_line.parquet
   # the same model with CellNet's cell embeddings (configs/sl/embedding_cellnet.yaml)
   embedding_cellnet: outputs/sl/embedding/embedding_cellnet_seed0/scores/embedding.parquet
-  # the same model without its cell tokens (configs/sl/embedding_mean_token.yaml)
+  # the same model without its basal cell tokens (configs/sl/embedding_mean_token.yaml)
   embedding_mean_token: outputs/sl/embedding/embedding_mean_token_seed0/scores/embedding.parquet
   embedding_mean_token_mean_input: outputs/sl/embedding/embedding_mean_token_seed0/scores/embedding_mean_input.parquet
   embedding_mean_token_other_line: outputs/sl/embedding/embedding_mean_token_seed0/scores/embedding_other_line.parquet
-  # the four runs of SL protocol §19: the model, its two line-input controls, the model with the line
+  # the four runs of SL protocol §19: the model, its two basal-input controls, the model with the line
   # term (s) and the model and the line term read in another line; run ids end in _seed0_v2 (the _seed0 runs
   # of 2026-11-20 added the line term to the pair score on the mean input)
   direct: outputs/sl/embedding/embedding_direct_seed0_v2/scores/embedding.parquet
@@ -78,7 +78,7 @@ paired_differences:
   - [direct_tx1_gene_line_term, direct_tx1_gene_mean_input]
   - [direct_tx1_gene_line_term, direct_tx1_gene_line_term_other_line]
   - [direct_tx1_gene_line_term, direct_tx1_gene]
-  # what the cells add: Tx1-3B cell tokens against none, then the gene-in-line caches against own expression
+  # what the cells add: Tx1-3B basal cell tokens against none, then the gene-in-line caches against own expression
   - [direct, direct_mean_token]
   - [direct_line_term, direct_mean_token_line_term]
   - [direct_pie_change_line_term, direct_line_term]

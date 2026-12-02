@@ -68,7 +68,7 @@ text{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;font-size:16px;fill
 <rect class="b1" x="445" y="330" width="210" height="185" rx="10"/>
 <text class="b" x="550" y="352">Line encoder</text>
 <tex x="550" y="378" size="17">$t_0 = \mathrm{MLP}(\text{pseudo-bulk})$</tex>
-<text class="xs gray" x="550" y="396">mean token</text>
+<text class="xs gray" x="550" y="396">basal mean token</text>
 <tex x="550" y="426" size="15">$t_i = \mathrm{Linear}(\mathrm{RMSNorm}(e_i))$</tex>
 <tex x="550" y="447" size="13" fill="#666">$e_i$: Tx1-3B vector of cell $i$</tex>
 <text class="xs gray" x="550" y="465">one token per cell, any number</text>
@@ -87,8 +87,8 @@ text{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;font-size:16px;fill
 <rect class="rd" x="960" y="245" width="190" height="130" rx="10"/>
 <tex x="1055" y="268" size="14.5">\textbf{Line seen by gene} $g$</tex>
 <tex x="1055" y="304" size="17" v="mid">$h_g(c) = t_0 + \sum_i \alpha_{gi}\, t_i$</tex>
-<text class="xs gray" x="1055" y="346">mean token plus the</text>
-<text class="xs gray" x="1055" y="363">weighted cell tokens</text>
+<text class="xs gray" x="1055" y="346">basal mean token plus the</text>
+<text class="xs gray" x="1055" y="363">weighted basal cell tokens</text>
 
 <rect class="rv" x="1185" y="245" width="190" height="130" rx="10"/>
 <text class="b sm" x="1280" y="268">Gene-in-line embedding</text>
@@ -159,7 +159,7 @@ text{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;font-size:16px;fill
 <tex x="645" y="710" size="18">$u_A,\; u_B$</tex>
 <rect class="b1" x="550" y="740" width="190" height="80" rx="10"/>
 <tex x="645" y="769" size="14" v="mid">$w_i = \dfrac{\alpha_{Ai}\,\alpha_{Bi}}{\sum_j \alpha_{Aj}\,\alpha_{Bj}}$</tex>
-<tex x="645" y="810" size="13">and cell tokens $t_i$</tex>
+<tex x="645" y="810" size="13">and basal cell tokens $t_i$</tex>
 <rect class="b2" x="550" y="832" width="190" height="48" rx="10"/>
 <text class="sm" x="645" y="852">screen type:</text>
 <text class="sm" x="645" y="870">pair or anchor</text>

@@ -6,27 +6,27 @@ Date: 2026-11-24. Status: proposed design, revised the same day after a review a
 
 The goal of this project ([blueprint §3, §5](../01-blueprint.md)) is **synthetic-lethality (SL) candidate ranking in unseen cell lines** excluded from all training and selection across both stages. To separate this work from pair-level predictors such as Cilantro-SL, a pair's score must **change with the cell line** and that change must **hold in unseen test lines**.
 
-Today's gene-knowledge, cell-set model (`src/model/sl_embedding.py`) clears every published baseline on overall top-10% recall (0.553 validation / 0.499 test with Tx1-3B cell tokens on repaired caches; 0.545 / 0.505 without cell tokens, vs 0.355 / 0.395 for the Kebabci paralog classifier). However, strict controls show that **context-specific ability is still mostly absent**:
+Today's gene-knowledge, cell-set model (`src/model/sl_embedding.py`) clears every published baseline on overall top-10% recall (0.553 validation / 0.499 test with Tx1-3B basal cell tokens on repaired caches; 0.545 / 0.505 without basal cell tokens, vs 0.355 / 0.395 for the Kebabci paralog classifier). However, strict controls show that **context-specific ability is still mostly absent**:
 
-1. **Against another real cell line's input (`other_line` control)**: With Tx1-3B cell tokens and the line term, own input minus another line's input is +0.044 validation / **+0.003 test [−0.021, +0.026]** (without the line term, test recall is 0.499 on the own line vs 0.507 on a wrong line). Without cell tokens, it is +0.062 / +0.032 [+0.005, +0.067].
-2. **On seen pairs where training lines differ**: With cell tokens, own input minus another line's input is **−0.025 validation / +0.029 test [−0.002, +0.059]**.
-3. **Single-cell and post-hoc line-term additions are null or negative**: Tx1-3B cell tokens (+0.008 / −0.009), CellNet cell tokens (−0.023 / −0.028), own-expression line term (+0.003 / +0.007), PIE-change line term (+0.001 / +0.004), and Tx1-3B gene-embedding line term (−0.035 / −0.021, overfitting training recall to 0.908).
+1. **Against another real cell line's input (`other_line` control)**: With Tx1-3B basal cell tokens and the line term, own input minus another line's input is +0.044 validation / **+0.003 test [−0.021, +0.026]** (without the line term, test recall is 0.499 on the own line vs 0.507 on a wrong line). Without basal cell tokens, it is +0.062 / +0.032 [+0.005, +0.067].
+2. **On seen pairs where training lines differ**: With basal cell tokens, own input minus another line's input is **−0.025 validation / +0.029 test [−0.002, +0.059]**.
+3. **Single-cell and post-hoc line-term additions are null or negative**: Tx1-3B basal cell tokens (+0.008 / −0.009), CellNet basal cell tokens (−0.023 / −0.028), own-expression line term (+0.003 / +0.007), PIE-change line term (+0.001 / +0.004), and Tx1-3B gene-embedding line term (−0.035 / −0.021, overfitting training recall to 0.908).
 4. **Probable causes (hypotheses from the code and the records; §6 tests them one change at a time)**:
    - *Global 32-dim bottleneck*: Compressing an entire cell line into one 32-wide token `t_0` (plus a 32-wide cell average) cannot preserve whether specific anchor gene `A`, partner `B`, or their paralog/complex buffers are lost or expressed in line `c`.
    - *64.1% missing-gene blind spot and noisy bridge*: `t_0` and `own_expression` read only the 6,523 genes measured in every held-out pseudo-bulk (35.9% of the 17,787 model genes), passed through a pseudo-bulk-to-bulk affine bridge with median per-line Pearson 0.44.
    - *Pan-essentiality and pair-identity gradient shortcuts*: 85% of the GeneEffect variance lies between genes ([record](../../results/cilantro_reproduction_seed0/README.md)), so stage one's MSE on GeneEffect mostly fits static gene means (0.033–0.070 per-line residual Spearman). Stage-two per-row binary cross-entropy lets static gene vectors (`u_g` plus 570k free `r_g` parameters) drive training recall to 0.85–0.92 without reading the line.
    - *The line term fails in two opposite ways*: Trained last on a frozen, already-saturated `f`, it has almost no signal left and adds nothing (+0.003 / +0.007). On a base that reads no line (the first base of §19), it had signal to fit, fitted the training lines, and scored 0.288 / 0.279, below its base (0.466 / 0.430). With Tx1-3B gene embeddings it reached 0.908 on the training lines and lost validation recall at each epoch. Thus a deviation with capacity fits the 44 training lines: this is the main risk of every design here (§5.3).
-   - *Deposit-confounded cell tokens and missing genomic defects*: Raw 2,560-wide Tx1-3B vectors encode lab/chemistry batch effects across 44 lines, while coding loss-of-function mutations, focal copy-number losses, paralog buffers, and pathway states are absent from `sl_embedding`.
+   - *Deposit-confounded basal cell tokens and missing genomic defects*: Raw 2,560-wide Tx1-3B vectors encode lab/chemistry batch effects across 44 lines, while coding loss-of-function mutations, focal copy-number losses, paralog buffers, and pathway states are absent from `sl_embedding`.
 
 ## 2. Goals, Non-Goals, and Anti-Goals
 
 ### Goals
-- **Primary**: Produce a score that genuinely changes with the cell line in unseen lines — `own_line − other_line` above zero (95% line-bootstrap interval above zero on validation and positive on test) on **all pairs**, **seen pairs where training lines differ**, and **rows where neither gene is a single-gene dependency alone**, while keeping overall test top-10% recall at or above the current 0.505 and new-pair recall ≥ 0.52. The all-pairs difference is already above zero for the model without cell tokens, so the sensitive measure is the cross-line ordering in held-out lines (§5.5).
-- **Data attribution**: Measure, one layer for each row, what additional cell-line-specific information lifts held-out SL ranking. Local features of the two genes come first, because a global line state over 44 training lines identifies the line (§5.3):
+- **Primary**: Produce a score that genuinely changes with the cell line in unseen lines — `own_line − other_line` above zero (95% line-bootstrap interval above zero on validation and positive on test) on **all pairs**, **seen pairs where training lines differ**, and **rows where neither gene is a single-gene dependency alone**, while keeping overall test top-10% recall at or above the current 0.505 and new-pair recall ≥ 0.52. The all-pairs difference is already above zero for the model without basal cell tokens, so the sensitive measure is the cross-line ordering in held-out lines (§5.5).
+- **Data attribution**: Measure, one layer for each row, what additional cell-line-specific information lifts held-out SL ranking. Local features of the two genes come first, because a global basal state over 44 training lines identifies the line (§5.3):
   1. **Strict scRNA-only query mode**: wide unbridged scRNA expression of the two genes and their paralog and complex buffers;
   2. **Multi-omic query mode** (blueprint §3.2): the same plus masked DepMap damaging and hotspot mutations and copy number of the two genes;
   3. **Expanded Stage-2 training lines** (+36 patient-clean bulk-RNA DepMap lines with genetic SL screens, 44 to 80 lines, reported side-by-side per blueprint §3.6): the line count limits every line × pair effect;
-  4. **Deferred to §7**: scRNA-inferred copy number, driver and MSI probes, pathway, meta-program and cell-state activities, Cellosaurus text, and deposit-whitened foundation-model cell tokens.
+  4. **Deferred to §7**: scRNA-inferred copy number, driver and MSI probes, pathway, meta-program and cell-state activities, Cellosaurus text, and deposit-whitened foundation-model basal cell tokens.
 
 ### Non-Goals
 - Turning Stage-1 GeneEffect accuracy into a gate or standalone goal (Stage-1 metrics are diagnostic telemetry reported after SL).
@@ -58,7 +58,7 @@ Four directions were evaluated against the project's empirical records; weak var
 - **Trade-offs**: Directly mirrors single-knockout Definition 1, **but already falsified by §14**: even *measured* Perturb-seq post-knockout profiles on K-562/Jurkat/HCT116/HEK293T ranked SL pairs near random (0.114 against random 0.10, [record](../../results/sl_pie_editor_seed0/README.md)) through the dependency reader, and composing two noisy single-gene predictions discards the +0.15 recall gain that `GeneLineModel` earns from learned gene-knowledge representations. **Dropped.**
 
 ### Approach 2: End-to-End Whole-Line Cross-Attention Transformer
-- **Sketch**: Represent line `c` as ~18,500 gene tokens (expression + copy number + mutation) plus 256 cell tokens, and let pair queries `(u_A, u_B)` cross-attend over all tokens of line `c` in both stages (similar to `DirectReadout` in `src/model/stage_one.py`).
+- **Sketch**: Represent line `c` as ~18,500 gene tokens (expression + copy number + mutation) plus 256 basal cell tokens, and let pair queries `(u_A, u_B)` cross-attend over all tokens of line `c` in both stages (similar to `DirectReadout` in `src/model/stage_one.py`).
 - **Trade-offs**: Avoids compressing the line into one vector, **but fails sample-complexity reality**: on 981 Stage-1 lines `DirectReadout` trailed the linear model (0.177 vs 0.226) at 50× the compute cost, and on 44 Stage-2 lines dense cross-attention over 18,500 tokens memorizes line/deposit identity (as §19's 82k-parameter `tx1_gene` map already did, dropping validation recall by −0.046). **Dropped.**
 
 ### Approach 3 (Recommended Pick): the Current Model with a Cross-Line Loss, then Local Cell-Line Data, One Change for Each Row
@@ -108,7 +108,7 @@ The records show it twice (§1): the line term on a base that reads no line scor
 - **What the line head reads** (`line_term.input`). `model` is the current input: the pair head's input, which holds the line's tokens and the free gene deviation `r_g`, and the gene-in-line features. `genes` is the low-capacity input: the gene vectors from the frozen sources alone (`u⁰_g`, the gene encoder's output without `r_g`), no line token, and the gene-in-line features:
   `[u⁰_A + u⁰_B ; |u⁰_A − u⁰_B| ; u⁰_A ⊙ u⁰_B ; combinatorial ; e_A + e_B ; |e_A − e_B| ; e_A ⊙ e_B]`.
   With `genes`, the deviation must go through features of the two genes in the line.
-- **No global line state in the deviation.** Pathway scores, state shares, text and other line-level vectors have about as many values as there are training lines, so they identify the line. They stay in §7.
+- **No global basal state in the deviation.** Pathway scores, state shares, text and other line-level vectors have about as many values as there are training lines, so they identify the line. They stay in §7.
 - **What each run reports.** Recall on the training lines beside validation and test at the kept epoch (the run's `results.md`), and the cross-line ordering (§5.5) on the training lines beside the held-out lines (the harness).
 
 ### 5.4 Cell-Line Data: Gene-in-Line Caches
@@ -124,7 +124,7 @@ The new data are gene-in-line caches under `data/sl_gene_in_line/v1/<name>/`, wr
 | `depmap_copy_number` | log2 copy-number ratio; deep loss (< −0.8) | `PortalOmicsCNGeneLog2.csv` | the same |
 
 - With `wide_expression`, `line_term.own_expression` is off: the wide cache holds that value for all genes, not for the 6,523 bridged genes.
-- The mean token `t_0` keeps its bridged 6,523-gene input in every row. This design repairs the gene coverage for the two genes of the pair, not for the line summary; a wider `t_0` needs a wide input for stage one's bulk fit lines and is a later change. Built as one row on 2026-11-25 (`space_measured_share: 0.5`, `cross_line_wide_token.yaml`, SL protocol §21): the linear model's wide space of SL protocol §13 gives that input.
+- The basal mean token `t_0` keeps its bridged 6,523-gene input in every row. This design repairs the gene coverage for the two genes of the pair, not for the line summary; a wider `t_0` needs a wide input for stage one's bulk fit lines and is a later change. Built as one row on 2026-11-25 (`space_measured_share: 0.5`, `cross_line_wide_token.yaml`, SL protocol §21): the linear model's wide space of SL protocol §13 gives that input.
 - **The 36 bulk-RNA training lines.** Their `wide_expression` is bulk RNA mapped gene by gene with an affine fit on the 343 paired training lines; `cell_spread` is absent. The model can tell these lines from the single-cell lines by that flag, and they come from other studies, so this row reads as "more lines of another kind", not as a clean sample-size effect. Validation and test lines do not change.
 - No pair-in-line tensor. The line head already reads `e_A ⊙ e_B` and `|e_A − e_B|`, which can express "A is lost and B is expressed"; shared-partner features of a pair are deferred. Built as one row on 2026-11-25 (`line_term.pair_in_line`, `cross_line_pair_in_line.yaml`, SL protocol §21): computed from the wide expression and the model's own predicted dependency, without a stored tensor.
 
@@ -139,7 +139,7 @@ The new data are gene-in-line caches under `data/sl_gene_in_line/v1/<name>/`, wr
 
 ## 6. Rows of the Study
 
-One config, one seed-0 run and one change for each row, all without cell tokens (the reference is the best row on test and the only one whose difference from another line's input is above zero on test). Each row starts from the row above. If a row lowers validation, the report says so, and the reader decides from which row the next one starts.
+One config, one seed-0 run and one change for each row, all without basal cell tokens (the reference is the best row on test and the only one whose difference from another line's input is above zero on test). Each row starts from the row above. If a row lowers validation, the report says so, and the reader decides from which row the next one starts.
 
 | Config (`configs/sl/`) | The one change against the row above | Question |
 | :--- | :--- | :--- |
@@ -151,7 +151,7 @@ One config, one seed-0 run and one change for each row, all without cell tokens 
 | `cross_line_depmap_dna.yaml` (**multi-omic query**) | `depmap_mutation` and `depmap_copy_number`, masked | What do measured mutations and copy number add over scRNA? |
 | `cross_line_wide_v2.yaml` (added 2026-11-25) | The wide row on the v2 caches: the silenced flag on every measured gene (SL protocol §21) | Does the corrected flag change the wide row? |
 | `cross_line_80_lines.yaml` | The v2 wide row with the 36 bulk-RNA training lines | Does the line count limit the line signal? |
-| `cross_line_wide_token.yaml` (added 2026-11-25) | The v2 wide row with the mean token on about 18,300 genes (§5.4) | Does the gene coverage of the line summary limit it? |
+| `cross_line_wide_token.yaml` (added 2026-11-25) | The v2 wide row with the basal mean token on about 18,300 genes (§5.4) | Does the gene coverage of the line summary limit it? |
 | `cross_line_pair_in_line.yaml` (added 2026-11-25) | The v2 wide row with the pair-in-line features (§5.4) | Do features of the pair in the line add line signal? |
 
 Result of the four rows added 2026-11-25 (SL protocol §21, [record](../../results/sl_context_rows_seed0/summary.html)): no row is positive in the sense of §6. Recall does not change (each change within ±0.017 of the v2 base), and the cross-line ordering in held-out lines is above 0.5 on both splits only for the v2 base (0.554 / 0.595), inside the spread of the wrong-input controls (0.423 to 0.615). §7 stays deferred.
@@ -170,7 +170,7 @@ This section is the first draft's design. It is not built until a row of §6 is 
 - **Stage-one residual split.** With the linear anchor `γ · r_lin` in the sum, `V_ctx` trains on what the linear model leaves. Every stage-one arm on that residual was null (7 of 8 runs kept epoch 0), so `V_ctx` will probably stay near zero, as the embeddings of §18 did. Use the linear model's prediction as an input feature only, and test the within-gene cosine loss as its own row.
 - **Context-blind pair score with a centred deviation.** This is the structure of §19's first base, which scored below its base. It needs the low-capacity input and the report of §5.3 before it is tried again.
 - **Ramp target.** §17 found it equal to the calls in a head without capacity for each pair; it is a fair single row in the joint model.
-- **Global line state** (pathway and meta-program scores, state shares, MSI and driver probes, Cellosaurus text, lineage). It identifies the line among 44 (§5.3); it enters last.
+- **Global basal state** (pathway and meta-program scores, state shares, MSI and driver probes, Cellosaurus text, lineage). It identifies the line among 44 (§5.3); it enters last.
 - **scRNA-inferred copy number.** A 101-gene window finds arm-level changes; a focal loss already shows as a silenced gene in `wide_expression`.
 - **Deposit-whitened Tx1-3B tokens.** The design does not say how a held-out line is whitened when its deposit is not among the training deposits or has fewer than three lines; its own statistics are not allowed (SL protocol §8). State that rule first.
 - **Wide linear-model GeneEffect as a local feature.** It needs a refit of the wide linear model without every SL line; a later row.
@@ -178,7 +178,7 @@ This section is the first draft's design. It is not built until a row of §6 is 
 
 ```text
 PANEL A — Multi-Scale Cell-Line Context Cache (data/sl_context/v1, train-only fit)
-  ┌─ Global line state g(c) [dim ~ 128, masked] ──────────────────────────────────────────┐
+  ┌─ Global basal state g(c) [dim ~ 128, masked] ──────────────────────────────────────────┐
   │ • scRNA pathway & meta-programs: PROGENy (14), Hallmark (50), Gavish 3CA (21), Cycle(2)│
   │ • scRNA subpopulation shares: cNMF / scVI state masses & entropy (ladder/states)       │
   │ • Genomic instability: scRNA MSI & inferCNV aneuploidy (+ masked WGS ploidy/MSI)       │
@@ -200,7 +200,7 @@ PANEL A — Multi-Scale Cell-Line Context Cache (data/sl_context/v1, train-only 
 PANEL B — Stage 1: Residual-Preserving Pretraining (928 fit lines, stop on 47 SL train lines)
   Gene sources (text, ESMC-600M, ESM3-struct, STRING) ──► GeneEncoder ──► u_g⁰ (no free r_g)
                                                                       └─► + r_g ──► u_g
-  Line global g(c) + whitened cell tokens ──► h_g(c);   local x(c, g) ──► e(c, g)
+  Line global g(c) + whitened basal cell tokens ──► h_g(c);   local x(c, g) ──► e(c, g)
   V_ctx(g, c) = u_g⁰ ⊙ MLP_ctx([h_g(c) ; e(c, g)])
   z_hat(g, c) = w_base · u_g  +  γ * r_lin(g, c)  +  Σ_k V_ctx,k(g, c)
   Loss_S1 = MSE(z_hat, GeneEffect_scaled) + λ_res * WithinGeneCosineLoss(z_res, GE_residual)
@@ -249,7 +249,7 @@ Every new data source is materialized once on the H20 into `data/sl_context/v1/`
 6. **Batch-Cleaned Global Pathway, Cell-State, & Lineage Context (`global_context`, 100% of lines)**:
    - Pathway & program scores on wide expression: PROGENy (14), Hallmark (50), non-CCLE Gavish 3CA meta-programs (21), Tirosh S and G2/M (2) — 87 features standardized on fit lines.
    - Single-cell subpopulation distribution (`ladder/summaries.parquet` & `states/`): K-means / `scVI` / `cNMF` cell-state shares and Shannon entropy across cells (16–24 features; masked for bulk-only lines).
-   - Deposit-whitened foundation-model cell tokens (for the foundation-model ablation arm only): fit a 64-component PCA + within-deposit mean removal (fitted on training deposits with $\ge 3$ lines) on cached `Tx1-3B` embeddings so `cell_token` reads 64 whitened dims instead of 2,560 raw deposit-confounded dims.
+   - Deposit-whitened foundation-model basal cell tokens (for the foundation-model ablation arm only): fit a 64-component PCA + within-deposit mean removal (fitted on training deposits with $\ge 3$ lines) on cached `Tx1-3B` embeddings so `cell_token` reads 64 whitened dims instead of 2,560 raw deposit-confounded dims.
    - Metadata / text arm (multi-omic / metadata ablation): 16-PC projection of `ladder/context_text` (Cellosaurus embeddings) + lineage one-hot / non-cancer flag from `Model.csv` and `sl_line_identities.csv` (in scRNA-only mode, replaced by scRNA-predicted lineage probabilities + Cellosaurus text off).
 
 7. **Complementary +36 Bulk-RNA Screened SL Training Lines (`bulk_sl_train` option)**:
@@ -263,7 +263,7 @@ Every new data source is materialized once on the H20 into `data/sl_context/v1/`
   - $u_g = u_g^0 + r_g$ ($r_g \in \mathbb{R}^{32}$ with weight decay `0.05`, used **only** in the context-blind `s_pair` and Stage-1 `w_base · u_g`, **never** in $\Delta s_{\text{ctx}}$!).
 
 - **Stage-1 Forward & Loss**:
-  - Local projection $e(c, g) = W_{\text{loc}} x(c, g) \in \mathbb{R}^{32}$; global line state $h_0(c) = \text{MLP}_{\text{glob}}(g(c)) \in \mathbb{R}^{32}$ (plus optional attention over 64-dim whitened cell tokens).
+  - Local projection $e(c, g) = W_{\text{loc}} x(c, g) \in \mathbb{R}^{32}$; global basal state $h_0(c) = \text{MLP}_{\text{glob}}(g(c)) \in \mathbb{R}^{32}$ (plus optional attention over 64-dim whitened basal cell tokens).
   - Context residual embedding: $V^{\text{ctx}}(g, c) = u_g^0 \odot \text{MLP}_{\text{read}}([h_g(c) ; e(c, g)])$, last layer zero-initialized.
   - Prediction: $\hat{z}(g, c) = w_{\text{base}}^\top u_g + \gamma_{\text{lin}} \hat{r}_{\text{lin}}(g, c) + \sum_{k=1}^{32} V_k^{\text{ctx}}(g, c)$ (where $\hat{r}_{\text{lin}}$ is scaled to the global `target_sd` units).
   - Loss per `(lines_per_step=64, genes_per_step=512)` block:
@@ -305,12 +305,12 @@ To follow the modular attribution discipline of `CLAUDE.md` and SL protocol §11
 | `context_gated_base.yaml` | scRNA-only | Existing narrow pseudo-bulk only (same data as §19 `mean_token`) | **Architecture & Objective alone**: Stage-1 residual split + joint `s_pair + Δs_ctx` FiLM + ramp target + $\mathcal{L}_{\text{xline}}$ vs §19 `embedding_direct_mean_token` |
 | `context_gated_scrna_local.yaml` | scRNA-only | + Wide (~19k) unbridged scRNA + `wide_linear_ge` + paralog/CORUM/STRING buffers | **Local scRNA & network buffers** (fixes 64% missing-gene blind spot & adds Kebabci-style relational context to all pairs) |
 | `context_gated_scrna_full.yaml` | **scRNA-only (Primary Headline)** | + `inferCNV` copy number & CIN + PROGENy/Hallmark/3CA/cycle + `cNMF`/`scVI` states + scRNA MSI/driver scores | **Full scRNA-derived context** (tests all biological layers legal under strict basal-scRNA-only deployment) |
-| `context_gated_scrna_tx1.yaml` | scRNA-only | `scrna_full` + deposit-whitened 64-PC Tx1-3B cell tokens & Stage-1-compressed Tx1 gene residuals | **Foundation-model ablation** (clean test of Blueprint Task 2: what AI-virtual-cell representations add beyond scRNA pseudo-bulk, states, and `inferCNV`) |
+| `context_gated_scrna_tx1.yaml` | scRNA-only | `scrna_full` + deposit-whitened 64-PC Tx1-3B basal cell tokens & Stage-1-compressed Tx1 gene residuals | **Foundation-model ablation** (clean test of Blueprint Task 2: what AI-virtual-cell representations add beyond scRNA pseudo-bulk, states, and `inferCNV`) |
 | `context_gated_multiomic.yaml` | **Multi-omic (Blueprint §3.2)** | `scrna_full` + masked DepMap somatic mutations (damaging + hotspot) + WGS CN + Cellosaurus text & lineage | **Direct DNA & metadata lift** (measures exact value of coding mutations & focal WGS CN over scRNA-inferred proxies) |
 | `context_gated_scrna_80lines.yaml` | scRNA-only at test (+36 bulk train lines) | `scrna_full` trained on 44 scRNA + 36 bulk-RNA SL lines (80 training lines total) | **Context sample-size scaling** (complementary model of Blueprint §3.6; tests whether doubling training lines unlocks sharper generalization) |
 
 #### The First Draft's Success Criteria (Replaced by "What the Report Must Show" in §6)
-1. `own_line − other_line` 95% line-bootstrap interval strictly above zero on both validation and test for `context_gated_scrna_full` and `context_gated_multiomic` (currently +0.044 / +0.003 with cell tokens, +0.062 / +0.032 without).
+1. `own_line − other_line` 95% line-bootstrap interval strictly above zero on both validation and test for `context_gated_scrna_full` and `context_gated_multiomic` (currently +0.044 / +0.003 with basal cell tokens, +0.062 / +0.032 without).
 2. Positive `own_line − other_line` lift on **seen pairs where training lines differ** and on **no gene a dependency alone** (proving context lift is not merely single-gene pan-lethality).
 3. Positive paired difference `model − context_gated_base` isolating the exact contribution of each added cell-line data layer.
 
@@ -322,7 +322,7 @@ To follow the modular attribution discipline of `CLAUDE.md` and SL protocol §11
 - **Local features as gene-in-line caches**, not a new `data/sl_context/v1` root: the cache format, the scaling on the SL training lines and the presence flag exist.
 - **The SL call stays the target** in §6; the ramp is a later single row (§7).
 - **Two query modes side by side** (`cross_line_wide` as the scRNA-only headline, `cross_line_depmap_dna` as the multi-omic row), as in the first draft.
-- **The base is the model without cell tokens**; Tx1-3B cell tokens come back as a later row (§7).
+- **The base is the model without basal cell tokens**; Tx1-3B basal cell tokens come back as a later row (§7).
 
 ### Left to the Builder for §5 and §6
 - How a step draws the two lines of an example and their tokens (`cross_line.examples_per_step: 256`, `cross_line.weight: 0.5`, `eval.other_lines: 4`, pinned in the YAML configs).
@@ -347,7 +347,7 @@ To follow the modular attribution discipline of `CLAUDE.md` and SL protocol §11
 - The rows change one thing each (§6). The first draft's first row changed about eight.
 - The risk that the deviation fits (line, pair) is named, with its two records, an input of lower capacity and a report for it (§5.3).
 - Stage one does not change. The residual split with a linear anchor is deferred, with the reason (§7).
-- Data: local features of the two genes first, as gene-in-line caches (§5.4). Inferred copy number, global line state and whitened Tx1-3B tokens are deferred.
+- Data: local features of the two genes first, as gene-in-line caches (§5.4). Inferred copy number, global basal state and whitened Tx1-3B tokens are deferred.
 - Measures: the cross-line ordering in held-out lines and the other-line control over four lines are new (§5.5). The first draft's first criterion is already met by the reference row.
 - Facts corrected against the records: Kebabci's 0.723 / 0.685 is on the 108,052 rows it covers, not on 1.4M pairs; the stage-one fit already leaves out every line with an SL label (928 fit lines, not about 892); "85%" is the share of the GeneEffect variance between genes, not a share of the gradient; the measured post-knockout profile scored 0.114 against random 0.10; the causes in §1 are hypotheses.
 - The training SL fraction is not a goal bar and is not named as a control.

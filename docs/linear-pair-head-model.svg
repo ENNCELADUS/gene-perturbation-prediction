@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">
   <title id="title">The default model: contextual gene embeddings and a linear pair head</title>
-  <desc id="desc">Frozen gene sources give a gene vector. The line's mean expression gives a mean token and each cell's Tx1-3B embedding gives a cell token; each gene weights the cells in its own way to give the line state it reads. The gene vector times the line state is the gene-in-line embedding. Stage one sums it to GeneEffect. Stage two gives the SL score of a pair as a linear function of the sum and the product of the two gene-in-line embeddings.</desc>
+  <desc id="desc">Frozen gene sources give a gene vector. The mean expression of the line's basal cells gives a basal mean token and each cell's Tx1-3B embedding gives a basal cell token; each gene weights the cells in its own way to give the basal state it reads. The gene vector times the basal state is the gene-in-line embedding. Stage one sums it to GeneEffect. Stage two gives the SL score of a pair as a linear function of the sum and the product of the two gene-in-line embeddings.</desc>
   <style>
     .box { fill: #f4f5f7; stroke: #5b6470; stroke-width: 1.2; }
     .core { fill: #e3ecfa; stroke: #2f5fb3; stroke-width: 1.4; }
@@ -35,21 +35,21 @@
   <text class="m" x="34" y="88">frozen sources → gene vector u</text>
 
   <rect class="box" x="20" y="150" width="230" height="62" rx="6"/>
-  <text class="t" x="34" y="174">Line: mean expression</text>
-  <text class="m" x="34" y="194">→ mean token</text>
+  <text class="t" x="34" y="174">Basal cells: mean expression</text>
+  <text class="m" x="34" y="194">→ basal mean token</text>
 
   <rect class="box" x="20" y="240" width="230" height="62" rx="6"/>
-  <text class="t" x="34" y="264">Line: each cell, Tx1-3B</text>
-  <text class="m" x="34" y="284">→ one token for each cell</text>
+  <text class="t" x="34" y="264">Basal cells: each cell, Tx1-3B</text>
+  <text class="m" x="34" y="284">→ one basal cell token for each</text>
 
   <rect class="core" x="330" y="182" width="240" height="88" rx="6"/>
-  <text class="t" x="344" y="208">Line state the gene reads</text>
-  <text class="m" x="344" y="228">mean token + the cells, weighted</text>
+  <text class="t" x="344" y="208">Basal state the gene reads</text>
+  <text class="m" x="344" y="228">basal mean token + the cells, weighted</text>
   <text class="m" x="344" y="246">by the gene (attention over cells)</text>
 
   <rect class="core" x="330" y="44" width="240" height="88" rx="6"/>
   <text class="t" x="344" y="70">Gene-in-line embedding V</text>
-  <text class="m" x="344" y="90">gene vector × line state</text>
+  <text class="m" x="344" y="90">gene vector × basal state</text>
   <text class="m" x="344" y="108">one for each gene in each line</text>
 
   <rect class="out" x="660" y="44" width="280" height="88" rx="6"/>
@@ -71,6 +71,6 @@
   <path class="a" d="M570 88 H652"/>
   <path class="a" d="M570 110 C610 110 610 237 652 237"/>
 
-  <text class="m" x="20" y="340">Dashed arrow: the gene vector sets the weights of the cells. No line term and no added input of the line: neither raised recall in unseen lines.</text>
-  <text class="m" x="20" y="360">Validation recall selects the epoch and the phase (frozen stage one, or the whole model trained further with the GeneEffect loss).</text>
+  <text class="m" x="20" y="340">Dashed arrow: the gene vector sets the weights of the cells. No line term and no added context input: neither raised recall in unseen lines.</text>
+  <text class="m" x="20" y="360">Validation normalized AUPRC selects the epoch and the phase (frozen stage one, or the whole model trained further with the GeneEffect loss).</text>
 </svg>

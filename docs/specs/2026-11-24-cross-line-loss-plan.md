@@ -95,9 +95,9 @@ Files of this track (one worker, tasks in order):
 - [ ] **Step 1: Write the failing tests:**
   - `test_each_other_line_is_another_line_and_the_first_is_the_old_control`: with `other_lines: 3`, no map sends a line to itself, the three maps differ for every line, and the first equals `np.roll(order, 1)` of the seeded order.
   - `test_more_other_lines_than_benchmark_lines_is_refused`: `other_lines` equal to the number of benchmark lines raises `ValueError`.
-  - `test_a_run_writes_one_table_for_each_other_line`: `line_input_controls` returns `other_line` and `other_line_2`; `train` returns `line_term` entries for each.
+  - `test_a_run_writes_one_table_for_each_other_line`: `basal_input_controls` returns `other_line` and `other_line_2`; `train` returns `line_term` entries for each.
 - [ ] **Step 2: Run them; expect failures.**
-- [ ] **Step 3: Implement** in `other_lines`, `line_input_controls`, `train`, `rescore` and `run` (every control goes through `controls_named` and `write_scores`; `sl_line_term` keeps `line_term_other_line`, the first). Table 2 of `results_markdown` does not change.
+- [ ] **Step 3: Implement** in `other_lines`, `basal_input_controls`, `train`, `rescore` and `run` (every control goes through `controls_named` and `write_scores`; `sl_line_term` keeps `line_term_other_line`, the first). Table 2 of `results_markdown` does not change.
 - [ ] **Step 4: Run both test files of the track; expect all pass. Run `.venv/bin/ruff check` and `ruff format` on the four touched Python files.**
 
 ---
@@ -231,7 +231,7 @@ for step in wide_expression cell_spread paralog_buffer complex_buffer partner_lo
   hpc/run.sh sl-gene-in-line configs/sl/gene_in_line.yaml --steps $step
 done
 # the reference run's four other-line controls (no training)
-hpc/run.sh sl-embedding configs/sl/embedding_direct_mean_token.yaml --run-id embedding_direct_mean_token_seed0_v2 --line-input-controls
+hpc/run.sh sl-embedding configs/sl/embedding_direct_mean_token.yaml --run-id embedding_direct_mean_token_seed0_v2 --basal-input-controls
 # the five runs, one GPU each
 hpc/run.sh sl-embedding configs/sl/<config>.yaml --run-id <config>_seed0
 # the harness

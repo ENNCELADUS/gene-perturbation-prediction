@@ -6,7 +6,7 @@
 # The CPU caches of the line's cells, the gene's partners and DepMap's DNA calls, one call for each step:
 # `hpc/run.sh sl-gene-in-line configs/sl/gene_in_line.yaml --steps STEP` with STEP one of wide_expression, cell_spread,
 # paralog_buffer, complex_buffer, partner_low, depmap_mutation, depmap_copy_number.
-# The line inputs of the model (model.line_inputs), one table each under <out>/line_inputs/: the steps line_context_text
+# The context inputs of the model (model.context_inputs), one table each under <out>/line_inputs/: the steps line_context_text
 # (the Cellosaurus text vectors of the ladder) and line_lineage (DepMap's OncotreeLineage).
 kind: sl_gene_in_line
 seed: 0
@@ -30,7 +30,7 @@ linear_model: configs/linear_model/default_linear_model.yaml
 # pseudo-bulk with a fit on the SL split's training lines that have a cell file and bulk RNA
 bulk_expression: data/sl_dependency_v0/raw/depmap/OmicsExpressionTPMLogp1HumanProteinCodingGenes.csv
 # DepMap's damaging and hotspot mutation matrices and the gene-level log2 copy number
-# OncotreeLineage of each model: the line input `lineage` (the line_lineage step)
+# OncotreeLineage of each model: the context input `lineage` (the line_lineage step)
 model: data/sl_dependency_v0/raw/depmap/Model.csv
 depmap:
   damaging: data/sl_dependency_v0/raw/depmap/OmicsSomaticMutationsMatrixDamaging.csv

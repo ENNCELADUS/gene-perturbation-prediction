@@ -146,23 +146,23 @@ NAMES = {
     "embedding_cellnet": "Gene-knowledge, cell-set model, residual GeneEffect target, "
     "CellNet's cell embeddings in place of Tx1's",
     "embedding_mean_token": "Gene-knowledge, cell-set model, residual GeneEffect "
-    "target, without cell tokens (each line reads its mean token alone)",
+    "target, without basal cell tokens (each line reads its basal mean token alone)",
     "embedding_mean_token_slow_stage_one": "Gene-knowledge, cell-set model, without "
-    "cell tokens, stage one at a tenth of the learning rate",
+    "basal cell tokens, stage one at a tenth of the learning rate",
     "embedding_mean_token_mean_input": "Gene-knowledge, cell-set model, residual "
-    "GeneEffect target, without cell tokens, context-ablated (the fit lines' mean "
-    "input)",
+    "GeneEffect target, without basal cell tokens, context-ablated (the fit lines' "
+    "mean input)",
     "embedding_mean_token_other_line": "Gene-knowledge, cell-set model, residual "
-    "GeneEffect target, without cell tokens on another line's input",
+    "GeneEffect target, without basal cell tokens on another line's input",
     # the direct GeneEffect target and the line term (SL protocol §19): each run's
-    # model, its two line-input controls, the model with the line term and the line
+    # model, its two basal-input controls, the model with the line term and the line
     # term on another line's input
     **{
         f"{run}{suffix}": "Gene-knowledge, cell-set model, direct GeneEffect target"
         f"{model}{control}"
         for run, model in (
             ("direct", ""),
-            ("direct_mean_token", ", without cell tokens"),
+            ("direct_mean_token", ", without basal cell tokens"),
             ("direct_pie_change", ", PIE change in the line term"),
             ("direct_tx1_gene", ", Tx1-3B gene embeddings in the line term"),
         )
@@ -178,9 +178,9 @@ NAMES = {
         )
     },
     # the cross-line loss and the local gene-in-line data (SL protocol §20), each run
-    # without cell tokens: the score with the line term, the pair head alone, the model
-    # on the mean input, the score read in each of four other lines, and their mean;
-    # then the reference run's score read in its other lines
+    # without basal cell tokens: the score with the line term, the pair head alone, the
+    # model on the mean input, the score read in each of four other lines, and their
+    # mean; then the reference run's score read in its other lines
     **{
         f"{run}{suffix}": f"Gene-knowledge model with the cross-line loss, {model}"
         f"{control}"
@@ -194,7 +194,7 @@ NAMES = {
             # every measured gene), then that row with one change each
             ("cross_wide_v2", "wide row on the v2 caches"),
             ("cross_80_lines", "v2 wide row with the bulk-RNA training lines"),
-            ("cross_wide_token", "v2 wide row with the wide mean token"),
+            ("cross_wide_token", "v2 wide row with the wide basal mean token"),
             ("cross_pair_in_line", "v2 wide row with the pair-in-line features"),
         )
         for suffix, control in (
@@ -210,13 +210,13 @@ NAMES = {
     },
     **{
         f"direct_mean_token_line_term_other_line_{k}": "Gene-knowledge, cell-set "
-        "model, direct GeneEffect target, without cell tokens, the model and the line "
-        f"term on the input of other line {k}"
+        "model, direct GeneEffect target, without basal cell tokens, the model and the "
+        f"line term on the input of other line {k}"
         for k in "234"
     },
     "direct_mean_token_line_term_other_lines": "Gene-knowledge, cell-set model, direct "
-    "GeneEffect target, without cell tokens, the model and the line term on another "
-    "line's input (mean over four lines)",
+    "GeneEffect target, without basal cell tokens, the model and the line term on "
+    "another line's input (mean over four lines)",
     # the PIE editor (configs/sl/pie_editor.yaml): PIE's predicted profile after A's
     # loss in place of the simple edit; 0 outside the rows the simple edit covers,
     # or (pie_all) outside the rows PIE can edit
@@ -233,7 +233,7 @@ NAMES = {
     "pie_all_head": "Backbone head on PIE's terms, every row PIE can edit",
     "pie_all_head_permuted": "Backbone head on PIE's terms of another line, every "
     "row PIE can edit",
-    # the head study and the line-context input study (SL protocol §23): each scorer
+    # the head study and the context input study (SL protocol §23): each scorer
     # is one sl-embedding config, by its file name, with its other trainings
     **{
         f"{run}{again}": f"Gene-knowledge model, {model}{note}"
@@ -264,7 +264,7 @@ NAMES = {
                 )
                 for merge, layer in (
                     ("token", "an added token"),
-                    ("film", "FiLM on the line state"),
+                    ("film", "FiLM on the basal state"),
                     ("attention", "a token in the cell attention"),
                     ("gate", "a gated sum"),
                     ("head_film", "FiLM on the pair head"),
@@ -295,8 +295,8 @@ NAMES = {
                     ("promoter_methylation", "the promoter methylation of each gene"),
                 )
                 for merge, layer in (
-                    ("add", "added to the line state"),
-                    ("scale", "as a scale of the line state"),
+                    ("add", "added to the basal state"),
+                    ("scale", "as a scale of the basal state"),
                 )
             ),
         )

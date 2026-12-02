@@ -1,5 +1,5 @@
 """The gene-knowledge, cell-set model's experiment on a synthetic world: GeneEffect is
-gene vector times line state, a pair is SL where both genes are dependencies in the
+gene vector times basal state, a pair is SL where both genes are dependencies in the
 line; stage one lowers the loss on the SL training lines, stage two ranks held-out
 lines' pairs above random, and the inputs' readers fail closed."""
 
@@ -22,8 +22,9 @@ from src.experiments.sl.benchmark_baselines import HEADLINE
 CONFIG = {
     "seed": 0,
     "top_k": 20,
-    "model": {"hidden": 16, "head_hidden": 16, "head": "full", "gene_inputs": {},
-              "line_inputs": {}},
+    "model": {"hidden": 16, "head_hidden": 16, "head": "full",
+              "gene_context_inputs": {},
+              "context_inputs": {}},
     "cells": {"per_step": 6, "dropout": 0.2},
     "stage_one": {"max_epochs": 12, "patience": 3, "learning_rate": 1.0e-2,
                   "weight_decay": 0.0, "lines_per_step": 16, "genes_per_step": 30},
@@ -211,12 +212,12 @@ def test_the_model_learns_geneeffect_and_ranks_held_out_pairs():
 INPUT_CONFIG = CONFIG | {
     "model": CONFIG["model"]
     | {"head": "factorization",
-       "gene_inputs": {"expression": {"cache": None, "merge": "add"}},
-       "line_inputs": {"state": {"table": "-", "components": None, "merge": "film"}}}
+       "gene_context_inputs": {"expression": {"cache": None, "merge": "add"}},
+       "context_inputs": {"state": {"table": "-", "components": None, "merge": "film"}}}
 }  # fmt: skip
 
 
-def test_the_model_trains_with_a_line_input_and_a_gene_input():
+def test_the_model_trains_with_a_context_input_and_a_gene_context_input():
     data, *_ = world()
     generator = torch.Generator().manual_seed(1)
     lines, genes = len(data.lines), len(data.genes)
@@ -228,20 +229,20 @@ def test_the_model_trains_with_a_line_input_and_a_gene_input():
     )
     data = dataclasses.replace(
         data,
-        gene_inputs={"expression": table.to(torch.float16)},
-        line_inputs={"state": state},
+        gene_context_inputs={"expression": table.to(torch.float16)},
+        context_inputs={"state": state},
     )
     torch.manual_seed(0)
     model = embedding.build_model(INPUT_CONFIG, data)
     assert model.head_form == "factorization"
     assert model.gene_merge == {"expression": "add"}
-    assert model.line_merge == {"state": "film"}
+    assert model.context_merge == {"state": "film"}
     result = embedding.train(model, data, INPUT_CONFIG)
     assert np.isfinite(result["scores"]).all()
     # both inputs trained (stage one reads them)
     assert model.gene_input["expression"].weight.abs().sum() > 0
     assert model.line_token["state"][-1].weight.abs().sum() > 0
-    # the mean input holds no line and no gene input: one score for a pair
+    # the mean input holds no line and no gene-level context input: one score for a pair
     controls = result["controls"]
     pair = ["design", "gene_a", "gene_b"]
     spread = data.rows.assign(score=controls["mean_input"]).groupby(pair)["score"]
@@ -253,7 +254,7 @@ def test_the_model_trains_with_a_line_input_and_a_gene_input():
     )
 
 
-def test_a_line_input_is_scaled_and_reduced_on_the_fit_lines(tmp_path: Path):
+def test_a_context_input_is_scaled_and_reduced_on_the_fit_lines(tmp_path: Path):
     frame = pd.DataFrame(
         {"value": [0.0, 2.0, 4.0, 10.0, 6.0], "flag": [0.0, 1.0, 0.0, 1.0, 1.0],
          "constant": [5.0, 5.0, 5.0, 9.0, 9.0],
@@ -263,20 +264,20 @@ def test_a_line_input_is_scaled_and_reduced_on_the_fit_lines(tmp_path: Path):
     path = tmp_path / "input.parquet"
     frame.to_parquet(path)
     fit, lines = ["L1", "L2", "L3", "LX"], ["L4", "L1", "L9"]
-    got = embedding.read_line_input(path, lines, fit, None)
+    got = embedding.read_context_input(path, lines, fit, None)
     # value, flag, holes, the presence flag: `constant` is constant in the fit lines
     assert got.shape == (3, 4) and got.dtype == np.float32
     sd = np.std([0.0, 2.0, 4.0])
     assert np.allclose(got[0], [(10 - 2) / sd, 1.0, 0.0, 1.0])  # a hole is the fit mean
     assert np.allclose(got[1], [(0 - 2) / sd, 0.0, -1.0, 1.0])  # a flag is not scaled
     assert np.all(got[2] == 0)  # a line outside the table
-    reduced = embedding.read_line_input(path, fit[:3], fit, 2)
+    reduced = embedding.read_context_input(path, fit[:3], fit, 2)
     assert reduced.shape == (3, 3)
     assert np.allclose(reduced[:, :2].std(axis=0), 1.0)
     with pytest.raises(ValueError, match="components"):
-        embedding.read_line_input(path, lines, fit, 4)
+        embedding.read_context_input(path, lines, fit, 4)
     with pytest.raises(ValueError, match="fit lines"):
-        embedding.read_line_input(path, lines, ["L1", "LX"], None)
+        embedding.read_context_input(path, lines, ["L1", "LX"], None)
 
 
 def test_the_config_names_a_known_head_and_known_merge_layers(tmp_path: Path):
@@ -288,18 +289,18 @@ def test_the_config_names_a_known_head_and_known_merge_layers(tmp_path: Path):
         return embedding.load_config(path)
 
     text = {"table": "t.parquet", "components": 64, "merge": "film"}
-    loaded = load(head="set", line_inputs={"context_text": text})
+    loaded = load(head="set", context_inputs={"context_text": text})
     assert loaded["model"]["head"] == "set"
     with pytest.raises(ValueError, match="model.head"):
         load(head="deep")
     with pytest.raises(ValueError, match="merge"):
-        load(line_inputs={"context_text": text | {"merge": "concat"}})
+        load(context_inputs={"context_text": text | {"merge": "concat"}})
     with pytest.raises(ValueError, match="merge"):
-        load(gene_inputs={"depmap_mutation": {"cache": "c", "merge": "token"}})
+        load(gene_context_inputs={"depmap_mutation": {"cache": "c", "merge": "token"}})
     with pytest.raises(ValueError, match="expression"):
-        load(gene_inputs={"expression": {"cache": "c", "merge": "add"}})
+        load(gene_context_inputs={"expression": {"cache": "c", "merge": "add"}})
     with pytest.raises(ValueError, match="missing"):
-        load(gene_inputs={"depmap_mutation": {"cache": "c"}})
+        load(gene_context_inputs={"depmap_mutation": {"cache": "c"}})
 
 
 def test_line_term_is_a_deviation_from_the_training_lines():
@@ -310,7 +311,7 @@ def test_line_term_is_a_deviation_from_the_training_lines():
     every = np.arange(len(data.rows))
     torch.nn.init.normal_(model.mean_token[-1].weight, std=0.5)
     model_scores = embedding.pair_scores(model, data, pairs, every, LINE_CONFIG)
-    controls = embedding.line_input_controls(model, data, pairs, LINE_CONFIG)
+    controls = embedding.basal_input_controls(model, data, pairs, LINE_CONFIG)
     assert not np.allclose(
         model_scores, controls["mean_input"]
     )  # the model reads the line
@@ -577,7 +578,7 @@ def test_a_run_writes_one_table_for_each_other_line():
     model = embedding.build_model(config, data)
     torch.nn.init.normal_(model.mean_token[-1].weight, std=0.5)
     pairs = embedding.pair_rows(data, config)
-    controls = embedding.line_input_controls(model, data, pairs, config)
+    controls = embedding.basal_input_controls(model, data, pairs, config)
     assert set(controls) == {"mean_input", "other_line", "other_line_2"}
     assert not np.allclose(controls["other_line"], controls["other_line_2"])
     result = embedding.train(model, data, config)
@@ -625,7 +626,9 @@ def test_gene_sources_align_to_the_genes_and_cells_need_their_cache(tmp_path: Pa
     assert np.allclose(cells, [[-1, -1], [1, 1], [8, 8]])  # centred on L1's mean cell
     with pytest.raises(FileNotFoundError, match="L3"):
         embedding.read_cells(tmp_path, ["L1", "L3"], {"L1"})
-    cells, counts = embedding.read_cells(None, ["L1", "L3"], {"L1"})  # no cell tokens
+    cells, counts = embedding.read_cells(
+        None, ["L1", "L3"], {"L1"}
+    )  # no basal cell tokens
     assert cells.shape == (0, 1) and counts.tolist() == [0, 0]
 
 
@@ -1013,51 +1016,55 @@ def test_the_head_study_changes_the_head_and_drops_the_line_term():
     default = embedding.load_config(Path("configs/sl/embedding_direct_bulk_lines.yaml"))
     own = {"expression": {"cache": None, "merge": "add"}}
     for head in HEADS:
-        for suffix, gene_inputs in (("", {}), ("_own_expression", own)):
+        for suffix, gene_context_inputs in (("", {}), ("_own_expression", own)):
             arm = embedding.load_config(Path(f"configs/sl/head_{head}{suffix}.yaml"))
             expected = copy.deepcopy(default) | {"line_term": None}
-            expected["model"] |= {"head": head, "gene_inputs": gene_inputs}
+            expected["model"] |= {
+                "head": head,
+                "gene_context_inputs": gene_context_inputs,
+            }
             assert arm == expected
 
 
 def test_each_input_arm_is_the_base_with_one_more_input():
-    """SL protocol §23: an arm of the line-context input study differs from the base
-    (the linear head) only in one line input or one gene input."""
-    from src.model.sl_embedding import GENE_MERGES, LINE_MERGES
+    """SL protocol §23: an arm of the context input study differs from the base
+    (the linear head) only in one context input or one gene-level context input."""
+    from src.model.sl_embedding import GENE_MERGES, CONTEXT_MERGES
 
     base = embedding.load_config(Path("configs/sl/head_linear.yaml"))
     tables = "data/sl_gene_in_line/v2/line_inputs"
     for name, file, components in (("context_text", "cellosaurus_text", 64),
                                    ("lineage", "lineage", None)):  # fmt: skip
-        for merge in LINE_MERGES:
+        for merge in CONTEXT_MERGES:
             arm = embedding.load_config(Path(f"configs/sl/{name}_{merge}.yaml"))
             spec = {"table": f"{tables}/{file}.parquet", "components": components,
                     "merge": merge}  # fmt: skip
             expected = copy.deepcopy(base)
-            expected["model"]["line_inputs"] = {name: spec}
+            expected["model"]["context_inputs"] = {name: spec}
             assert arm == expected
     for name in ("depmap_mutation", "depmap_copy_number"):
         for merge in GENE_MERGES:
             arm = embedding.load_config(Path(f"configs/sl/{name}_{merge}.yaml"))
             spec = {"cache": f"data/sl_gene_in_line/v2/{name}", "merge": merge}
             expected = copy.deepcopy(base)
-            expected["model"]["gene_inputs"] = {name: spec}
+            expected["model"]["gene_context_inputs"] = {name: spec}
             assert arm == expected
     harness = benchmark_baselines.load_config(
         Path("configs/sl/benchmark_line_context.yaml")
     )
     assert set(harness["extra_scores"]) <= set(benchmark_baselines.NAMES)
     assert len(harness["extra_scores"]) == 26 and harness["bulk_training_lines"]
-    # the seven context sources: a line input as a gated sum, a gene input added
+    # the seven context sources: a context input as a gated sum, a gene-level context
+    # input added
     tables = {"dna_signatures": None, "rppa": 32, "metabolites": 32, "mirna": 32,
               "histone": 32}  # fmt: skip
     for name, components in tables.items():
         arm = embedding.load_config(Path(f"configs/sl/{name}_gate.yaml"))
-        assert arm["model"]["line_inputs"][name]["components"] == components
-        assert arm["model"]["line_inputs"][name]["merge"] == "gate"
+        assert arm["model"]["context_inputs"][name]["components"] == components
+        assert arm["model"]["context_inputs"][name]["merge"] == "gate"
         assert arm | {"model": base["model"]} == base
     for name in ("protein_abundance", "promoter_methylation"):
         arm = embedding.load_config(Path(f"configs/sl/{name}_add.yaml"))
         spec = {"cache": f"data/sl_gene_in_line/v2/{name}", "merge": "add"}
-        assert arm["model"]["gene_inputs"] == {name: spec}
+        assert arm["model"]["gene_context_inputs"] == {name: spec}
         assert arm | {"model": base["model"]} == base

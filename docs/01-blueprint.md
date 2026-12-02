@@ -18,11 +18,11 @@ partners a cell happens to express decide whether losing $B$ is tolerated once $
 lethal in one cell line can be harmless in another. Measured SL is scarce: experimental SL labels exist for
 a few dozen cell lines, and a new tumour or cell line arrives with molecular profiles and no screen. DepMap
 measures single-gene dependency (GeneEffect) far more broadly, about 1,200 cancer cell lines by 18,500 genes in
-release 26Q1, but it too is a fixed panel. A context it never screened can only be served by a model that maps
-the context's basal state to its dependencies.
+release 26Q1, but it too is a fixed panel. A cell line it never screened can only be served by a model that maps
+the line's basal state to its dependencies.
 
-Such a model should read the context at single-cell resolution. The basal single-cell transcriptome is the
-profile most likely to be available for a new context, and it keeps the cell-to-cell heterogeneity that a bulk
+Such a model should read the cell line at single-cell resolution. The basal single-cell transcriptome is the
+profile most likely to be available for a new cell line, and it keeps the cell-to-cell heterogeneity that a bulk
 average discards. Single-cell foundation models, the AI virtual cell models pretrained on large single-cell
 atlases and perturbation data, offer a learned representation of cell state to build on.
 
@@ -51,7 +51,7 @@ gene pairs are synthetic lethal there, reasoning from stage one's predicted depe
   gene-holdout score says nothing about held-out cell lines. Cross-cell-line settings already exist: Feng et
   al.'s benchmark trains on one line and tests on another, MiT4SL holds out one line of six, and SLWise and
   ELISL transfer between lines or cancer types, all with weak transfer. Held-out-line SL evaluation is
-  therefore not new on its own; what this work adds is the basal single-cell context and holding the line out
+  therefore not new on its own; what this work adds is the basal single-cell profile and holding the line out
   of the dependency stage as well.
 
 To our knowledge, no published SL predictor reads a held-out cell line through its basal single-cell
@@ -83,11 +83,18 @@ is never called an SL label.
 
 ### 3.2 The cell line as input
 
-The unit of prediction is a cell line (context) $c$, which the model sees only through its basal, unperturbed
-molecular profile $x_c$. The basal single-cell transcriptome is the core of $x_c$; other baseline data of the
-line, such as bulk expression, mutation and copy number, may join it where available. No GeneEffect,
-perturbation-response or SL measurement of a held-out line is ever an input. When $x_c$ includes data beyond
-the single cells, what the single-cell foundation model contributes is established by ablation, not by the
+The unit of prediction is a cell line $c$. The model has two kinds of input for it, and this project keeps their
+names apart:
+
+- **The basal single-cell profile** $x_c$ (short: the basal cells): the unperturbed single-cell transcriptome of the
+  line. It is the core input, as the basal expression is in an AI virtual cell model. A line without cells reads
+  its bulk expression in its place.
+- **Cell-line context inputs** (short: context inputs): the other baseline data of the line that are not its
+  basal expression, such as the Cellosaurus text, the lineage, mutations and copy number. They may join the basal
+  profile where available.
+
+No GeneEffect, perturbation-response or SL measurement of a held-out line is ever an input. When the model reads
+context inputs, what the single-cell foundation model contributes is established by ablation, not by the
 architecture.
 
 ### 3.3 Task A — cross-line GeneEffect prediction (stage one)
