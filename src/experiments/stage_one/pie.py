@@ -400,22 +400,18 @@ def build_batch(
     perturbation: str | None,
     ctrl: np.ndarray,
     evidence: Mapping[str, np.ndarray],
-    owners: Sequence[str] | None = None,
 ) -> Any:
     """The batch PIE's dataset and collate build for ``lines`` x one
     perturbation (None: the reference pass), the perturbation's tokens and
     evidence shared across rows, no DepMap token, on the device. ``lines`` name
-    the contexts (the control cache's key); a context's text is its owner's
-    (``owners``, default the context names themselves: a state pseudo-context
-    reads its line's Cellosaurus text)."""
+    the contexts (the control cache's key)."""
     import torch
     from pie.data.dataset import NO_SOURCE, Batch, GeneGroup
 
-    owners = list(lines) if owners is None else list(owners)
     device, b = pie.device, len(lines)
     lookup = pie.dataset.sources
     context_tokens, context_masks, context_present = cached(
-        pie, ("context", tuple(owners)), lambda: _context_tokens(pie, owners)
+        pie, ("context", tuple(lines)), lambda: _context_tokens(pie, lines)
     )
     tokens: dict[str, Any] = dict(context_tokens)
     masks: dict[str, Any] = dict(context_masks)

@@ -1,6 +1,6 @@
 """Statistics of the noise diagnosis that the stage-one inputs and report use:
-within-gene R² sums, the share of a variable's variance a grouping explains, and
-cell-state features. Pure functions; nothing reads labels here."""
+within-gene R² sums and cell-state features. Pure functions; nothing reads labels
+here."""
 
 from __future__ import annotations
 
@@ -40,68 +40,6 @@ def r2_gain(
     return {
         "difference": float((reference_sse.sum() - sse.sum()) / total.sum()),
         "interval": [float(q) for q in np.quantile(resampled, [0.025, 0.975])],
-    }
-
-
-def between_share(
-    values: np.ndarray, finite: np.ndarray, onehot: np.ndarray
-) -> np.ndarray:
-    """Per column, the between-group sum of squares over the total, over the
-    finite rows (``values`` is zero where not finite)."""
-    count = onehot.T @ finite  # groups x columns
-    total = onehot.T @ values
-    n = finite.sum(axis=0)
-    grand = values.sum(axis=0) / n
-    with np.errstate(invalid="ignore", divide="ignore"):
-        means = total / count
-        between = np.nansum(count * (means - grand) ** 2, axis=0)
-        overall = ((values - grand) ** 2 * finite).sum(axis=0)
-        return np.where(overall > 0, between / overall, np.nan)
-
-
-def group_share(
-    frame: pd.DataFrame,
-    groups: pd.Series,
-    strata: pd.Series | None,
-    *,
-    permutations: int,
-    seed: int,
-) -> dict:
-    """η² of ``groups`` on each column of ``frame`` (lines x columns), macro mean
-    over columns, against a null that permutes group labels among the lines of
-    each stratum (lineage; None: all lines). Missing values are left out per
-    column."""
-    lines = list(frame.index)
-    labels = groups.loc[lines].astype(str).to_numpy()
-    levels = sorted(set(labels))
-    finite = np.isfinite(frame.to_numpy(dtype=np.float64)).astype(np.float64)
-    values = np.where(finite > 0, frame.to_numpy(dtype=np.float64), 0.0)
-
-    def onehot(assigned: np.ndarray) -> np.ndarray:
-        return (assigned[:, None] == np.asarray(levels)[None, :]).astype(np.float64)
-
-    observed = float(np.nanmean(between_share(values, finite, onehot(labels))))
-    rng = np.random.default_rng(seed)
-    if strata is None:
-        blocks = [np.arange(len(lines))]
-    else:
-        blocks = [
-            np.flatnonzero(strata.loc[lines].to_numpy() == stratum)
-            for stratum in sorted(set(strata.loc[lines]))
-        ]
-    null = np.empty(permutations)
-    for k in range(permutations):
-        shuffled = labels.copy()
-        for block in blocks:
-            shuffled[block] = labels[rng.permutation(block)]
-        null[k] = np.nanmean(between_share(values, finite, onehot(shuffled)))
-    return {
-        "observed": observed,
-        "null_mean": float(null.mean()),
-        "null_q95": float(np.quantile(null, 0.95)),
-        "p_value": float((1 + (null >= observed).sum()) / (1 + permutations)),
-        "groups": len(levels),
-        "lines": len(lines),
     }
 
 

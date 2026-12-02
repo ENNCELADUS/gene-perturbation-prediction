@@ -7,7 +7,6 @@ import copy
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 import pytest
 import yaml
 
@@ -15,21 +14,6 @@ from src.linear_model import noise
 from src.experiments.linear_model.config import validate_noise_config
 
 CONFIG = yaml.safe_load(Path("configs/linear_model/noise_diagnosis.yaml").read_text())
-
-
-def test_group_share_finds_a_planted_deposit_effect_and_not_a_null_one():
-    rng = np.random.default_rng(1)
-    lines = [f"L{i}" for i in range(60)]
-    deposit = pd.Series(np.repeat(["d0", "d1", "d2"], 20), index=lines)
-    lineage = pd.Series(np.tile(["x", "y"], 30), index=lines)
-    frame = pd.DataFrame(rng.normal(size=(60, 30)), index=lines)
-    plain = noise.group_share(frame, deposit, lineage, permutations=200, seed=0)
-    shifted = frame.add(deposit.map({"d0": 0.0, "d1": 1.0, "d2": -1.0}), axis=0)
-    shifted.iloc[3, 2] = np.nan  # a missing value is left out of its column
-    planted = noise.group_share(shifted, deposit, lineage, permutations=200, seed=0)
-    assert plain["p_value"] > 0.05
-    assert planted["p_value"] < 0.01 and planted["observed"] > 0.3
-    assert planted["groups"] == 3 and planted["lines"] == 60
 
 
 def test_thresholds_weight_lines_equally_and_ignore_held_out_lines():

@@ -1,6 +1,6 @@
-"""The frozen PIE's deltas for every line x panel gene, and on the cell-state
-pseudo-contexts (PIE stage-one design §3.2, §3.5; protocol §15), in ``.venv-pie``,
-with PIE's ``depmap_gene_effect`` token never served."""
+"""The frozen PIE's deltas for every line x panel gene (PIE stage-one design §3.2;
+protocol §15), in ``.venv-pie``, with PIE's ``depmap_gene_effect`` token never
+served."""
 
 from __future__ import annotations
 
@@ -34,13 +34,10 @@ from src.experiments.stage_one.pie import (
 )
 from src.experiments.stage_one.pie_decode import run_genes
 from src.experiments.stage_one.pie_reproduction import CKPT
-from src.experiments.stage_one.pie_states import run_state_steps
 
 log = logging.getLogger(__name__)
 
 STEPS: Final[tuple[str, ...]] = ("rescore", "pilot", "basis", "full", "assemble")
-#: Steps on a states config (``configs/stage_one/states/``), with ``--set``.
-STATE_STEPS: Final[tuple[str, ...]] = ("states", "assemble_states")
 #: Task 1's run, whose unmasked xdataset scores the masked ones sit beside.
 TASK_ONE_RUN: Final[Path] = (
     REPO_ROOT / "outputs/pie_reproduction/pie_reproduction_20261016"
@@ -340,35 +337,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--steps", required=True)
     parser.add_argument("--shard", type=shard, default=(0, 1))
     parser.add_argument("--device", default="cuda")
-    parser.add_argument(
-        "--set",
-        dest="sets",
-        default=None,
-        help="states steps: the sets of state inputs (comma-separated, or ALL)",
-    )
     args = parser.parse_args(argv)
     steps = [s for s in args.steps.split(",") if s]
-    unknown = [s for s in steps if s not in (*STEPS, *STATE_STEPS)]
+    unknown = [s for s in steps if s not in STEPS]
     if unknown:
-        parser.error(f"unknown steps {unknown}; choose from {STEPS + STATE_STEPS}")
+        parser.error(f"unknown steps {unknown}; choose from {STEPS}")
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )
-    if set(steps) & set(STATE_STEPS):
-        if set(steps) - set(STATE_STEPS) or args.sets is None:
-            parser.error(f"{STATE_STEPS} run alone, with --set, on a states config")
-        from src.data.cell_states import state_sets
-        from src.experiments.states.config import load_states_config
-
-        states_config = load_states_config(absolute(args.config))
-        every = state_sets(states_config)
-        sets = every if args.sets == "ALL" else args.sets.split(",")
-        if set(sets) - set(every):
-            parser.error(f"unknown sets {sorted(set(sets) - set(every))}")
-        run_state_steps(states_config, steps, sets, args.shard, args.device)
-        return 0
-    if args.sets is not None:
-        parser.error("--set belongs to the states steps")
     from src.experiments.stage_one.config import load_ladder_config
 
     run(load_ladder_config(absolute(args.config)), steps, args.shard, args.device)

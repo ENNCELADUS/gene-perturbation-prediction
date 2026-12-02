@@ -8,7 +8,6 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 
 - `basal`: Raw-count helpers and memory-bounded readers of Perturb-seq sources.
 - `batches`: Batch records shared by the joint GeneEffect data, model and training code.
-- `cell_states`: Cell-state vocabularies (PIE stage-one design §3.5).
 - `context_pca`: Train-fit, eigen-scaled principal components of the Tx1 line context ``z_c`` (numpy only: preparation workers import this module without torch).
 - `datasets`: GeneEffect rows and anchor response conditions over prepared inputs.
 - `depmap`: Pinned DepMap matrices as ModelID x gene-symbol frames, Model.csv, and the reviewed identity table of the lines without a ModelID (`configs/benchmarks/sl_line_identities.csv`).
@@ -146,9 +145,8 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `ladder_inputs`: The stage-one inputs under ``ladder_root`` (PIE stage-one design §5 Task 2; protocol §15).
 - `pie`: The frozen PIE as the ladder runs it.
 - `pie_decode`: PIE's decode as it runs it (``PieModel._decode_group``, step for step), with what does not change across genes hoisted, the gene pass over every line, and the check that it agrees with PIE's own data path.
-- `pie_precompute`: The frozen PIE's deltas for every line x panel gene, and on the cell-state pseudo-contexts (PIE stage-one design §3.2, §3.5; protocol §15), in ``.venv-pie``, with PIE's ``depmap_gene_effect`` token never served.
+- `pie_precompute`: The frozen PIE's deltas for every line x panel gene (PIE stage-one design §3.2; protocol §15), in ``.venv-pie``, with PIE's ``depmap_gene_effect`` token never served.
 - `pie_reproduction`: PIE reproduction (PIE stage-one design Task 1).
-- `pie_states`: The frozen PIE on cell-state pseudo-contexts (design §3.5, Task 8).
 - `linear_model_reference`: The default linear model's reference row refitted on the stage-one frame's mean channel, the like-for-like linear reference (PIE stage-one design Task 3; protocol §16), with its out-of-fold predictions, each fold's own predictions (the fold runs' input) and the expression components the components reader reads.
 - `report`: A stage-one report.
 - `resident`: What a stage-one run keeps on the device.
@@ -170,13 +168,3 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `paris`: Python port of PARIS (`third_party/paris`): random forests of each dependency gene's GeneEffect on the expression of the training-side lines; with `sl_split`, it scores the held-out rows of the multi-study SL benchmark (selected pair's importance, else 0), in shards that `--merge` joins.
 - `slidr`: Python port of SLIdR (`third_party/slidr`): per lineage of the training-side lines, the rank-sum test of a gene's GeneEffect in the lines with a driver altered against the wild-type lines; it scores the held-out rows of the multi-study SL benchmark by the held line's lineage.
 - `stage_two`: Stage two, first run (SL protocol §10): a PARIS head and a viability-embedding head, scored per held-out line and screen of the SL screen benchmark against their controls.
-
-### `experiments/states/`
-
-- `config`: The cell-state telemetry's config (protocol §17).
-- `inputs`: The ``inputs`` step.
-- `programs`: Program (cNMF, starCAT-style reference and usages) and scVI fits of the cell-state vocabularies (protocol §17), run in ``.venv-states`` from the plan the ``fit`` step writes; it exchanges files only.
-- `report`: The ``report`` step.
-- `state_telemetry`: The cell-state telemetry CLI (protocol §17).
-- `telemetry`: A cell-state telemetry run.
-- `vocabularies`: The state vocabularies.

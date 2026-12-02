@@ -1130,7 +1130,9 @@ the frozen PIE's state outputs under `states/pie/` ([data card](data/cell-states
 `hpc/run.sh cell-states CONFIG --steps report` (`src/experiments/states/state_telemetry.py`, `src/data/cell_states.py`;
 `src/experiments/states/programs.py` in `.venv-states`, built by `hpc/states/setup.sh`). Every step skips what exists;
 `states/manifest.json` records the settings and refuses a root written under others (the projected roles may grow);
-moving `states/` aside moves the frozen PIE's state outputs with it.
+moving `states/` aside moves the frozen PIE's state outputs with it. The code is removed: read it with
+`git show c15f2c9:<path>` for the paths above, `src/experiments/stage_one/pie_states.py` and
+`src/experiments/stage_one/pie_precompute.py` (its `states` and `assemble_states` steps).
 
 - **Fit scope.** Every vocabulary is fitted on the 377 labelled single-cell training lines alone (`fit_sample` runs
   `assert_fit_eligible` and refuses any other role), on at most 500 distinct cells per line per fitting seed, drawn

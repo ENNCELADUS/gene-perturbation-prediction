@@ -2,7 +2,7 @@
 
 Run from the repository root on an H20 container (the `hpc-execution` skill holds ports, Git-only sync and launch
 rules). `hpc/run.sh` runs `.venv-tx1/bin/python` unless `PYTHON_BIN` names another; the PIE and stage-one commands run
-`.venv-pie` (`hpc/pie/setup.sh`) and the cell-state fits `.venv-states` (`hpc/states/setup.sh`). `hpc/run.sh --help`
+`.venv-pie` (`hpc/pie/setup.sh`). `hpc/run.sh --help`
 prints every command's arguments.
 
 ## Commands
@@ -16,7 +16,6 @@ prints every command's arguments.
 | `pie-reproduce` | PIE's released checkpoints re-scored (`stage_one.pie_reproduction`) | one GPU, `.venv-pie` | [PIE harness](#the-pie-harness) |
 | `ladder-inputs`, `gene-sources`, `pie-precompute` | the stage-one inputs and the frozen PIE's deltas | CPU; Tx1, ESM and PIE on GPUs | [Stage-one inputs](#the-stage-one-inputs) |
 | `stage-one`, `stage-one-queue`, `stage-one-report`, `stage-one-linear-model` | stage-one runs, their queue and report, the linear model reference | one GPU per run (`.venv-pie`); the linear model on CPU | [Stage-one model](#the-stage-one-model) |
-| `cell-states`, `pie-precompute --steps states` | the cell-state telemetry and the frozen PIE on its states | CPU; scVI and PIE on GPUs | [Cell states](#the-cell-states) |
 | `sl-paris`, `sl-stage-two` | PARIS (`sl.paris`) and SL stage two on stage one's GeneEffect (`sl.stage_two`) | CPU, `.venv-pie` | [SL stage two](#sl-stage-two) |
 | `sl-baselines` | baselines on the multi-study SL benchmark (`sl.benchmark_baselines`) | CPU, `.venv-pie` | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-line-specificity` | line-specific signal in the SL labels, no model (`sl.line_specificity`) | CPU, one process per study pair | [SL benchmark baselines](#sl-benchmark-baselines) |
@@ -37,8 +36,6 @@ GPU use, measured on 30838 in October 2026 (one H20 per job unless noted; SM is 
 | `stage-one`, a full-panel arm (`film_dE_full`) | frame-mean pass 1058–1349 s; 134–163 s an epoch | pass 46–53 s; 151 s an epoch, streaming from the page cache | |
 | `stage-one-queue`, four 3-epoch runs on one GPU | 417 s, one at a time | 227 s, two at a time | |
 | `ladder-inputs --steps tx1`, row T1 | | unchanged | SM 96% mean, ≥85% in 1163 of 1211 s |
-| `pie-precompute --steps states`, cycle shard 0/16 (94 contexts) | | unchanged: 1.79 s a context after 136 s of setup a process | SM 97–100% |
-| `cell-states --steps fit` | scVI minutes, cNMF hours of CPU holding no GPU | unchanged | |
 
 Validation scoring in one pass and the threaded frame-mean pass leave every number as it was; the CUDA-graph step,
 fused AdamW and the masked dependency term move them at rounding level, so the stage-one rows trained before
@@ -52,7 +49,6 @@ Direct entry points, `python -m src.<module>` from the repository root (`.venv-t
 | `experiments.joint.evaluate`, `experiments.joint.compare_runs` | a checkpoint on validation or train; the paired line bootstrap of two runs | [`revision`](#the-revision-command) |
 | `experiments.joint.train`, `.response_comparison`, `.baselines`, `.readout` | the steps `all` launches; alone only to debug | [`all`](#the-all-command) |
 | `experiments.joint.tx1_gmm_ridge` | the Tx1 GMM-ridge baseline | [Tx1 GMM-ridge baseline](#tx1-gmm-ridge-baseline) |
-| `experiments.states.programs` | the cNMF, starCAT and scVI fits (`.venv-states`), launched by `cell-states --steps fit` | [Cell states](#the-cell-states) |
 | `data.builders.build_extra_single_cell_sources`, `recount_extra_single_cell_sources`, `build_extra_single_cell_lines`, `plan_second_sources`, `build_cell_line_geneeffect_split` | the single-cell extras and the final split | [Extra single-cell lines](#extra-single-cell-lines) |
 | `data.builders.cellosaurus_context`, `embed_protein_sources`; `data.gene_sources` | the stage-one context text and gene sources | [Stage-one inputs](#the-stage-one-inputs) |
 | `data.builders.build_extra_bulk_lines`, `build_cell_line_geneeffect_226_split`, `build_sl_screen_benchmark`, `build_sl_study_benchmark`, `build_sl_split`, `build_pc9_hela_basal` | tracked membership files and benchmarks | their cards: [bulk lines](../docs/data/extra-bulk-lines-26q1.md), [226](../docs/data/cell-line-geneeffect-226.md), [SL benchmark](../docs/data/sl-benchmark.html) |
@@ -329,28 +325,6 @@ page cache (1.5 TB on the H20; the frame-mean pass at their start fills it), and
 log shows whether they read from memory (about 1–1.5 min) or from disk. The queue logs each run to `outputs/stage_one/<task>/logs/<run>.log`, where the
 epoch-0 line (before any update) shows validation within-gene R² equal to the base row's in the report, and the
 base's per-line residual Spearman, the selector (protocol §6).
-
-## The cell states
-
-Task 8 of the stage-one design ([protocol §17](../docs/03-geneeffect-protocol.md#17-cell-states),
-[data card](../docs/data/cell-states.md)) writes `states/` (the frozen PIE's state outputs under `states/pie/`) beside the stage-one inputs from
-`configs/stage_one/states/telemetry.yaml`. The cNMF, starCAT and scVI fits run in `.venv-states` (`hpc/states/setup.sh`:
-cnmf 1.7.1, starcatpy 1.0.10, scvi-tools 1.4.2, torch 2.10.0 cu128), which the project environment's `fit` step calls
-through `STATES_PYTHON` (default `.venv-states/bin/python`); the two exchange files only. `fit` needs one GPU visible
-for scVI; the rest of `fit`, `project` and `inputs` is CPU. Every step skips what exists.
-
-```bash
-hpc/states/setup.sh                                                                        # once
-CFG=configs/stage_one/states/telemetry.yaml
-CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=32 hpc/run.sh cell-states $CFG --steps fit,project,inputs
-for i in 0 1 2 3; do CUDA_VISIBLE_DEVICES=$i nohup hpc/run.sh pie-precompute $CFG --steps states --set ALL --shard $i/4 > outputs/launches/states_$i.log 2>&1 & done
-wait                                                                                        # every shard has exited
-hpc/run.sh pie-precompute $CFG --steps assemble_states --set ALL
-hpc/run.sh cell-states $CFG --steps report                                                 # results.md
-```
-
-`--set ALL` runs the real sets and permutation seed 0 before seeds 1 and 2; a shard can be stopped there and the others
-assembled by name (`--set cycle,programs,…`). A one-set trial before the queue: `--steps states --set cycle --shard 0/16`.
 
 ## SL stage two
 
