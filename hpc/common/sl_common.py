@@ -41,6 +41,13 @@ def pair_labels(rows: pd.DataFrame, sides: tuple[str, ...]) -> pd.DataFrame:
     return (rate >= 0.5).astype(int).rename("label").reset_index()
 
 
+def line_pair_labels(rows: pd.DataFrame) -> pd.DataFrame:
+    """One row for each (model_id, gene_1, gene_2) of ``rows``: SL when at least half of
+    the line's rows for the pair are SL."""
+    rate = rows.groupby(["model_id", "gene_1", "gene_2"])["label"].mean()
+    return (rate >= 0.5).astype(int).rename("label").reset_index()
+
+
 def balanced(pairs: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
     """All SL rows and as many non-SL rows, drawn without replacement."""
     positive, negative = pairs[pairs["label"] == 1], pairs[pairs["label"] == 0]

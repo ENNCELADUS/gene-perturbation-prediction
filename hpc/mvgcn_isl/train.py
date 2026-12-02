@@ -47,9 +47,7 @@ EXP = prepare.FEATURES.index("exp")
 def line_pairs(rows: pd.DataFrame, index: dict[str, int]) -> dict[str, pd.DataFrame]:
     """The genetic rows of each line, one row for each pair (SL when half of its rows
     are): gene1, gene2 as node indices, label."""
-    genetic = rows[rows["condition"] == "genetic"]
-    rate = genetic.groupby(["model_id", "gene_1", "gene_2"])["label"].mean().ge(0.5)
-    pairs = rate.astype(int).rename("label").reset_index()
+    pairs = sl_common.line_pair_labels(rows[rows["condition"] == "genetic"])
     pairs["gene1"] = pairs["gene_1"].map(index)
     pairs["gene2"] = pairs["gene_2"].map(index)
     return {line: frame for line, frame in pairs.groupby("model_id")}

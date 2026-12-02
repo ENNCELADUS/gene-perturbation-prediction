@@ -145,10 +145,7 @@ def line_matrix(imputed: pd.DataFrame, genes: pd.Index) -> np.ndarray:
 def line_samples(rows: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
     """For each line, one row for each pair (SL when at least half of its rows are SL):
     all SL pairs and as many non-SL pairs (all of them when there are fewer)."""
-    pairs = rows.groupby(["model_id", "gene_1", "gene_2"], as_index=False)[
-        "label"
-    ].mean()
-    pairs["label"] = (pairs["label"] >= 0.5).astype(int)
+    pairs = sl.line_pair_labels(rows)
     return pd.concat(
         [sl.balanced(g, rng) for _, g in pairs.groupby("model_id")], ignore_index=True
     )

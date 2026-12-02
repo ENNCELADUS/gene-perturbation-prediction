@@ -56,6 +56,25 @@ def test_pair_is_sl_when_half_of_its_fit_rows_are_sl(tmp_path):
     }
 
 
+def test_line_pair_labels_equal_the_former_adapter_tables():
+    rows = pd.DataFrame(
+        {
+            "model_id": ["L2", "L1", "L1", "L1", "L2", "L1"],
+            "gene_1": ["A", "A", "A", "B", "A", "A"],
+            "gene_2": ["B", "B", "B", "C", "B", "C"],
+            "label": [0, 1, 0, 0, 0, 1],
+        }
+    )
+    # the copy that PromptCASL, MuSL, MVGCN-iSL and the Kebabci classifier had
+    former = rows.groupby(["model_id", "gene_1", "gene_2"], as_index=False)[
+        "label"
+    ].mean()
+    former["label"] = (former["label"] >= 0.5).astype(int)
+    out = common.line_pair_labels(rows)
+    pd.testing.assert_frame_equal(out, former)
+    assert list(out["label"]) == [1, 1, 0, 0]  # L1 A-B: one of two rows is SL
+
+
 def test_balanced_keeps_all_sl_rows_and_as_many_non_sl_rows():
     pairs = pd.DataFrame(
         {

@@ -64,7 +64,9 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "hpc" / "paralog"))
+sys.path.insert(0, str(ROOT / "hpc" / "common"))
 
+import sl_common  # noqa: E402
 from dekegel_scores import entrez_symbols, table_s8  # noqa: E402
 
 from src.data.depmap import read_depmap_matrix  # noqa: E402
@@ -388,13 +390,9 @@ def main() -> None:
         rows["gene_1"].isin(essential) | rows["gene_2"].isin(essential)
     )
     # one training sample per (line, pair): SL when half or more of its rows are SL
-    fit = rows[
-        eligible & rows["side"].isin(FIT_SIDES) & (rows["condition"] == "genetic")
-    ]
-    fit = (
-        fit.groupby(["model_id", "gene_1", "gene_2"])["label"].mean().ge(0.5)
-        .astype(int).rename("label").reset_index()
-    )  # fmt: skip
+    fit = sl_common.line_pair_labels(
+        rows[eligible & rows["side"].isin(FIT_SIDES) & (rows["condition"] == "genetic")]
+    )
     # the held-out rows, and the training lines' rows in sample
     held = rows[rows["side"].isin(SCORED_SIDES)].drop_duplicates(
         ["model_id", "gene_a", "gene_b"]
