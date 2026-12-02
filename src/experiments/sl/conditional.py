@@ -349,11 +349,12 @@ def head_rows(rows: pd.DataFrame, x: np.ndarray) -> np.ndarray:
     )
 
 
-def recall_top10(rows: pd.DataFrame, score: np.ndarray, top_k: int) -> float:
-    """The benchmark's headline (mean over lines) of ``score`` on ``rows``."""
+def normalized_auprc(rows: pd.DataFrame, score: np.ndarray, top_k: int) -> float:
+    """The benchmark's normalized AUPRC (mean over lines) of ``score`` on ``rows``:
+    the selection metric of SL protocol §8."""
     frame = rows[[*LIST_KEYS, "label"]].assign(scorer="head", score=score)
     lines = line_records(list_records(frame, top_k))
-    return float(lines["recall_top10"].mean())
+    return float(lines["auprc_corrected"].mean())
 
 
 def decision(model: Any, x: np.ndarray) -> np.ndarray:
@@ -374,7 +375,7 @@ def fit_head(
     target: str = "call",
 ) -> tuple[Any, list[dict[str, float]]]:
     """A logistic head per penalty (sklearn's C is its inverse), weighted as the
-    benchmark; the one with the best validation recall in the top 10% of the calls.
+    benchmark; the one with the best validation normalized AUPRC of the calls.
     ``target`` (HEAD_TARGETS) is what it trains on."""
     from sklearn.linear_model import LogisticRegression
     from sklearn.pipeline import make_pipeline
@@ -396,10 +397,10 @@ def fit_head(
             StandardScaler(), LogisticRegression(C=1.0 / float(penalty), max_iter=2000)
         )
         model.fit(x_fit, y_fit, logisticregression__sample_weight=w_fit)
-        recall = recall_top10(val, decision(model, x_val), top_k)
-        records.append({"penalty": float(penalty), "val_recall_top10": recall})
-        if best is None or recall > best[0]:
-            best = (recall, model)
+        held = normalized_auprc(val, decision(model, x_val), top_k)
+        records.append({"penalty": float(penalty), "val_auprc_corrected": held})
+        if best is None or held > best[0]:
+            best = (held, model)
     return best[1], records
 
 
@@ -768,11 +769,11 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
             for s in sides for column in ("reader", "line_permuted", "ceiling"))
           + " |" for key, name in keys),
         "",
-        "**Table 2.** The head's validation recall in the top 10% at each penalty.",
+        "**Table 2.** The head's validation normalized AUPRC at each penalty.",
         "",
-        "| Penalty | Validation recall in the top 10% |",
+        "| Penalty | Validation normalized AUPRC |",
         "| ---: | ---: |",
-        *(f"| {r['penalty']:g} | {r['val_recall_top10']:.3f} |"
+        *(f"| {r['penalty']:g} | {r['val_auprc_corrected']:.3f} |"
           for r in metrics["head"]["selection"]),
         "",
         f"Fit lines: {metrics['fit_lines']:,}. Rows whose genes the reader can edit "

@@ -56,6 +56,9 @@ LIST_KEYS = ["split", "design", "condition", "study_id", "list_id", "model_id"]
 HEADLINE = "genetic"
 #: In the order of the reports' columns.
 METRICS = ["auprc_corrected", "auroc", "recall_top10", "ndcg_top10"]
+#: The metrics with a paired difference: the normalized AUPRC, which chooses between
+#: arms on validation (SL protocol §8), and the recall in the top 10%.
+PAIRED = ("auprc_corrected", "recall_top10")
 NAMES = {
     "stage_one": "Stage one's predicted GeneEffect (linear expression model)",
     "conditional": "Conditional score (backbone: B's predicted change when A is lost)",
@@ -144,6 +147,8 @@ NAMES = {
     "CellNet's cell embeddings in place of Tx1's",
     "embedding_mean_token": "Gene-knowledge, cell-set model, residual GeneEffect "
     "target, without cell tokens (each line reads its mean token alone)",
+    "embedding_mean_token_slow_stage_one": "Gene-knowledge, cell-set model, without "
+    "cell tokens, stage one at a tenth of the learning rate",
     "embedding_mean_token_mean_input": "Gene-knowledge, cell-set model, residual "
     "GeneEffect target, without cell tokens, context-ablated (the fit lines' mean "
     "input)",
@@ -751,24 +756,24 @@ def paired_differences(
     reps: int,
     seed: int,
 ) -> list[dict[str, Any]]:
-    """Per split, group of lines and (scorer, control) pair: the mean per-line
-    difference in recall in the top 10% with a 95% interval from resampling lines."""
+    """Per split, metric of PAIRED, group of lines and (scorer, control) pair: the
+    mean per-line difference with a 95% interval from resampling lines."""
     rng = np.random.default_rng(seed)
     out = []
-    for split in ("val", "test"):
-        recall = lines[lines["split"] == split].pivot(
-            index="model_id", columns="scorer", values="recall_top10"
+    for split, metric in ((s, m) for s in ("val", "test") for m in PAIRED):
+        wide = lines[lines["split"] == split].pivot(
+            index="model_id", columns="scorer", values=metric
         )
         for name, members in groups.items():
-            chosen = recall[recall.index.isin(members)]
+            chosen = wide[wide.index.isin(members)]
             for scorer, control in pairs:
                 if scorer not in chosen or control not in chosen:
                     continue
                 values = (chosen[scorer] - chosen[control]).dropna().to_numpy()
                 low, high = interval(values, reps, rng)
                 out.append(
-                    {"split": split, "group": name, "scorer": scorer,
-                     "control": control, "lines": len(values),
+                    {"split": split, "metric": metric, "group": name,
+                     "scorer": scorer, "control": control, "lines": len(values),
                      "difference": float(values.mean()) if len(values) else None,
                      "interval": [float(low), float(high)]}
                 )  # fmt: skip
@@ -1099,10 +1104,11 @@ def agreement_lines(agreement: Mapping[str, Any]) -> list[str]:
 
 
 def paired_table(differences: Sequence[Mapping[str, Any]]) -> list[str]:
-    """Table 5: each named (scorer, control) pair's per-line difference in recall in
-    the top 10%, on all rows and on each stratum and subset (all lines)."""
+    """Table 5: each named (scorer, control) pair's per-line difference in the
+    normalized AUPRC and in recall in the top 10%, on all rows and on each stratum and
+    subset (all lines)."""
     rows = {
-        (r["scorer"], r["control"], r["stratum"], r["split"]): r
+        (r["scorer"], r["control"], r["stratum"], r["metric"], r["split"]): r
         for r in differences
         if r["group"] == "all"
     }
@@ -1119,14 +1125,17 @@ def paired_table(differences: Sequence[Mapping[str, Any]]) -> list[str]:
 
     keys = list(dict.fromkeys(k[:3] for k in rows))
     return [
-        "**Table 5.** Paired difference in recall in the top 10% (model minus "
-        "control), mean over lines, with a 95% bootstrap interval over lines and the "
-        "line count. Higher is better.",
+        "**Table 5.** Paired difference (model minus control) in the normalized AUPRC "
+        "and in recall in the top 10%, mean over lines, with a 95% bootstrap interval "
+        "over lines and the line count. Higher is better. The validation normalized "
+        "AUPRC chooses between arms.",
         "",
-        "| Model − control | Pairs | Validation | Test |",
-        "| --- | --- | ---: | ---: |",
-        *(f"| {NAMES[a]} − {NAMES[b]} | {names[k]} | {cell((a, b, k, 'val'))} | "
-          f"{cell((a, b, k, 'test'))} |" for a, b, k in keys),
+        "| Model − control | Pairs | Normalized AUPRC, validation | Normalized AUPRC, "
+        "test | Recall @ top 10%, validation | Recall @ top 10%, test |",
+        "| --- | --- | ---: | ---: | ---: | ---: |",
+        *(f"| {NAMES[a]} − {NAMES[b]} | {names[k]} | "
+          + " | ".join(cell((a, b, k, m, s)) for m in PAIRED for s in ("val", "test"))
+          + " |" for a, b, k in keys),
         "",
     ]  # fmt: skip
 

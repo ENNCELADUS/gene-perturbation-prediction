@@ -13,8 +13,8 @@
    the GeneEffect loss kept at each weight of ``stage_two.geneeffect_weights``. Rows
    are the SL training lines' genetic screens with both classes, drawn as the benchmark
    weighs them (each line equal, then its studies, a study's screens, a screen's two
-   classes). Validation recall in the top 10% selects the epoch of each phase and
-   the phase (``choose_phase``). Test is scored once.
+   classes). The validation normalized AUPRC (``SELECT``) selects the epoch of each
+   phase and the phase (``choose_phase``). Test is scored once.
 
 The pair head has the form ``model.head`` (``src.model.sl_embedding.HEADS``). Two
 config sections add inputs of the line (design
@@ -110,7 +110,7 @@ from src.experiments.sl.benchmark_baselines import (
     line_records,
     list_records,
 )
-from src.experiments.sl.conditional import KEYS, recall_top10, soft_weights
+from src.experiments.sl.conditional import KEYS, soft_weights
 from src.linear_model.targets import Definitions, residual_frame
 from src.model.sl_embedding import (
     GENE_MERGES,
@@ -123,6 +123,8 @@ from src.model.sl_embedding import (
 )
 from src.training.stage_one_trainer import masked_mse
 
+#: The validation metric that selects the epoch and the phase (SL protocol §8).
+SELECT = "auprc_corrected"
 log = logging.getLogger(__name__)
 
 SCORER = "embedding"
@@ -637,10 +639,11 @@ def fit_epochs(
     name: str,
 ) -> tuple[dict[str, Tensor], float, list[dict[str, Any]]]:
     """The epoch loop of stage two and of the line term: ``step`` gives the loss of
-    one step; validation recall in the top 10% of ``scores`` (of the validation row
-    positions) selects the epoch. Returns the weights, validation recall and history
-    of the best epoch; the model is left at its last epoch, with every parameter
-    trainable again (also on an error)."""
+    one step; the validation ``SELECT`` metric of ``scores`` (of the validation row
+    positions) selects the epoch, and the history holds every validation metric of
+    each epoch. Returns the weights, that validation metric and history of the best
+    epoch; the model is left at its last epoch, with every parameter trainable again
+    (also on an error)."""
     val = np.flatnonzero((data.rows["split"] == "val").to_numpy())
     val_rows = data.rows.iloc[val]
     best, state, bad, history = -np.inf, None, 0, []
@@ -653,17 +656,18 @@ def fit_epochs(
                 loss.backward()
                 optimizer.step()
                 losses.append(loss.detach())
-            recall = recall_top10(val_rows, scores(val), int(config["top_k"]))
+            held = sl_metrics(val_rows, scores(val), int(config["top_k"]))["val"]
             history.append(
                 {"epoch": epoch, "train_loss": float(torch.stack(losses).mean()),
-                 "val_recall_top10": recall}
+                 **{f"val_{m}": held[m] for m in METRICS}}
             )  # fmt: skip
             log.info(
-                "%s, epoch %d: training loss %.4f, validation recall in the top 10%% "
-                "%.4f", name, epoch, history[-1]["train_loss"], recall,
+                "%s, epoch %d: training loss %.4f, validation normalized AUPRC %.4f, "
+                "recall in the top 10%% %.4f", name, epoch, history[-1]["train_loss"],
+                held[SELECT], held["recall_top10"],
             )  # fmt: skip
-            if recall > best:
-                best, state, bad = recall, copy.deepcopy(model.state_dict()), 0
+            if held[SELECT] > best:
+                best, state, bad = held[SELECT], copy.deepcopy(model.state_dict()), 0
             else:
                 bad += 1
                 if bad >= patience:
@@ -672,7 +676,7 @@ def fit_epochs(
         for parameter in model.parameters():
             parameter.requires_grad_(True)
     if state is None:
-        raise RuntimeError("no epoch had a validation recall in the top 10%")
+        raise RuntimeError("no epoch had a validation normalized AUPRC")
     return state, float(best), history
 
 
@@ -690,7 +694,7 @@ def fit_pairs(
     trains, with the GeneEffect loss at that weight. With ``with_line_term``, the
     line term trains with the pair head: the loss is ``line_term_loss`` with the
     gradient into ``f``, and validation reads ``line_term_scores``. Returns the
-    weights, validation recall in the top 10% and history of the best epoch; the
+    weights, validation ``SELECT`` metric and history of the best epoch; the
     model is left at its last epoch."""
     train, one = config["stage_two"], config["stage_one"]
     joint = geneeffect_weight is not None
@@ -940,7 +944,7 @@ def fit_line_term(
 ) -> tuple[dict[str, Tensor], float, list[dict[str, Any]]]:
     """The line term from the model's present weights. Only the line head and the
     gene-in-line maps train, so ``f`` does not change. Returns the weights,
-    validation recall in the top 10% of ``line_term_scores`` and history of the best
+    validation ``SELECT`` metric of ``line_term_scores`` and history of the best
     epoch; the model is left at its last epoch."""
     term, train = config["line_term"], config["stage_two"]
     trained = model.line_parameters()
@@ -959,9 +963,9 @@ def fit_line_term(
 
 
 def choose_phase(phases: Sequence[Mapping[str, Any]]) -> int:
-    """The phase with the highest validation recall in the top 10%; the earlier phase
-    wins a tie."""
-    return max(range(len(phases)), key=lambda i: phases[i]["val_recall_top10"])
+    """The phase with the highest validation ``SELECT`` metric (the normalized
+    AUPRC); the earlier phase wins a tie."""
+    return max(range(len(phases)), key=lambda i: phases[i][f"val_{SELECT}"])
 
 
 def train(
@@ -981,7 +985,7 @@ def train(
     frozen, score, history = fit_pairs(model, data, pairs, config, generator, None)
     model.load_state_dict(frozen)
     phases.append({"phase": "frozen", "geneeffect_weight": None,
-                   "val_recall_top10": score, "history": history})  # fmt: skip
+                   f"val_{SELECT}": score, "history": history})  # fmt: skip
     states = [frozen]
     for weight in config["stage_two"]["geneeffect_weights"]:
         model.load_state_dict(frozen)
@@ -989,7 +993,7 @@ def train(
             model, data, pairs, config, generator, float(weight), joint
         )
         phases.append({"phase": "trained further", "geneeffect_weight": float(weight),
-                       "val_recall_top10": score, "history": history})  # fmt: skip
+                       f"val_{SELECT}": score, "history": history})  # fmt: skip
         states.append(state)
     chosen = choose_phase(phases)
     model.load_state_dict(states[chosen])
@@ -1005,12 +1009,12 @@ def train(
     if term is None:
         return result
     if joint:
-        score, history = phases[chosen]["val_recall_top10"], phases[chosen]["history"]
+        score, history = phases[chosen][f"val_{SELECT}"], phases[chosen]["history"]
     else:
         state, score, history = fit_line_term(model, data, pairs, config, generator)
         model.load_state_dict(state)
     result["line_term"] = {
-        "val_recall_top10": score,
+        f"val_{SELECT}": score,
         "history": history,
         "scores": line_term_scores(model, data, pairs, every, config),
     }
@@ -1584,7 +1588,7 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
         sl_line_term = {
             k: sl_metrics(rows, v, top_k, measured) for k, v in with_mean.items()
         }
-        line_record = {k: line_term[k] for k in ("val_recall_top10", "history")}
+        line_record = {k: line_term[k] for k in (f"val_{SELECT}", "history")}
     sides = {s: sorted(set(rows.loc[rows["split"] == s, "model_id"]))
              for s in ("train", "val", "test")}  # fmt: skip
     labelled = [m for group in sides.values() for m in group
@@ -1702,7 +1706,7 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
           for name, table in (("Gene-knowledge, cell-set model", one),
                               ("Gene mean of the fit lines", base))),
         "",
-        "**Table 4.** Stage two: validation recall in the top 10% of each phase at its "
+        "**Table 4.** Stage two: validation normalized AUPRC of each phase at its "
         "best epoch. The chosen phase (bold) has the highest. The line term, when the "
         "config has one, trains last on the chosen phase.",
         "",
@@ -1711,13 +1715,13 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
         *(f"| {phase['phase']} | "
           + ("—" if phase["geneeffect_weight"] is None
              else f"{phase['geneeffect_weight']:g}")
-          + f" | {epochs(phase['history'], 'val_recall_top10', max)} | "
-          + (f"**{phase['val_recall_top10']:.4f}**" if phase is chosen
-             else f"{phase['val_recall_top10']:.4f}") + " |"
+          + f" | {epochs(phase['history'], f'val_{SELECT}', max)} | "
+          + (f"**{phase[f'val_{SELECT}']:.4f}**" if phase is chosen
+             else f"{phase[f'val_{SELECT}']:.4f}") + " |"
           for phase in metrics["phases"]),
         *([] if line_term is None else
-          [f"| line term | — | {epochs(line_term['history'], 'val_recall_top10', max)}"
-           f" | {line_term['val_recall_top10']:.4f} |"]),
+          [f"| line term | — | {epochs(line_term['history'], f'val_{SELECT}', max)}"
+           f" | {line_term[f'val_{SELECT}']:.4f} |"]),
         "",
         "**Table 5.** Stage one: the GeneEffect loss on the SL training lines (out of "
         "sample; lower is better). Epoch 0 is the untrained model, which predicts one "

@@ -327,7 +327,8 @@ def test_run_scores_every_list(tmp_path):
     # the paired difference on E0: Cilantro-SL 0.0 minus KG4SL 1.0
     gap = next(
         r for r in metrics["paired_differences"]
-        if (r["split"], r["group"], r["stratum"]) == ("test", "all", "all")
+        if (r["split"], r["group"], r["stratum"], r["metric"])
+        == ("test", "all", "all", "recall_top10")
     )  # fmt: skip
     assert (gap["scorer"], gap["control"], gap["lines"]) == ("cilantro_sl", "kg4sl", 1)
     assert gap["difference"] == pytest.approx(-1.0)
@@ -464,7 +465,8 @@ def test_a_paired_difference_can_name_a_scorer_mean(tmp_path, monkeypatch):
     # on E0: KG4SL 1.0, Cilantro-SL 0.0, so their mean is 0.5
     gap = next(
         r for r in metrics["paired_differences"]
-        if (r["split"], r["group"], r["stratum"]) == ("test", "all", "all")
+        if (r["split"], r["group"], r["stratum"], r["metric"])
+        == ("test", "all", "all", "recall_top10")
     )  # fmt: skip
     assert (gap["scorer"], gap["control"], gap["lines"]) == ("kg4sl", "two_scores", 1)
     assert gap["difference"] == pytest.approx(0.5)

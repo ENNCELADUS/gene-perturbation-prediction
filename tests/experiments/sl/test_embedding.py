@@ -142,7 +142,7 @@ def test_the_model_learns_geneeffect_and_ranks_held_out_pairs():
     # untrained model it reads a constant, and its recall is about 0.1); the gene
     # offset makes the untrained model's loss high
     assert min(history, key=lambda r: r["stop_loss"])["epoch"] >= 1
-    assert result["phases"][0]["val_recall_top10"] > 0.2
+    assert result["phases"][0]["val_auprc_corrected"] > 0.2
     phases = result["phases"]
     assert [p["phase"] for p in phases] == ["frozen", "trained further"]
     assert result["chosen"] == embedding.choose_phase(phases)
@@ -202,7 +202,7 @@ def test_the_model_learns_geneeffect_and_ranks_held_out_pairs():
         report_metrics
         | {"sl_line_term": {n: metrics for n in ("mean_input", "line_term",
                                                  "line_term_other_line")},
-           "line_term": {"val_recall_top10": 0.3, "history": phases[0]["history"]}}
+           "line_term": {"val_auprc_corrected": 0.3, "history": phases[0]["history"]}}
     )  # fmt: skip
     assert "The model with the line term" in with_line_term
     assert "| line term |" in with_line_term
@@ -388,7 +388,7 @@ def test_the_line_term_trains_alone_and_train_reports_it():
     model = embedding.build_model(LINE_CONFIG, data)
     result = embedding.train(model, data, LINE_CONFIG)
     line = result["line_term"]
-    assert set(line) == {"val_recall_top10", "history", "scores", "other_line"}
+    assert set(line) == {"val_auprc_corrected", "history", "scores", "other_line"}
     assert np.isfinite(line["scores"]).all()
     assert not np.allclose(line["scores"], line["other_line"])
     assert not np.allclose(line["scores"], result["scores"])
@@ -401,12 +401,12 @@ def test_the_line_term_trains_alone_and_train_reports_it():
     moved = {k for k in before if not torch.equal(before[k], state[k])}
     assert moved and all(k.startswith(("line_head.", "in_line.")) for k in moved)
     assert all(p.requires_grad for p in model.parameters())
-    assert history and all("val_recall_top10" in r for r in history)
+    assert history and all("val_auprc_corrected" in r for r in history)
 
 
-def test_the_phase_has_the_highest_validation_recall():
-    def phase(recall):
-        return {"val_recall_top10": recall}
+def test_the_phase_has_the_highest_validation_normalized_auprc():
+    def phase(score):
+        return {"val_auprc_corrected": score}
 
     assert embedding.choose_phase([phase(0.50), phase(0.49)]) == 0
     assert embedding.choose_phase([phase(0.45), phase(0.49)]) == 1
@@ -538,7 +538,7 @@ def test_joint_training_has_no_separate_line_term_phase(monkeypatch):
     line = result["line_term"]
     chosen = result["phases"][result["chosen"]]
     assert line["history"] == chosen["history"]
-    assert line["val_recall_top10"] == chosen["val_recall_top10"]
+    assert line["val_auprc_corrected"] == chosen["val_auprc_corrected"]
     every = np.arange(len(data.rows))
     pairs = embedding.pair_rows(data, JOINT_CONFIG)
     assert np.allclose(
@@ -584,7 +584,7 @@ def test_a_run_writes_one_table_for_each_other_line():
     assert set(result["controls"]) == set(controls)
     line = result["line_term"]
     assert set(line) == {
-        "val_recall_top10", "history", "scores", "other_line", "other_line_2"
+        "val_auprc_corrected", "history", "scores", "other_line", "other_line_2"
     }  # fmt: skip
     assert not np.allclose(line["other_line"], line["other_line_2"])
 
@@ -994,6 +994,12 @@ def test_the_queue_takes_its_shard_and_skips_a_finished_run(tmp_path: Path):
     jobs = embedding_queue.pending(paths, (1, 2), 1)
     assert [run_id for _, run_id, _ in jobs] == ["second_seed1", "fourth_seed1"]
     assert jobs[0][2] == tmp_path / "out" / "embedding" / "second_seed1"
+    # a tag is another run too: the finished third run does not hide it
+    jobs = embedding_queue.pending(paths, (0, 2), None, "auprc")
+    assert [run_id for _, run_id, _ in jobs] == [
+        "first_seed0_auprc",
+        "third_seed0_auprc",
+    ]
     (tmp_path / "wrong.yaml").write_text(json.dumps(base | {"kind": "other"}))
     with pytest.raises(ValueError, match="config"):
         embedding_queue.pending([*paths, tmp_path / "wrong.yaml"], (0, 1), None)

@@ -1,6 +1,8 @@
 """A queue of gene-knowledge, cell-set model runs (``src.experiments.sl.embedding``):
 one process for each listed GPU, each config under the run id ``<config stem>_seed<N>``
-(``--seed N`` replaces the config's seed: a training is the same again under one seed).
+(``--seed N`` replaces the config's seed: a training is the same again under one seed),
+or ``<config stem>_seed<N>_<TAG>`` with ``--tag TAG`` (runs under a new rule beside the
+old ones).
 A run with a ``metrics.json`` is skipped. ``--shard I/N`` keeps every N-th config, from
 the I-th: the same list with ``0/2`` in one container and ``1/2`` in the other gives
 both the same number of runs. Each run's log is
@@ -24,7 +26,7 @@ THREADS = "8"
 
 
 def pending(
-    configs: Sequence[Path], part: tuple[int, int], seed: int | None
+    configs: Sequence[Path], part: tuple[int, int], seed: int | None, tag: str = ""
 ) -> list[tuple[Path, str, Path]]:
     """The configs of this shard without a finished run: (config, run id, run
     directory). Every config is loaded first, so a wrong one stops the queue before a
@@ -34,6 +36,7 @@ def pending(
     for path in list(configs)[index::count]:
         config = load_config(path)
         run_id = f"{Path(path).stem}_seed{config['seed'] if seed is None else seed}"
+        run_id += f"_{tag}" if tag else ""
         run_dir = Path(config["output_root"]) / config["task"] / run_id
         if (run_dir / "metrics.json").is_file():
             print(f"skip {run_id}: done", flush=True)
@@ -87,8 +90,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--gpus", required=True, help="GPU ids, e.g. 0,1,2,3")
     parser.add_argument("--shard", type=shard, default=(0, 1))
     parser.add_argument("--seed", type=int, help="in place of each config's seed")
+    parser.add_argument("--tag", default="", help="added to each run id after the seed")
     args = parser.parse_args(argv)
-    jobs = pending(args.configs, args.shard, args.seed)
+    jobs = pending(args.configs, args.shard, args.seed, args.tag)
     failed = queue(jobs, args.gpus.split(","), args.seed)
     print(f"queue: {failed} runs failed", flush=True)
     return 1 if failed else 0

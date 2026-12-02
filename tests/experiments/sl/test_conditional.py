@@ -234,7 +234,7 @@ def test_the_head_learns_a_planted_term_and_is_chosen_on_validation():
     x_train[0, 2] = np.nan  # a row without every input is left out
     head, records = fit_head(train, x_train, val, x_val, [0.1, 10.0], 5)
     assert [r["penalty"] for r in records] == [0.1, 10.0]
-    assert max(r["val_recall_top10"] for r in records) > 0.5
+    assert max(r["val_auprc_corrected"] for r in records) > 0.3
     assert np.isnan(decision(head, x_train[:1]))[0]
 
 
