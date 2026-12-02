@@ -273,7 +273,20 @@ validation, report both, experiment code reports and people decide). The SL-spec
   $\mu_{\text{train}}$, SL-head training, hyperparameter and checkpoint selection,
   standardiser fitting, calibration and thresholding.
 - Validation contexts select only; they are never promoted into training.
-- (2026-12-01, by the user's decision; it replaces the rule of 2026-11-26) Selection reads one validation metric:
+- (2026-12-02, by the user's decision; it replaces the rule of 2026-12-01) Selection reads one validation metric:
+  the normalized AUPRC, (AUPRC − positive rate) / (1 − positive rate), mean over screens, studies, then lines. It
+  selects the epoch and the phase of stage two (`src.experiments.sl.embedding`: `SELECT`, `choose_phase`; a tie goes
+  to the earlier phase), the penalty of the earlier logistic-regression model (`src.experiments.sl.conditional`),
+  and, between the arms of a study, the arm: the simplest arm whose difference from the best arm has an interval
+  that holds zero, by the paired line bootstrap of the harness (`paired_differences`, which gives the normalized
+  AUPRC and the recall in the top 10%). Reason: the metric has no threshold and weighs the top of the list, and over
+  the 32 arms of the head study and the line-context study it moved from validation to test better than the recall
+  did (Spearman over arms, validation against test: 0.85 for the normalized AUPRC, 0.33 for the recall; the
+  validation normalized AUPRC against test recall: 0.50). The epoch records of a run hold every validation metric.
+  The published baselines keep the selection rule of their own papers. One seed for each config: the project is in
+  development. The runs under this rule have the run id `<config>_seed0_auprc` (harness config
+  `configs/sl/benchmark_auprc_selection.yaml`); the runs up to 2026-12-01 keep the rule below.
+- (2026-12-01, by the user's decision; it replaces the rule of 2026-11-26) Selection read one validation metric:
   recall in the top 10%. It selects the epoch and the phase of stage two (`src.experiments.sl.embedding.choose_phase`:
   the phase with the highest validation recall; a tie goes to the earlier phase). Between the arms of a study, the
   choice reads the paired line bootstrap of that recall on the validation lines (the harness's

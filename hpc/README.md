@@ -23,7 +23,7 @@ prints every command's arguments.
 | `sl-target-options` | four options for a less noisy SL target, by the repeat of the line-specific part (`sl.target_options`) | CPU, one process per study pair | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-conditional` | the modular SL backbone: round zero, the buffer-aware reader (`sl.conditional`) | CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-embedding` | the gene-knowledge, cell-set SL model: GeneEffect pretraining, then the pair head on gene-in-line embeddings, then the line term (`sl.embedding`) | one GPU | [SL benchmark baselines](#sl-benchmark-baselines) |
-| `sl-embedding-queue` | a queue of `sl-embedding` runs, one process for each listed GPU (a GPU listed twice runs two); run id `<config file name>_seed<N>` (`--seed N` replaces the config's seed); a finished run is skipped; `--shard I/N` splits one list between containers (`sl.embedding_queue`) | the listed GPUs | [SL benchmark baselines](#sl-benchmark-baselines) |
+| `sl-embedding-queue` | a queue of `sl-embedding` runs, one process for each listed GPU (a GPU listed twice runs two); run id `<config file name>_seed<N>` (`--seed N` replaces the config's seed; `--tag TAG` adds `_TAG`); a finished run is skipped; `--shard I/N` splits one list between containers (`sl.embedding_queue`) | the listed GPUs | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-slidr` | SLIdR, ported to Python, scores for `sl-baselines` (`sl.slidr`) | CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-pie-pass`, `sl-pie-editor` | the PIE editor of the SL backbone: PIE's profile changes, then the scores (`sl.pie_pass`, `sl.pie_editor`) | PIE on GPUs (`.venv-pie`); the editor on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-gene-in-line` | the gene-in-line caches of the SL model: Tx1-3B's gene embeddings, PIE's predicted changes, wide expression, spread over cells, paralog and complex buffers, DepMap mutations and copy number; and the line-input tables (`line_context_text`, `line_lineage`) (`sl.gene_in_line`) | Tx1-3B on GPUs; the others on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
@@ -622,6 +622,21 @@ The text of each line is built on the Mac without a key (`... -m src.data.builde
 Each run's log is `outputs/sl/embedding/logs/<run id>.log`. A training under one seed gives the same numbers again on
 this host (the default trained two times on 2026-12-01: every metric equal), so the spread between trainings is read
 from a second seed: `hpc/run.sh sl-embedding-queue --gpus 0 --seed 1 CONFIG`.
+
+**Every variant under the selection rule of 2026-12-02** (the validation normalized AUPRC, SL protocol §8): each
+`sl_embedding` config trained again as `<config>_seed0_auprc`, one half of the list in each container, then the
+earlier logistic-regression model, then one harness run for every variant and every published baseline. Put each
+launch in its own `ssh` command with all three streams of the whole command redirected, or the `ssh` does not
+return.
+
+```bash
+CONFIGS=$(grep -l "kind: sl_embedding" configs/sl/*.yaml | sort | tr "\n" " ")
+(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --shard 0/2 --tag auprc $CONFIGS) \
+  > outputs/launches/sl_embedding_auprc_shard0.log 2>&1 < /dev/null &      # port 30838; --shard 1/2 on port 30757
+OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 hpc/run.sh sl-conditional configs/sl/conditional_buffer.yaml \
+  --run-id conditional_buffer_seed0_auprc
+hpc/run.sh sl-baselines configs/sl/benchmark_auprc_selection.yaml --run-id benchmark_auprc_selection_seed0
+```
 
 The runs of 2026-11-26 chose the phase of stage two by the rule of that date (line specificity within one
 standard error of the best validation recall; since 2026-12-01 the phase has the highest validation recall, SL
