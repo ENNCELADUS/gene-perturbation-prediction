@@ -12,7 +12,7 @@ branch=${1:-main}
 git=/2023533015/.local/git-2.56.1/bin/git
 [[ -x $git ]] || git=git
 # fetch over HTTPS; a separate push address stays as it is
-"$git" remote set-url origin https://github.com/ENNCELADUS/generalizable-synthetic-lethality-prediction-across-unseen-contexts.git
+"$git" remote set-url origin https://github.com/ENNCELADUS/generalizable-sl-prediction.git
 try=0
 for address in 20.27.177.113 20.205.243.166 dns 20.200.245.247 140.82.112.3 dns \
     20.27.177.113 140.82.114.4 dns 20.205.243.166 20.200.245.247 dns; do
