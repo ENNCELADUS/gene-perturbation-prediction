@@ -63,7 +63,7 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 ### `eval/`
 
 - `accuracy`: GeneEffect scoring.
-- `metrics`: Per-unit correlations (NaN, never 0, where undefined), the paired line bootstrap of the selective Spearman, and the calibration slope.
+- `metrics`: Per-unit correlations (NaN, never 0, where undefined), the paired line bootstrap of the selective Spearman, the line bootstrap of a mean, and the calibration slope.
 
 ### `linear_model/`
 

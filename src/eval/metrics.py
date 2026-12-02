@@ -1,5 +1,5 @@
 """Per-unit correlations (NaN, never 0, where undefined), the paired line bootstrap of
-the selective Spearman, and the calibration slope."""
+the selective Spearman, the line bootstrap of a mean, and the calibration slope."""
 
 from __future__ import annotations
 
@@ -253,6 +253,17 @@ def paired_line_bootstrap(
         else (math.nan, math.nan)
     )
     return {"difference": observed, "interval": [float(low), float(high)]}
+
+
+def line_mean_interval(values: np.ndarray, *, repeats: int, seed: int) -> list[float]:
+    """The 95% interval of the mean of per-line ``values`` from resampling the lines
+    with replacement, with a generator made from ``seed`` in this call; NaN for no
+    line."""
+    if not len(values):
+        return [math.nan, math.nan]
+    rng = np.random.default_rng(seed)
+    draws = rng.integers(0, len(values), (repeats, len(values)))
+    return [float(q) for q in np.quantile(values[draws].mean(axis=1), [0.025, 0.975])]
 
 
 def calibration_slope(predicted: np.ndarray, measured: np.ndarray) -> float:

@@ -546,3 +546,24 @@ def test_the_bulk_only_lines_are_training_lines_when_the_config_says_so(tmp_path
     extra = with_bulk["training"] - without["training"]
     assert extra == without["rows_line_not_in_split"]
     assert with_bulk["held"] == without["held"]
+
+
+def test_a_comparisons_interval_does_not_depend_on_the_other_rows():
+    rng = np.random.default_rng(0)
+    lines = pd.DataFrame(
+        [
+            {"split": split, "model_id": f"{split}{i}", "scorer": scorer,
+             "auprc_corrected": rng.random(), "recall_top10": rng.random()}
+            for split in ("val", "test")
+            for i in range(8)
+            for scorer in ("a", "b", "control")
+        ]
+    )  # fmt: skip
+    groups = {"all": set(lines["model_id"])}
+    alone = benchmark_baselines.paired_differences(
+        lines, [("a", "control")], groups, reps=200, seed=0
+    )
+    beside = benchmark_baselines.paired_differences(
+        lines, [("b", "control"), ("a", "control")], groups, reps=200, seed=0
+    )
+    assert alone == [row for row in beside if row["scorer"] == "a"]

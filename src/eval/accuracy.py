@@ -20,6 +20,7 @@ from src.eval.metrics import (
     MIN_OBSERVATIONS,
     average_precision,
     calibration_slope,
+    line_mean_interval,
     paired_line_bootstrap,
     row_correlations,
 )
@@ -306,12 +307,11 @@ def line_spearman_gain(
     difference = better[both] - reference[both]
     if not both.any():
         return {"difference": None, "interval": [None, None], "lines": 0}
-    rng = np.random.default_rng(BOOTSTRAP_SEED)
-    draws = rng.integers(0, len(difference), (repeats, len(difference)))
-    resampled = difference[draws].mean(axis=1)
     return {
         "difference": float(difference.mean()),
-        "interval": [float(q) for q in np.quantile(resampled, [0.025, 0.975])],
+        "interval": line_mean_interval(
+            difference, repeats=repeats, seed=BOOTSTRAP_SEED
+        ),
         "lines": int(both.sum()),
     }
 
