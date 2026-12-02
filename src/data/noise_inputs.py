@@ -11,6 +11,8 @@ import numpy as np
 from scipy import sparse
 
 from src.data.basal import align_columns
+from src.data.expression import library_sizes, scale_to_total
+from src.data.ladder_cells import upper_symbols
 from src.data.prepared import select_context_cells
 
 
@@ -64,18 +66,14 @@ def program_scores(
     taken over all of them.
     """
     matrix = sparse.csr_matrix(counts)
-    library = np.asarray(matrix.sum(axis=1), dtype=np.float64).ravel()
+    library = library_sizes(matrix)
     upper = [str(gene).upper() for gene in genes]
-    aligned, listed = align_columns(
-        matrix, [str(s).strip().upper() for s in symbols], upper
-    )
+    aligned, listed = align_columns(matrix, upper_symbols(symbols), upper)
     weights, inside = program_weights(upper, members)
     shares = {"scoring_set": float(listed.mean())}
     for name, rows in zip(members, inside, strict=True):
         shares[name] = float(listed[rows].mean()) if rows.size else 0.0
-    scale = np.zeros_like(library)
-    scale[library > 0] = target_sum / library[library > 0]
-    logged = sparse.csr_matrix(sparse.diags(scale) @ aligned)
+    logged = scale_to_total(aligned, library, target_sum)
     logged.data = np.log1p(logged.data)
     background = np.asarray(logged.sum(axis=1)).ravel() / len(upper)
     scores = np.asarray(logged @ weights) - background[:, None]

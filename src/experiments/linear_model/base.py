@@ -4,7 +4,6 @@ and the reference row's predictions."""
 
 from __future__ import annotations
 
-import importlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,7 +12,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from src.linear_model.bridge import BridgeBase, BridgeInputs
+from src.linear_model.bridge import BridgeBase, BridgeInputs, affine_inputs
 from src.linear_model.folds import patient_folds
 from src.linear_model.linear_model import (
     LinearModelInputs,
@@ -238,11 +237,6 @@ def linear_model_inputs(base: RunBase, inputs: BridgeInputs) -> LinearModelInput
     )
 
 
-def build(base: RunBase, kind: str, setting: Mapping[str, Any]) -> BridgeInputs:
-    module = importlib.import_module(f"src.linear_model.remedies.{kind}")
-    return module.build(base.bridge, setting)
-
-
 class Fitter:
     """Fits the linear model of a list of stages on the labelled training lines and
     scores its total prediction of every query."""
@@ -303,7 +297,7 @@ def reference_predictions(base: RunBase) -> dict[str, pd.DataFrame]:
     ``test`` predictions."""
     reference = base.config["reference"]
     experiment = base.config["experiments"][reference["experiment"]]
-    fit = Fitter(base, build(base, experiment["kind"], experiment["settings"][0]))
+    fit = Fitter(base, affine_inputs(base.bridge, experiment["settings"][0]))
     predictions, _ = fit(
         stages(
             base.config,

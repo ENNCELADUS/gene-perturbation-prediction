@@ -35,6 +35,10 @@ def test_linear_model_config_is_strict():
     del missing["linear_model"]["selected_genes"]
     with pytest.raises(ValueError, match="missing"):
         validate_linear_model_config(missing)
+    other_bridge = copy.deepcopy(CONFIG)
+    other_bridge["experiments"]["affine"]["kind"] = "quantile"
+    with pytest.raises(ValueError, match="only bridge is affine"):
+        validate_linear_model_config(other_bridge)
     unordered = copy.deepcopy(CONFIG)
     unordered["block_sets"]["selected"] = ["data_selected", "expression_components"]
     with pytest.raises(ValueError, match="expression_components first"):

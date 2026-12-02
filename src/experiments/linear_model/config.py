@@ -42,6 +42,11 @@ def validate_linear_model_config(config: Mapping[str, Any]) -> dict[str, Any]:
             )
     for name, experiment in config["experiments"].items():
         require_keys(experiment, set(_EXPERIMENT_KEYS.split()), f"experiments.{name}")
+        if experiment["kind"] != "affine":
+            raise ValueError(
+                f"experiments.{name}: kind {experiment['kind']!r}; the only bridge "
+                "is affine"
+            )
         unknown = set(experiment["block_sets"]) - set(config["block_sets"])
         if unknown:
             raise ValueError(

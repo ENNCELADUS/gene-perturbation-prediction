@@ -44,7 +44,6 @@ from src.experiments.config import read_yaml, require_keys
 from src.experiments.linear_model.base import (
     RunBase,
     base_on,
-    build,
     linear_model_inputs,
     stages,
 )
@@ -57,7 +56,7 @@ from src.experiments.sl.benchmark_baselines import (
     read_gene_effect,
     sl_metrics,
 )
-from src.linear_model.bridge import Bridge, fit_bridge
+from src.linear_model.bridge import Bridge, affine_inputs, fit_bridge
 from src.linear_model.folds import training_side_folds
 from src.linear_model.linear_model import (
     LOW_PERCENTILE,
@@ -383,11 +382,7 @@ def readers_and_rows(
     config = base.config
     reference = config["reference"]
     experiment = config["experiments"][reference["experiment"]]
-    if experiment["kind"] != "affine":
-        raise ValueError(
-            f"the backbone reads the affine bridge, not {experiment['kind']}"
-        )
-    inputs = build(base, "affine", experiment["settings"][0])
+    inputs = affine_inputs(base.bridge, experiment["settings"][0])
     linear_model = linear_model_inputs(base, inputs)
     spec = LinearModelSpec(
         tuple(

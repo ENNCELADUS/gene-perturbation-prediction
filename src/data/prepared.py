@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +16,7 @@ import pandas as pd
 
 from src.data.basal import align_columns
 from src.data.expression import library_sizes, log_normalize
+from src.data.io import write_npz
 from src.data.q_sc import QScFeatures, compute_q_sc
 
 PREPARED_METADATA_FILENAME: Final[str] = "prepared_inputs.json"
@@ -88,17 +88,13 @@ def prepare_line(
 
 def write_prepared_line(path: Path, line: PreparedLine) -> None:
     """Atomically write one line's ``.npz``."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.tmp")
-    with temporary.open("wb") as handle:
-        np.savez(
-            handle,
-            controls_tx1=line.controls_tx1,
-            basal_hvg=line.basal_hvg,
-            q_sc_values=line.q_sc.values,
-            q_sc_available=line.q_sc.available,
-        )
-    os.replace(temporary, path)
+    write_npz(
+        path,
+        controls_tx1=line.controls_tx1,
+        basal_hvg=line.basal_hvg,
+        q_sc_values=line.q_sc.values,
+        q_sc_available=line.q_sc.available,
+    )
 
 
 def read_prepared_line(path: Path, genes: tuple[str, ...]) -> PreparedLine:

@@ -14,7 +14,12 @@ import numpy as np
 from scipy import sparse
 
 from src.data.basal import align_columns
-from src.data.expression import library_sizes
+from src.data.expression import (
+    library_sizes,
+    log_moments,
+    log_normalize,
+    scale_to_total,
+)
 
 #: PIE's per-cell target sum (CP10K).
 PIE_TARGET_SUM = 1e4
@@ -34,13 +39,6 @@ def upper_symbols(symbols: Sequence[str]) -> list[str]:
     return [str(symbol).strip().upper() for symbol in symbols]
 
 
-def scale_to_total(counts: sparse.csr_matrix, library: np.ndarray, target_sum: float):
-    """``x * target_sum / L`` per cell; cells without UMI stay zero."""
-    scale = np.zeros_like(library)
-    scale[library > 0] = target_sum / library[library > 0]
-    return sparse.csr_matrix(sparse.diags(scale) @ counts)
-
-
 @dataclass(frozen=True)
 class GeneSummaries:
     """Per gene of a list: PIE's input, pseudo-bulk and spread; NaN where the
@@ -53,16 +51,6 @@ class GeneSummaries:
     detected_expected: np.ndarray
     sd_expected: np.ndarray
     listed: np.ndarray
-
-
-def _log_moments(scaled: sparse.csr_matrix) -> tuple[np.ndarray, np.ndarray]:
-    """Mean and SD over cells of ``log1p`` of a scaled matrix."""
-    logged = scaled.copy()
-    logged.data = np.log1p(logged.data)
-    n_cells = logged.shape[0]
-    mean = np.asarray(logged.sum(axis=0)).ravel() / n_cells
-    square = np.asarray(logged.multiply(logged).sum(axis=0)).ravel() / n_cells
-    return mean, np.sqrt(np.maximum(square - mean**2, 0.0))
 
 
 def gene_summaries(
@@ -84,7 +72,8 @@ def gene_summaries(
     n_cells = aligned.shape[0]
     scaled = scale_to_total(aligned, library, PIE_TARGET_SUM)
     rate = np.asarray(scaled.sum(axis=0)).ravel() / n_cells
-    pie_input, sd = _log_moments(scaled)
+    pie_input, variance = log_moments(scaled)
+    sd = np.sqrt(variance)
     detected = np.diff(aligned.tocsc().indptr) / n_cells
     depth = library / PIE_TARGET_SUM
     detected_expected = np.empty(len(genes))
@@ -94,9 +83,8 @@ def gene_summaries(
         expected = np.outer(depth, rate[start:stop])
         detected_expected[start:stop] = 1.0 - np.exp(-expected).mean(axis=0)
         replicate = sparse.csr_matrix(rng.poisson(expected), dtype=np.float64)
-        _, sd_expected[start:stop] = _log_moments(
-            scale_to_total(replicate, library, PIE_TARGET_SUM)
-        )
+        _, variance = log_moments(scale_to_total(replicate, library, PIE_TARGET_SUM))
+        sd_expected[start:stop] = np.sqrt(variance)
     values = [
         pie_input,
         np.log1p(rate),
@@ -181,8 +169,8 @@ def hvg_cells(
     aligned, listed = align_columns(
         matrix, upper_symbols(symbols), upper_symbols(hvg_order)
     )
+    cells = log_normalize(aligned, library, target_sum)
     scaled = scale_to_total(aligned, library, target_sum)
-    cells = np.log1p(scaled.toarray()).astype(np.float32)
     mean_cell = np.log1p(np.asarray(scaled.mean(axis=0)).ravel()).astype(np.float32)
     return HvgCells(
         cells=cells,
