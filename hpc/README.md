@@ -370,8 +370,6 @@ hpc/run.sh sl-stage-two configs/sl/stage_two.yaml --run-id stage_two_seed0
 
 Stage one and stage two are separate (decision 2026-11-04). The stage-one benchmark keeps the final split. Since
 2026-11-12, stage two reads the SL backbone's GeneEffect table, fitted without the SL held-out lines (below).
-`linear-model-production` (one fit on every labelled line) is kept for reference only: it reads the GeneEffect of
-most SL held-out lines.
 
 `sl-conditional` (`src.experiments.sl.conditional`, SL protocol §11 and §12) is the modular SL backbone. It fits
 the reader of its linear model config on the SL split's training side (training lines out of fold) and writes

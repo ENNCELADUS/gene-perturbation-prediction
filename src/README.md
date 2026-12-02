@@ -146,7 +146,6 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `noise_report`: The noise diagnosis's ``results.md``.
 - `noise_sections`: The noise diagnosis's sections (protocol §14).
 - `linear_model_export`: Export of a linear model config's reference row for the single-cell correction.
-- `production`: Stage one's production fit: the reference row fitted once on every labelled line, one GeneEffect table for every single-cell line, which stage two reads.
 - `single_cell_stack`: Single-cell statistics stacked on a linear model run's export (protocol §13).
 
 ### `experiments/stage_one/` (`python -m` runs `run`)

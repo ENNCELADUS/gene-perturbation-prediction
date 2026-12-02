@@ -411,7 +411,8 @@ test lines). The backbone has four slots. A later round changes one slot only, s
 - **Reader.** The default linear expression model, fitted on the training side of the SL split. No SL validation or
   test line's GeneEffect enters the fit, and the run stops if one does. The labelled single-cell training lines are
   read out of fold (bridge and model fitted without their fold); every other line is read by the full fit. This
-  fit replaces the production fit for stage two, which read the GeneEffect of most SL held-out lines.
+  fit replaces the production fit for stage two, which read the GeneEffect of most SL held-out lines. The code of
+  the production fit is removed (`git show c15f2c9:src/experiments/linear_model/production.py`).
 - **Conditional score** of a pair (A, B) in line c, in residual-SD units:
   `s(c, A, B) = −[ŷ(c with A lost, B) − ŷ(c, B)] − [ŷ(c with B lost, A) − ŷ(c, A)]`. An anchor list reads the first
   term only. The round-zero reader is affine in expression, so each term is A's fall in the line times the reader's
