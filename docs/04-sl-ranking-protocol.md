@@ -1249,5 +1249,38 @@ two test sets is the result, the 16 test lines decide.
   cells; does the dropout make it read them); `basal_mean_token_dropout` minus `head_linear` (is it a better model);
   on the 44 lines, the cells minus `t_0`, both minus `t_0`, the cells minus both. In the harness report the three
   44-line arms have no training column: the harness reads the 80 training lines.
+- **Result** (seed 0, H20 port 30757, code `a48b41e`, harness run `benchmark_basal_input_seed0`; record
+  `results/sl_basal_input_seed0/summary.html`). Validation (17 lines): the four metrics and their mean; test (16
+  lines): the normalized AUPRC and the mean of the four. Mean over lines, all pairs; higher is better.
+
+  | Run | Normalized AUPRC | AUROC | Recall @ top 10% | NDCG @ top 10% | Mean of the four | Test normalized AUPRC | Test mean of the four |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | `head_linear` | 0.298 | 0.808 | 0.538 | 0.486 | 0.533 | 0.335 | 0.543 |
+  | `head_linear`, scored without the cells | 0.300 | 0.809 | 0.535 | 0.486 | 0.532 | 0.340 | 0.543 |
+  | `basal_mean_token_dropout` | 0.289 | 0.811 | 0.544 | 0.482 | 0.532 | 0.306 | 0.524 |
+  | `basal_mean_token_dropout`, scored without the cells | 0.290 | 0.814 | 0.553 | 0.485 | 0.535 | 0.312 | 0.528 |
+  | `basal_sc_lines_mean_token` | 0.288 | 0.801 | 0.516 | 0.473 | 0.519 | 0.305 | 0.512 |
+  | `basal_sc_lines_both` | 0.288 | 0.800 | 0.535 | 0.485 | 0.527 | 0.313 | 0.520 |
+  | `basal_sc_lines_both`, scored without the cells | 0.288 | 0.803 | 0.530 | 0.479 | 0.525 | 0.311 | 0.522 |
+  | `basal_sc_lines_cells` | 0.266 | 0.797 | 0.508 | 0.460 | 0.508 | 0.293 | 0.514 |
+
+  Paired differences in the mean of the four, validation then test, with a 95% interval over lines:
+  `head_linear` minus its `no_cells` control +0.000 [−0.007, +0.007] and −0.000 [−0.009, +0.010];
+  `basal_mean_token_dropout` minus its control −0.004 [−0.018, +0.009] and −0.005 [−0.017, +0.007];
+  `basal_sc_lines_both` minus its control +0.002 [−0.003, +0.007] and −0.002 [−0.009, +0.005];
+  `basal_mean_token_dropout` minus `head_linear` −0.001 [−0.019, +0.016] and −0.019 [−0.044, +0.007]
+  (test normalized AUPRC −0.029 [−0.054, −0.005]);
+  on the 44 lines, the cells minus `t_0` −0.012 [−0.035, +0.014] and +0.001 [−0.016, +0.018],
+  both minus `t_0` +0.008 [−0.009, +0.027] and +0.008 [−0.003, +0.018],
+  the cells minus both −0.019 [−0.039, +0.002] and −0.006 [−0.026, +0.013].
+- **Reading.** (1) The trained default does not use its basal cells for the SL ranking: without the cells its four
+  metrics are the same. (2) `t_0` does not mask the cells: with the dropout the scores of the model change more when
+  the cells are removed (row correlation of the score with its `no_cells` control: 0.91, against 0.98 for the
+  default), but the ranking does not improve, and the arm is not above the default. (3) Through this reader the
+  cells carry about what `t_0` carries and no more: on the 44 lines the cells alone are not above `t_0` alone. (4)
+  No arm replaces the default, so there is no run at seeds 1 and 2; the default is the base of the next gate. The
+  next question on this route is the reader of the cells (how a gene vector and the basal tokens are fused), not
+  the input. The rerun of the default gives the scores of `head_linear_seed0_auprc` (0.298 validation / 0.335 test
+  normalized AUPRC): the new key at 0 does not change the training.
 - **Not in this gate.** Tx1-3B on the bulk RNA of a bulk-only line: the bulk cache is log1p TPM and Tx1 reads raw
   UMI counts, so it needs a count file and a Tx1 pass; a second dropout rate.
