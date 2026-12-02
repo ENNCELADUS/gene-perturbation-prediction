@@ -21,8 +21,8 @@ Stage one predicts DepMap GeneEffect for held-out cell lines; stage two ranks SL
 ## Quick start
 
 ```bash
-git clone git@github.com:ENNCELADUS/gene-perturbation-prediction.git
-cd gene-perturbation-prediction
+git clone git@github.com:ENNCELADUS/context-specific-synthetic-lethality.git
+cd context-specific-synthetic-lethality
 uv sync                                                   # Python 3.11–3.12, project-local .venv
 uv run python -m pytest tests -q > pytest.txt 2>&1        # synthetic fixtures, no external data
 .venv/bin/ruff check .

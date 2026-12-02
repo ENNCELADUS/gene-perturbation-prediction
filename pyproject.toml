@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "vcc"
 version = "0.1.0"
-description = "Reverse Perturbation Prediction for CRISPR Perturb-seq"
+description = "Context-specific synthetic-lethality prediction in held-out cancer cell lines"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 dependencies = [
