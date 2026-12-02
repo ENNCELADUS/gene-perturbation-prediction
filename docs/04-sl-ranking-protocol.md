@@ -1150,12 +1150,19 @@ two test sets is the result, the 16 test lines decide.
   `benchmark_auprc_selection_seed0`, H20 ports 30757 and 30838, code `632fabd` to `5d6650d`; record
   `results/sl_auprc_selection_seed0/`. The harness gives the four metrics of §20 (NDCG in the top 10% in place of
   the recall at 10% false positives) and the paired line bootstrap for the normalized AUPRC and the recall.
+  The harness was run again on 2026-12-02 after the code cleanup (run `benchmark_auprc_selection_seed0_cleanup`,
+  code `b4d6ac8`, record `results/sl_auprc_selection_seed0_cleanup/`). Every mean of our models is equal. The
+  bootstrap now makes its own generator for each comparison, so an interval of this section can differ in the
+  third decimal (the two sentences on the default model below have the new intervals). Kebabci, De Kegel, KG4SL,
+  MiT4SL and Cilantro-SL were run again with one fill rule (a row without a score gets the median of the covered
+  held-out rows; KG4SL and Cilantro-SL gave it 0.5 before): a test metric moves by at most 0.011 (MiT4SL recall on
+  the 5 lines, 0.150 to 0.161).
 - **The default model** (linear pair head, Tx1-3B basal cell tokens, 80 training lines). Normalized AUPRC 0.298
   validation / 0.335 on the 16 test lines / 0.324 on the 5 test lines without measured GeneEffect; AUROC 0.797 and
   0.786 on the two test sets; recall in the top 10% 0.538 / 0.538 / 0.492; NDCG in the top 10% 0.500 and 0.465.
   Under the rule of 2026-12-01 the test recall was 0.531 and 0.478. Minus PromptCASL on the 16 test lines:
-  normalized AUPRC +0.097 [+0.046, +0.151], recall +0.091 [+0.038, +0.144]; minus Kebabci on predicted GeneEffect
-  (the published baseline with the highest normalized AUPRC, 0.240): +0.095 [+0.057, +0.137].
+  normalized AUPRC +0.097 [+0.044, +0.149], recall +0.091 [+0.035, +0.146]; minus Kebabci on predicted GeneEffect
+  (the published baseline with the highest normalized AUPRC, 0.240): +0.095 [+0.056, +0.132].
 - **Head study.** Validation normalized AUPRC of the eleven arms: 0.289 to 0.311. The highest is the linear head
   with the own expression of each gene (0.311); minus the linear head (0.298) it is +0.013 [+0.002, +0.025] on
   validation and −0.009 [−0.025, +0.002] on test (recall +0.016 [+0.002, +0.029] and −0.004 [−0.030, +0.023]). By
