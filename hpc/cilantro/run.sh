@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-# Phase 1 of the Cilantro-SL reproduction: the released code end to end for one run.
+# The Cilantro-SL baseline on the multi-study SL benchmark: the released code up to the deletion embeddings, then
+# benchmark.py, for one run.
 #
-#   hpc/cilantro/run.sh RUN_ID --dictionary gc95M|gc30M [--gpus 0,1,2,3] [--procs-per-gpu 2]
-#   hpc/cilantro/run.sh RUN_ID --dictionary gc95M --gene-subset 200 --epochs 2      # smoke run only
-#   hpc/cilantro/run.sh RUN_ID --dictionary gc95M --benchmark   # the multi-study SL benchmark (benchmark.py)
+#   hpc/cilantro/run.sh RUN_ID --dictionary gc95M|gc30M --benchmark [--gpus 0,1,2,3] [--procs-per-gpu 2] [--epochs N]
+#   hpc/cilantro/run.sh RUN_ID --dictionary gc95M --benchmark --gene-subset 200 --epochs 2      # smoke run only
 #
 # Steps (released notebook in brackets): prepare_inputs, tokenize [1], original_embeddings, perturb [2, one shard
-# per process, --procs-per-gpu per GPU], generate [2], sample_negatives [3], setup_input [4], pretrain [5], then
-# classify [6]: the five folds of pair-holdout (cv1) and gene-holdout (cv3), ten processes spread over the GPUs, then
-# each regime's merge and conformal prediction, then report.py. A step is skipped once its done marker
-# exists, so rerunning with the same RUN_ID resumes; the run's settings are fixed in run.json at first launch.
+# per process, --procs-per-gpu per GPU], then benchmark. A step is skipped once its done marker exists, so rerunning
+# with the same RUN_ID resumes; the run's settings are fixed in run.json at first launch.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -28,6 +26,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ $dictionary == gc95M || $dictionary == gc30M ]] || { echo "--dictionary gc95M|gc30M is required" >&2; exit 2; }
+[[ $benchmark == true ]] || { echo "--benchmark is required" >&2; exit 2; }
 
 run_dir=outputs/cilantro_reproduction/$run_id
 py=.venv-cilantro/bin/python
@@ -35,9 +34,7 @@ export PYTHONHASHSEED=0 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 T
 trap 'kill 0' INT TERM
 mkdir -p "$run_dir/logs"
 
-config="{\"dictionary\": \"$dictionary\", \"gene_subset\": $subset, \"epochs\": $epochs}"
-# the key exists only in benchmark runs, so earlier runs' run.json still match
-[[ $benchmark == true ]] && config="${config%\}}, \"benchmark\": true}"
+config="{\"dictionary\": \"$dictionary\", \"gene_subset\": $subset, \"epochs\": $epochs, \"benchmark\": true}"
 if [[ -f $run_dir/run.json ]]; then
   [[ $(cat "$run_dir/run.json") == "$config" ]] || { echo "run.json is $(cat "$run_dir/run.json"), not $config" >&2; exit 1; }
 else
@@ -84,46 +81,6 @@ t = {'shards': n, 'genes': sum(x['genes'] for x in r), 'genes_written': sum(x['g
   echo "$(date -u +%FT%TZ) done  perturb"
 fi
 
-if [[ $benchmark == true ]]; then
-  step benchmark benchmark/done.json env CUDA_VISIBLE_DEVICES="$first_gpu" "$py" hpc/cilantro/benchmark.py \
-    --run-dir "$run_dir" --epochs "$epochs"
-  echo "$(date -u +%FT%TZ) complete $run_dir"
-  exit 0
-fi
-
-step generate generated_df/sub_embs/done.json "$py" hpc/cilantro/generate_inputs.py --run-dir "$run_dir"
-step sample_negatives pairs/done.json "$py" hpc/cilantro/sample_negatives.py --run-dir "$run_dir"
-step setup_input generated_df/gene2vec/done.json "$py" hpc/cilantro/setup_input.py --run-dir "$run_dir"
-step pretrain metrics/pretrain/done.json \
-  env CUDA_VISIBLE_DEVICES="$first_gpu" "$py" hpc/cilantro/pretrain.py --run-dir "$run_dir" --epochs "$epochs"
-
-wait_all() {  # pids...; fails if any failed
-  local failed=0
-  for pid in "$@"; do wait "$pid" || failed=1; done
-  [[ $failed == 0 ]]
-}
-
-# Each fold is its own process; classify.py replays the RNG draws of the folds before it, so the folds are the
-# sequential run's.
-pids=() job=0
-for cv in 1 3; do
-  for fold in 0 1 2 3 4; do
-    gpu=${gpu_list[$((job % ${#gpu_list[@]}))]}
-    step "classify_cv${cv}_fold$fold" "metrics/cv$cv/fold$fold/done.json" env CUDA_VISIBLE_DEVICES="$gpu" "$py" \
-      hpc/cilantro/classify.py --run-dir "$run_dir" --cv "$cv" --fold "$fold" --epochs "$epochs" &
-    pids+=($!)
-    job=$((job + 1))
-  done
-done
-wait_all "${pids[@]}" || exit 1
-pids=()
-for cv in 1 3; do
-  gpu=${gpu_list[$(( (cv / 2) % ${#gpu_list[@]} ))]}
-  step "classify_cv$cv" "metrics/cv$cv/done.json" env CUDA_VISIBLE_DEVICES="$gpu" "$py" hpc/cilantro/classify.py \
-    --run-dir "$run_dir" --cv "$cv" --merge --epochs "$epochs" &
-  pids+=($!)
-done
-wait_all "${pids[@]}" || exit 1
-"$py" hpc/cilantro/report.py --run-dir "$run_dir" > "$run_dir/logs/report.log" 2>&1 \
-  || { echo "failed report: $run_dir/logs/report.log" >&2; exit 1; }
+step benchmark benchmark/done.json env CUDA_VISIBLE_DEVICES="$first_gpu" "$py" hpc/cilantro/benchmark.py \
+  --run-dir "$run_dir" --epochs "$epochs"
 echo "$(date -u +%FT%TZ) complete $run_dir"

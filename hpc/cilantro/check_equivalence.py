@@ -19,8 +19,8 @@ compares per fold the trained weights, predictions, probabilities, released metr
 and the RNG state after scoring (which seeds the next fold), and the conformal outputs
 (calibration scores, p-values) of fold 0's saved model; and that
 ``fast_pair_classifier.skip_fold`` leaves every RNG (python, numpy, torch, CUDA) where
-a trained and scored fold 0 leaves it, which is what lets ``classify.py`` run each fold
-in its own process.
+a trained and scored fold 0 leaves it, which is what lets each fold run in its own
+process.
 
 Stage one: the same for ``via_film`` against ``fast_via_film``: weights, the in-sample
 test predictions and targets, and the penultimate-layer table written to HDF5.

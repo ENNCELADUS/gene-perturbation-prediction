@@ -182,22 +182,23 @@ then on the H20 `git -C third_party/<name> checkout pinned` and `hpc/cilantro/se
 the commits, applies `official.patch` and `geneformer.patch`, builds the environment and fetches Geneformer from
 ModelScope's copy, checked against the Hugging Face hashes. The four small official data files sit in `data/cilantro/official/`.
 
-`hpc/cilantro/run.sh RUN_ID --dictionary gc95M|gc30M [--gpus 0,1,2,3] [--procs-per-gpu 2]` runs
-every released step for one run under `outputs/cilantro_reproduction/RUN_ID/`. The deletion step
-runs one shard per process, `--procs-per-gpu` per GPU. The classifier runs each of the five folds of
-both split regimes as its own process (`classify.py --fold K`, ten processes spread over the GPUs),
-each replaying the earlier folds' RNG draws so it trains exactly the sequential run's fold; then
-`classify.py --merge` per regime writes the metrics pickle and runs conformal prediction on fold 0.
-A step is skipped once its `done.json`
-exists, so rerunning the same RUN_ID resumes; `run.json` fixes the run's settings at first launch.
-Logs are in `logs/<step>.log`. `--gene-subset N --epochs E` makes a smoke run (the N genes with
-the most SynLethDB pairs, E epochs), only to check the chain.
+`hpc/cilantro/run.sh RUN_ID --dictionary gc95M|gc30M --benchmark [--gpus 0,1,2,3] [--procs-per-gpu 2]` runs
+the released steps up to the deletion embeddings, then `benchmark.py` (below), for one run under
+`outputs/cilantro_reproduction/RUN_ID/`. The deletion step runs one shard per process, `--procs-per-gpu` per GPU.
+A step is skipped once its `done.json` exists, so rerunning the same RUN_ID resumes; `run.json` fixes the run's
+settings at first launch. Logs are in `logs/<step>.log`.
+
+The reproduction of the original paper also ran the released input, negative-sampling, stage-one and classifier
+steps (each fold of the pair-holdout and gene-holdout splits as its own process, then a merge and conformal
+prediction on fold 0) and a report. That code is removed; its outputs on the H20 stay. Read it with
+`git show c15f2c9:<path>`: `hpc/cilantro/run.sh` (the mode without `--benchmark`), `generate_inputs.py`,
+`sample_negatives.py`, `setup_input.py`, `pretrain.py`, `classify.py` and `report.py` under `hpc/cilantro/`.
 
 The deletion, stage one and classifier steps run the harness's fast paths by default
 (`hpc/cilantro/fast_perturb.py`, `fast_classifier.py`, `fast_core.py`): the released computation
 with its per-gene process pools, repeated model loads, discarded forward passes and per-item data
-loaders removed, byte-identical outputs (design §4.4). Each step script takes `--released` to run the
-released code instead. `hpc/cilantro/check_equivalence.py --reference <finished run> --out <dir>`
+loaders removed, byte-identical outputs (design §4.4). `perturb.py` takes `--released` to run the
+released code instead. `hpc/cilantro/check_equivalence.py --reference <finished reproduction run> --out <dir>`
 recomputes a few genes and one fold of stage one and the classifier both ways and compares them
 (`equivalence.json`); run it after any change to the fast paths (2026-10-09, smoke run: five genes
 byte-identical, two classifier folds and stage one equal in weights, losses, predictions,
