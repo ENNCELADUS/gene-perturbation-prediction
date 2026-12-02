@@ -3,7 +3,7 @@
 Updated 2026-10-23. This is the **separate SL-pair protocol** under
 [the research blueprint](01-blueprint.md); its rules are in §8. It builds on the backbone defined by the
 [GeneEffect protocol](03-geneeffect-protocol.md) (§4). The first stage-two run, on the screen benchmark with the
-stage-one backbone, is §10; §2–§6 and §9 describe the earlier, unbuilt design.
+stage-one backbone, is §10; §2–§6 and §9 keep only a short note on the earlier, unbuilt design.
 
 **Superseded in part (2026-10-09, benchmark 2026-10-11).** The [research blueprint](01-blueprint.md#3-task-formulation) now fixes
 the SL task differently, and this protocol is rewritten to match before stage two is implemented:
@@ -53,7 +53,7 @@ the SL task differently, and this protocol is rewritten to match before stage tw
   screen's lines are scored separately from the rest. MiT4SL's A549 labels are a secondary external test beside its
   published A549 AUROC (0.673).
 
-The nine-context split and the separate eligibility rules below (§2, §4, §5) predate those decisions.
+The nine-context split and the separate eligibility rules of the earlier design (§2, §4, §5) predate those decisions.
 
 ## 1. Objective and prediction unit
 
@@ -69,181 +69,39 @@ predictor. Neither outcome estimates a double-knockout interaction phenotype.
 
 ## 2. Benchmark and outstanding prerequisites
 
-The [tracked split](../configs/benchmarks/context_screen_v2_split.json) and
-[basal registry](../configs/benchmarks/context_screen_v2_basal_registry.json)
-are the authorities. The retired data card (`docs/data/sl-context-screen.md` at 2171e54) documents source
-filters, label inference and artifact provenance. The benchmark is this project's own
-proposal, built from screen-level pair labels in named cell lines; the Feng 2024 SL
-benchmark is not used.
-
-| Split | Context | ModelID | Positive | Negative |
-| --- | --- | --- | ---: | ---: |
-| train | K562 | ACH-000551 | 1,669 | 10,270 |
-| train | Jurkat | ACH-000995 | 95 | 9,124 |
-| train | OVCAR8 | ACH-000696 | 89 | 643 |
-| train | HAP1 | ACH-002475 | 56,993 | 20 |
-| train | HT29 | ACH-000552 | 235 | 7,322 |
-| validation | A549 | ACH-000681 | 392 | 1,581 |
-| test | 22RV1 | ACH-000956 | 38 | 580 |
-| test | PC9 | ACH-000779 | 134 | 2,364 |
-| test | HeLa | ACH-001086 | 170 | 2,364 |
-
-The published table contains 94,083 rows across nine contexts. Its split removed
-128 source-row groups crossing sides (359 rows); no retained source row or
-canonical pair crosses sides. `source_row_id` only identifies one raw aggregate
-record, not a study, so this does not prove study independence.
-
-Before a first SL run, resolve and document the existing prerequisites:
-
-- Complete per-context filter attribution for evidence-count mismatch and
-  non-atomic context rejection; current failure counts overlap and are not additive.
-- Verify model-ready basal inputs for each included context. The card records
-  HAP1/22RV1 as source-registered only; registration alone does not prove usable caches.
-- Fix the candidate-pair universe and report batch/source confounding and class
-  counts. A549 validation is degenerate: all positives contain TRA2A and no
-  negative does. HAP1 has only 20 negatives; 22RV1 has only 38 positives.
-- Record PC9/HeLa as one aggregate-label cluster, while retaining separate scores.
-  Their labels are SL-only: neither ModelID has GeneEffect in the pinned release.
-- Freeze backbone/head selection, inner context groups, hyperparameters, random
-  seeds and the minimum context-effect margin before accessing SL test labels.
-
-These are unresolved experimental choices and data checks, not completed steps.
-Do not silently change membership or remove difficult contexts. Because no model
-has run, a registry expansion may replace the nine-context split in place; after
-the first model run, any membership change requires a new benchmark version with
-its own documented comparison surface. RPE1 stays excluded for exact-model basal
-mismatch.
+This section described the earlier nine-context screen benchmark (the context-screen split and its basal registry), its class counts and the checks to do before a first run. Superseded by the 2026-10-09 [research blueprint](01-blueprint.md) and §10–§24; read the old text with `git show c15f2c9:docs/04-sl-ranking-protocol.md`.
 
 ## 3. Inputs and supervision
 
+This section described the inputs of the earlier design. Superseded by the 2026-10-09 [research blueprint](01-blueprint.md) and §10–§24; read the old text with `git show c15f2c9:docs/04-sl-ranking-protocol.md`.
+
 ### 3.1 Basal cells
 
-Use the exact registered model's basal cells: raw UMI or documented count inputs,
-not an informal-name match or substituted bulk profile. Tx1 reads the counts; every
-other expression quantity uses the log expression space of the
-[GeneEffect protocol §3.4](03-geneeffect-protocol.md#34-expression-space). Fit transforms on eligible
-training contexts and restore them for evaluation. Frozen Tx1 caches retain their
-recorded pretraining and preprocessing provenance.
+The basal cells of the exact registered model, as raw UMI counts for Tx1 and in the log expression space of the GeneEffect protocol for all else.
 
 ### 3.2 Response anchors
 
-The four response anchors are those of the
-[GeneEffect protocol §3.2](03-geneeffect-protocol.md#32-response-anchors): K562, HCT116,
-Jurkat and HepG2, with genetic-perturbation responses and non-targeting controls.
-Inner-fold exclusion also removes an excluded context's response supervision.
+The four response anchors of the GeneEffect protocol (K562, HCT116, Jurkat, HepG2).
 
 ### 3.3 Dependency labels
 
-Use the pinned DepMap 26Q1 GeneEffect release. Fit gene means, variable-gene
-membership and normalization on the eligible training cohort of each fit only (§4).
+DepMap 26Q1 GeneEffect, with gene means and normalization fit on the training lines of each fit only.
 
 ### 3.4 Pair labels
 
-The sole pair-label input is `data/SL_Benchmark_Formal/sl_integrated_pairs.csv`,
-processed into `data/SL_Benchmark_Formal/derived/context_screen_v2/` according to
-the data card. Preserve natural class counts, canonical pairs, `source_row_id`,
-`screen_cluster`, `split` and `label_confidence=silver_inferred`.
-Screened non-hits are not universal non-SL labels. Do not import GeneEffect,
-co-dependency, Feng or measured-GI labels as additional SL ground truth.
+The pair labels of the context-screen table: inferred screen hits and screened non-hits in a named line.
 
 ## 4. Backbone requirements
 
-The backbone is the joint GeneEffect model: architecture, training loop and checkpoint
-selection are fixed by the [GeneEffect protocol](03-geneeffect-protocol.md) §3.4–§5 and
-its [current design](specs/2026-10-02-expression-space-and-all-pipeline-design.md). This protocol
-adds requirements that the GeneEffect run does not meet.
-
-The SL experiment must specify its own eligible dependency cohort and validation
-surface before fitting (§8); it must not import the 226-line split by convenience. Record, for every inner model,
-response loss and both component terms alongside dependency error and correlation;
-improving one task is not evidence of improving the other.
-
-The completed seed-0 `best.pt` is diagnostic evidence only: it beats the context-blind
-gene mean by 0.0773% Huber and trails the Tx1 context-PCA ridge on residual
-correlation (result: `results/joint_geneeffect_seed0/README.md`, removed with the history of `results/`). It neither supplies
-the required SL exclusions nor the inner-fold models of §5, and its 226-line test set was
-observed once on 2026-09-07 (§8). Inner fits that
-exclude a response anchor need an explicit eligible-anchor configuration; the fixed
-four-anchor trainer cannot be reused unchanged for those folds.
+This section described what the earlier design required of the joint GeneEffect backbone (an SL-specific training cohort and inner-fold models). Superseded by the 2026-10-09 [research blueprint](01-blueprint.md) and §10–§24; read the old text with `git show c15f2c9:docs/04-sl-ranking-protocol.md`.
 
 ## 5. Out-of-fold feature generation
 
-Every backbone-derived block of an **SL training** row — the profile, the
-target-context values and $\mu_{\text{train}}$ — must come from one model that excluded
-that row's context group from response supervision, dependency fitting and fitted
-preprocessing, with the gene mean refit without it. Partition the train-side SL
-contexts into inner groups, declare them before any run, and fit one model per group
-under the finally selected hyperparameters; models from the hyperparameter search
-are not reused. K562 and Jurkat are both SL training contexts and response anchors,
-so their inner fits run with a reduced anchor set.
-
-The profile reference cohort $\mathcal{C}_{\text{ref}}$ is the GeneEffect-labelled
-cohort with **all nine SL benchmark contexts removed**; it is identical for every arm.
-Fit the feature standardiser only on complete out-of-fold vectors. Mixing an
-in-sample profile block with an out-of-fold context block inside one vector is
-prohibited, and there is no non-out-of-fold fallback for the predicted-profile arm.
-
-The dominant cost is materialising $\hat\delta(g,c')$ for every benchmark gene across
-every $\mathcal{C}_{\text{ref}}$ context once per inner model, on the order of
-genes × contexts × cells-per-bag STATE forward passes over the once-prepared basal
-caches (log-space HVG bags for STATE, Tx1 embeddings for the head's context); predicted responses are reduced online, never cached to disk. Pin the bag size
-(128 cells), the cell-sampling seed and the cache layout, and record a measured
-GPU-hour estimate for one inner model before launching the full set.
+This section described how the earlier design made each backbone feature of an SL training row out of fold, with one backbone for each inner group of training lines. Superseded by the 2026-10-09 [research blueprint](01-blueprint.md) and §10–§24; read the old text with `git show c15f2c9:docs/04-sl-ranking-protocol.md`.
 
 ## 6. SL head and controls
 
-Per gene, summarise the residual profile over $\mathcal{C}_{\text{ref}}$ by nine frozen
-statistics $\Sigma$: mean, population standard deviation, the 0.10/0.25/0.50/0.75/0.90
-quantiles, and the fractions below −0.5 and below −1.0. Target-context features use
-absolute GeneEffect $\hat y$; the pan-essentiality block uses the fixed
-$\mu_{\text{train}}$ so it can be ablated separately.
-
-```text
-prof_g     = Sigma( ( deltahat(g, c') )_{c' in C_ref} )
-
-phi(a,b|c) = [ prof_a + prof_b , |prof_a - prof_b| ,        18  invariant
-               rho(deltahat(a,.), deltahat(b,.)) ,           1  invariant
-               yhat_ac + yhat_bc , |yhat_ac - yhat_bc| ,     2  context
-               psi_min(yhat_ac, yhat_bc) ,                   1  context
-               mu_a + mu_b , |mu_a - mu_b| ]                 2  invariant
-
-s(a,b|c)   = sigmoid( f_theta( phi(a,b|c) ) )
-```
-
-Twenty-four dimensions, three of which vary with $c$; every block is invariant under
-$a\leftrightarrow b$. $\psi_{\min}=\min(\hat y_{a,c},\hat y_{b,c})$ is the declared
-non-interaction null (highest single agent; GeneEffect is negative-is-lethal), so
-$\psi$ used as a ranking score is negated. An additive null is excluded because it
-duplicates the sum feature. Uncovered genes are masked explicitly, never zero-filled;
-in the measured-profile arm a pair with a missing profile leaves the common universe.
-
-The head minimises binary cross-entropy over train-side SL contexts,
-**context-balanced** so each context contributes equally, with positives and negatives
-reweighted inside each context; otherwise HAP1 alone (57,013 of 86,460 train rows,
-20 negatives) dominates. Three arms score one identical pair universe: the **predicted-profile arm**
-uses out-of-fold predicted profiles, the **measured-profile arm** measured DepMap GeneEffect
-over the same $\mathcal{C}_{\text{ref}}$ columns, and the **measured all-lines ceiling**
-measured GeneEffect over all DepMap columns.
-
-Controls, all reported as per-context lift on the same universe (§8):
-
-| Control | Definition | Shortcut removed |
-| --- | --- | --- |
-| Pair-identity baseline | pair identity / train-context label frequency | pair memorisation |
-| Anchor-gene baseline | anchor-gene frequency, `max(r_a, r_b)` | gene-level memorisation the pair-identity baseline misses |
-| Null alone | $\psi$ alone, predicted and measured | ranking that is only the null |
-| Gene-mean block alone | the $\mu_{\text{train}}$ block alone | pan-essentiality |
-| Baseline-ladder backbone | the strongest residual control of the GeneEffect baseline ladder replacing the backbone | a backbone beating no simple baseline |
-| Context-ablated head | identically trained head with the three context dimensions ablated | a context claim with no context information |
-| Measured references | the measured-profile arm and the measured all-lines ceiling | reference only, never a bar |
-
-The pair-identity baseline is a lift, not an absolute bar: on the unsplit first build of the
-context-screen table it reached AUPR 1.0 on Jurkat, HeLa and PC9, so the split, not a
-threshold, handles those contexts. The context-ablated head also includes
-fixed deterministic context derangements and a permutation null. Declare the minimum
-per-context incremental AUPR − base rate attributable to the context block before reading
-any test label; statistical distinguishability alone does not clear it, and below it no
-context claim is licensed at any absolute AUPR.
+This section described the earlier SL head on 24 summary features of predicted GeneEffect profiles, its three arms and its controls. Superseded by the 2026-10-09 [research blueprint](01-blueprint.md) and §10–§24; read the old text with `git show c15f2c9:docs/04-sl-ranking-protocol.md`.
 
 ## 7. Metrics
 
@@ -320,35 +178,22 @@ validation, report both, experiment code reports and people decide). The SL-spec
 - Report every test context; none may be dropped after its result is inspected.
 - Qualify every result with the Tx1 Tahoe-100M pretraining exposure of the test lines, and response
   results with STATE's pretraining exposure to K562, HepG2 and Jurkat.
-- Every backbone-derived SL training vector is out of fold (§5); the profile reference cohort excludes all
-  SL benchmark contexts. The standalone 226-line checkpoints are not eligible for held-out-SL claims.
-- Pair labels are `silver_inferred` screen hits and screened non-hits in a named context (§3.4), not
-  independently reconstructed per-context evidence; the table's known limitations (incomplete filter
-  attribution, degenerate A549 validation labels, shared PC9/HeLa aggregate labels) travel with every result.
+- Every backbone-derived feature of an SL training row comes from a backbone that excluded that row's line from
+  response supervision, dependency fitting and fitted preprocessing, with the gene mean fit again without it; the
+  reference lines of a gene profile exclude all SL benchmark lines. The standalone 226-line checkpoints are not
+  eligible for held-out-SL claims.
+- The context-screen table's pair labels are inferred screen hits (`silver_inferred`) and screened non-hits in a
+  named line, not evidence built again for each line. A screened non-hit is not a universal non-SL label, and no
+  GeneEffect, co-dependency or measured genetic-interaction label is added as SL ground truth. The table's known
+  limitations (incomplete filter attribution, degenerate A549 validation labels, shared PC9/HeLa aggregate labels)
+  travel with every result.
 - A sigmoid score is a ranking score, not a calibrated probability of synthetic lethality. A single-gene
   GeneEffect result is not an SL result, and neither estimates a double-knockout interaction.
 - The seed-0 GeneEffect test split has been observed and is not an SL tuning surface.
 
 ## 9. Required outputs
 
-```text
-context_screen_v2_split.json   copy of the tracked split file
-checkpoint_selection.json      per inner model: selection surface, epoch
-geneeffect_predictions.csv     out-of-fold yhat, deltahat and mu_train per (gene, context)
-geneeffect_metrics.json
-sl_features.parquet
-sl_scores.csv
-sl_metrics.json
-run_manifest.json
-```
-
-`run_manifest.json` records the git commit, the DepMap
-release, exact context lists and inner groups, the gene universe and variable-gene set,
-all hyperparameters with the surface each was selected on, and the training, collation
-and projection seeds. `sl_scores.csv` records context ModelID, canonical pair, arm,
-score, label, endpoint-seen stratum and every exclusion reason. Planned metrics are not
-results; a claim enters [`results/`](../results/) only after the frozen run completes and
-its integrity checks pass.
+This section listed the output files of a run of the earlier design. Superseded by the 2026-10-09 [research blueprint](01-blueprint.md) and §10–§24; read the old text with `git show c15f2c9:docs/04-sl-ranking-protocol.md`.
 
 ## 10. Stage two, first run (2026-10-23)
 
