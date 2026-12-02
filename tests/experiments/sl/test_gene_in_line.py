@@ -460,22 +460,13 @@ def test_the_line_tables_hold_every_line_of_the_source_and_report_the_sl_lines(
         {"ModelID": [train, val, bulk, "ACH-other"],
          "OncotreeLineage": ["Lung", "Skin", "Lung", None]}
     ).to_csv(tmp_path / "Model.csv", index=False)  # fmt: skip
-    text = tmp_path / "ladder" / "context_text"
-    text.mkdir(parents=True)
-    np.save(text / "embeddings.npy", np.arange(8, dtype=np.float32).reshape(2, 4))
-    (text / "meta.json").write_text(
-        json.dumps({"name": "context_text", "layout": "dense", "dtype": "float32",
-                    "dim": 4, "keys": [test, "ACH-other"]})
-    )  # fmt: skip
     config = {
         "labels": str(tmp_path / "labels.parquet"),
         "split": str(split_path),
         "out": str(tmp_path / "out"),
         "model": str(tmp_path / "Model.csv"),
-        "ladder": str(tmp_path / "ladder"),
     }
     gene_in_line.line_lineage(config)
-    gene_in_line.line_context_text(config)
     out = tmp_path / "out" / "line_inputs"
     lineage = pd.read_parquet(out / "lineage.parquet")
     assert list(lineage.columns) == [
@@ -492,10 +483,6 @@ def test_the_line_tables_hold_every_line_of_the_source_and_report_the_sl_lines(
     # the labelled lines of each side; a bulk-only line with a label is a training line
     assert report["sl_lines"] == {"train": 2, "val": 1, "test": 1}
     assert report["sl_lines_with_source"] == {"train": 2, "val": 1, "test": 0}
-    vectors = pd.read_parquet(out / "context_text.parquet")
-    assert vectors.shape == (2, 4) and vectors.loc[test].tolist() == [0, 1, 2, 3]
-    report = json.loads((out / "context_text.json").read_text())
-    assert report["sl_lines_with_source"] == {"train": 0, "val": 0, "test": 1}
 
 
 def context_world(tmp_path):

@@ -60,36 +60,7 @@ METRICS = ["auprc_corrected", "auroc", "recall_top10", "ndcg_top10"]
 PAIRED = ("auprc_corrected", "recall_top10")
 NAMES = {
     "stage_one": "Stage one's predicted GeneEffect (linear expression model)",
-    "conditional": "Conditional score (backbone: B's predicted change when A is lost)",
-    "conditional_ablated": "Conditional score, context-ablated (training mean profile)",
-    "head": "Backbone head (logistic, on the conditional terms)",
-    "head_ablated": "Backbone head, context-ablated (training mean profile)",
-    "buffer_conditional": "Conditional score, buffer-aware reader",
-    "buffer_conditional_ablated": "Conditional score, buffer-aware reader, "
-    "context-ablated (training mean profile)",
     "buffer_head": "Backbone head on the buffer-aware reader's terms",
-    "buffer_head_ablated": "Backbone head on the buffer-aware reader's terms, "
-    "context-ablated (training mean profile)",
-    # the head trained on the top 10% of each screen's rank as a ramp (SL protocol §17)
-    "ramp_head": "Backbone head on the buffer-aware reader's terms, trained on the top "
-    "10% of each screen's rank",
-    "ramp_head_ablated": "Backbone head trained on the top 10% of each screen's rank, "
-    "context-ablated (training mean profile)",
-    # the single-cell parts of the backbone (SL protocol §13)
-    "wide_conditional": "Conditional score, each line read in its own genes",
-    "wide_conditional_ablated": "Conditional score, each line read in its own genes, "
-    "context-ablated (training mean profile)",
-    "wide_head": "Backbone head, each line read in its own genes",
-    "wide_head_ablated": "Backbone head, each line read in its own genes, "
-    "context-ablated (training mean profile)",
-    "codetection_head": "Backbone head with co-detection of A and B in the line's "
-    "cells",
-    "codetection_head_ablated": "Backbone head with co-detection, context-ablated "
-    "(training mean profile and mean co-detection)",
-    "shuffled_codetection_head": "Backbone head with co-detection in shuffled cells "
-    "(control)",
-    "shuffled_codetection_head_ablated": "Backbone head with co-detection in shuffled "
-    "cells, context-ablated",
     "pair_identity": "Pair identity (hit rate in the study's training lines)",
     "pan_essentiality": "Pan-essentiality (gene mean GeneEffect)",
     "measured_geneeffect": "Measured GeneEffect (reference, lines with GeneEffect)",
@@ -97,8 +68,6 @@ NAMES = {
     "random": "Random score (check: about 0.10)",
     "kg4sl": "KG4SL (knowledge graph, official code, trained on the fit lines)",
     "cilantro_sl": "Cilantro-SL (Geneformer deletions, official code, refitted)",
-    "cilantro_sl_mean_input": "Cilantro-SL, context-ablated (each gene's deletion "
-    "embedding averaged over the fit lines)",
     "paris": "PARIS (random-forest dependency pairs, Python port of the R code)",
     "slidr": "SLIdR (mutation-dependency test, Python port of the R code)",
     "slidr_own_line": "SLIdR with the line in its lineage's test (predicted GeneEffect "
@@ -108,12 +77,7 @@ NAMES = {
     "reference, official code, refitted)",
     "kebabci_paralog_predicted": "Kebabci 2026 paralog classifier (stage one's "
     "predicted GeneEffect in the held-out lines, official code, refitted)",
-    "kebabci_paralog_predicted_mean_input": "Kebabci 2026 paralog classifier (stage "
-    "one's predicted GeneEffect), context-ablated (the training-side lines' mean of "
-    "every line input)",
     "mit4sl": "MiT4SL (cell-line-specific graph model, official code, refitted)",
-    "mit4sl_mean_input": "MiT4SL, context-ablated (the graph of the fit lines' mean "
-    "expression)",
     # the published baselines of 2026-11-26 (hpc/<model>/,
     # docs/specs/2026-11-26-published-baselines-plan.md): each fits on the training
     # lines and the labelled bulk-only lines
@@ -124,38 +88,21 @@ NAMES = {
     "mvgcn_isl": "MVGCN-iSL (multi-view graph network on line omics, stage one's "
     "predicted GeneEffect in the held-out lines, official code, one model over the fit "
     "lines)",
-    "mvgcn_isl_mean_input": "MVGCN-iSL, context-ablated (the fit lines' mean node "
-    "features)",
     "musl": "MuSL (pair expression histograms from the line's single cells, official "
     "code, one model over the training lines)",
-    "musl_pooled_input": "MuSL, context-ablated (cells pooled over the training lines)",
     "promptcasl": "PromptCASL (BiomedBERT prompt of the line's omics and pathway "
     "evidence, official code, one model over the fit lines)",
-    "promptcasl_mean_input": "PromptCASL, context-ablated (the fit lines' mean omics, "
-    "no line description)",
-    # the gene-knowledge, cell-set model (SL protocol §18, hpc/run.sh sl-embedding):
-    # the runs of 2026-11-19 on the residual target, whose stage two started from the
-    # untrained model
+    # the gene-knowledge, cell-set model (SL protocol §18, hpc/run.sh sl-embedding)
     "embedding": "Gene-knowledge, cell-set model, residual GeneEffect target (pair "
     "head on gene-in-line embeddings)",
-    "embedding_mean_input": "Gene-knowledge, cell-set model, residual GeneEffect "
-    "target, context-ablated (the fit lines' mean input, no cells)",
-    "embedding_other_line": "Gene-knowledge, cell-set model, residual GeneEffect "
-    "target on another line's input",
     "embedding_cellnet": "Gene-knowledge, cell-set model, residual GeneEffect target, "
     "CellNet's cell embeddings in place of Tx1's",
     "embedding_mean_token": "Gene-knowledge, cell-set model, residual GeneEffect "
     "target, without basal cell tokens (each line reads its basal mean token alone)",
     "embedding_mean_token_slow_stage_one": "Gene-knowledge, cell-set model, without "
     "basal cell tokens, stage one at a tenth of the learning rate",
-    "embedding_mean_token_mean_input": "Gene-knowledge, cell-set model, residual "
-    "GeneEffect target, without basal cell tokens, context-ablated (the fit lines' "
-    "mean input)",
-    "embedding_mean_token_other_line": "Gene-knowledge, cell-set model, residual "
-    "GeneEffect target, without basal cell tokens on another line's input",
     # the direct GeneEffect target and the line term (SL protocol §19): each run's
-    # model, its two basal-input controls, the model with the line term and the line
-    # term on another line's input
+    # model and the model with the line term
     **{
         f"{run}{suffix}": "Gene-knowledge, cell-set model, direct GeneEffect target"
         f"{model}{control}"
@@ -165,21 +112,10 @@ NAMES = {
             ("direct_pie_change", ", PIE change in the line term"),
             ("direct_tx1_gene", ", Tx1-3B gene embeddings in the line term"),
         )
-        for suffix, control in (
-            ("", ""),
-            ("_mean_input", ", context-ablated (the fit lines' mean input)"),
-            ("_other_line", " on another line's input"),
-            ("_line_term", " with the line term"),
-            (
-                "_line_term_other_line",
-                ", the model and the line term on another line's input",
-            ),
-        )
+        for suffix, control in (("", ""), ("_line_term", " with the line term"))
     },
     # the cross-line loss and the local gene-in-line data (SL protocol §20), each run
-    # without basal cell tokens: the score with the line term, the pair head alone, the
-    # model on the mean input, the score read in each of four other lines, and their
-    # mean; then the reference run's score read in its other lines
+    # without basal cell tokens: the score with the line term and the pair head alone
     **{
         f"{run}{suffix}": f"Gene-knowledge model with the cross-line loss, {model}"
         f"{control}"
@@ -196,46 +132,12 @@ NAMES = {
             ("cross_wide_token", "v2 wide row with the wide basal mean token"),
             ("cross_pair_in_line", "v2 wide row with the pair-in-line features"),
         )
-        for suffix, control in (
-            ("", ""),
-            ("_model", ", the pair head alone"),
-            ("_mean_input", ", context-ablated (the fit lines' mean input)"),
-            *(
-                (f"_other_line_{k}", f", on the input of other line {k}")
-                for k in "1234"
-            ),
-            ("_other_lines", ", on another line's input (mean over four lines)"),
-        )
+        for suffix, control in (("", ""), ("_model", ", the pair head alone"))
     },
-    **{
-        f"direct_mean_token_line_term_other_line_{k}": "Gene-knowledge, cell-set "
-        "model, direct GeneEffect target, without basal cell tokens, the model and the "
-        f"line term on the input of other line {k}"
-        for k in "234"
-    },
-    "direct_mean_token_line_term_other_lines": "Gene-knowledge, cell-set model, direct "
-    "GeneEffect target, without basal cell tokens, the model and the line term on "
-    "another line's input (mean over four lines)",
-    # the PIE editor (configs/sl/pie_editor.yaml): PIE's predicted profile after A's
-    # loss in place of the simple edit; 0 outside the rows the simple edit covers,
-    # or (pie_all) outside the rows PIE can edit
-    "pie_conditional": "Conditional score, PIE's predicted profile after A's loss",
-    "pie_conditional_permuted": "Conditional score, PIE's predicted profile of "
-    "another line",
-    "pie_head": "Backbone head on the terms of PIE's predicted profile",
-    "pie_head_permuted": "Backbone head on the terms of PIE's predicted profile of "
-    "another line",
-    "pie_all_conditional": "Conditional score, PIE's predicted profile, every row "
-    "PIE can edit",
-    "pie_all_conditional_permuted": "Conditional score, PIE's predicted profile of "
-    "another line, every row PIE can edit",
-    "pie_all_head": "Backbone head on PIE's terms, every row PIE can edit",
-    "pie_all_head_permuted": "Backbone head on PIE's terms of another line, every "
-    "row PIE can edit",
     # the head study and the context input study (SL protocol §23): each scorer
-    # is one sl-embedding config, by its file name, with its other trainings
+    # is one sl-embedding config, by its file name
     **{
-        f"{run}{again}": f"Gene-knowledge model, {model}{note}"
+        run: f"Gene-knowledge model, {model}"
         for run, model in (
             (
                 "embedding_direct_bulk_lines",
@@ -290,29 +192,25 @@ NAMES = {
                 for cache, name in (
                     ("depmap_mutation", "mutations of each gene"),
                     ("depmap_copy_number", "copy number of each gene"),
-                    ("protein_abundance", "the protein level of each gene"),
-                    ("promoter_methylation", "the promoter methylation of each gene"),
                 )
                 for merge, layer in (
                     ("add", "added to the basal state"),
                     ("scale", "as a scale of the basal state"),
                 )
             ),
-        )
-        for again, note in (
-            ("", ""),
-            ("_again", " (second training, same seed)"),
-            ("_seed1", " (seed 1)"),
+            (
+                "protein_abundance_add",
+                "with the protein level of each gene, added to the basal state",
+            ),
+            (
+                "promoter_methylation_add",
+                "with the promoter methylation of each gene, added to the basal state",
+            ),
         )
     },  # fmt: skip
-    "measured_own": "Conditional score, measured Perturb-seq profile of the line "
-    "(reference)",
-    "measured_other": "Conditional score, measured Perturb-seq profile of another "
-    "line (reference)",
 }
 #: Scorers that check the code or give a reference; never the best row.
-NOT_MODELS = {"measured_geneeffect", "kebabci_paralog", "labels", "random",
-              "measured_own", "measured_other"}  # fmt: skip
+NOT_MODELS = {"measured_geneeffect", "kebabci_paralog", "labels", "random"}
 #: Scorers ranked beside each partial scorer on the rows it covers (Table 4).
 COVERED_WITH = ("pair_identity", "labels", "random")
 #: Strata of held-out pairs. A pair is seen when the same study labelled it in a

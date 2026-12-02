@@ -6,8 +6,8 @@
 # The CPU caches of the line's cells, the gene's partners and DepMap's DNA calls, one call for each step:
 # `hpc/run.sh sl-gene-in-line configs/sl/gene_in_line.yaml --steps STEP` with STEP one of wide_expression, cell_spread,
 # paralog_buffer, complex_buffer, partner_low, depmap_mutation, depmap_copy_number.
-# The context inputs of the model (model.context_inputs), one table each under <out>/line_inputs/: the steps line_context_text
-# (the Cellosaurus text vectors of the ladder) and line_lineage (DepMap's OncotreeLineage).
+# The context inputs of the model (model.context_inputs), one table each under <out>/line_inputs/: the steps
+# line_cellosaurus_text (the Cellosaurus text vectors) and line_lineage (DepMap's OncotreeLineage).
 kind: sl_gene_in_line
 seed: 0
 # its paths.tx1_model_dir, paths.basal_raw_umi and preparation.var_ensembl_col
@@ -50,7 +50,6 @@ context:
   histone: data/sl_dependency_v0/raw/depmap_context/CCLE_GlobalChromatinProfiling_20181130.csv
   # The Cellosaurus text of each line ({ModelID: text}; src.data.builders.cellosaurus_context --texts-only, on the Mac)
   # and the open encoder of the line_cellosaurus_text step (the same encoder as the gene text of the text-encoder
-  # study, `hpc/run.sh gene-sources text`). PIE's encoder (text-embedding-3-large) needs OpenAI credits;
-  # its vectors, when built, are read by the line_context_text step from <ladder>/context_text.
+  # study, `hpc/run.sh gene-sources text`).
   descriptions: data/geneeffect_joint/v2/ladder/context_descriptions.json
   text_model: {name: Qwen/Qwen3-Embedding-8B, revision: 1d8ad4ca9b3dd8059ad90a75d4983776a23d44af, max_tokens: 8192, batch: 8}

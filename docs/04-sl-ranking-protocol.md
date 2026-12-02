@@ -725,7 +725,8 @@ gene-in-line embeddings, not its predicted GeneEffect. A better GeneEffect is no
   `mean_input`: the fit lines' mean expression and no cells, so the score reads the two genes alone and a pair has one
   score in every line (the context-ablated row of §8). `other_line`: the expression and the cells of another
   benchmark line, the next one in a seeded order. A run writes `scores/embedding_mean_input.parquet` and
-  `scores/embedding_other_line.parquet`; `--basal-input-controls` writes them for a finished run from its `best.pt`.
+  `scores/embedding_other_line.parquet`. The `--basal-input-controls` flag that wrote them for a finished run is removed
+  (`git show c15f2c9:src/experiments/sl/embedding.py`).
 - **Row sets of the harness** (`training_calls` in `src/experiments/sl/benchmark_baselines.py`, 2026-11-20). A pair
   is seen when the same study labelled it in a training line. The seen pairs divide by the calls of those training
   lines: no line called the pair SL, the lines differ, every line called it SL. No label of the held-out line defines
