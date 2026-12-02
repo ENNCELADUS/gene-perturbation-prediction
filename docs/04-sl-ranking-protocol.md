@@ -525,7 +525,9 @@ and 3. Each part changes one thing of the §11 backbone and is its own run.
 
 `src/experiments/sl/pie_pass.py` (`hpc/run.sh sl-pie-pass`, `.venv-pie`), `src/experiments/sl/pie_editor.py`
 (`hpc/run.sh sl-pie-editor`), `configs/sl/pie_editor.yaml`, `configs/sl/benchmark_pie_editor.yaml`; plan
-[round A](specs/2026-11-12-pie-and-single-cell-plan.md). This module changes one slot of §11, the context editor. The
+[round A](specs/2026-11-12-pie-and-single-cell-plan.md). The editor and the steps `measured`, `rescore` and `own_task` of
+the pass are removed; read them with `git show c15f2c9:src/experiments/sl/pie_editor.py` and
+`git show c15f2c9:src/experiments/sl/pie_pass.py`. This module changes one slot of §11, the context editor. The
 reader (the default linear expression model of the backbone run), the line encoder, the conditional score and the
 head's inputs do not change.
 
