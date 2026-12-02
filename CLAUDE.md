@@ -11,7 +11,7 @@ score that changes with the cell line and holds in unseen lines, not only a diff
 
 `docs/` outranks this file. Start at `docs/01-blueprint.md` (introduction, related work, task; no modelling); `docs/02-literature-review.md`
 is the extended related work; `docs/03-geneeffect-protocol.md` (rules §11) and `docs/04-sl-ranking-protocol.md` (rules §8; superseded in
-part by the 2026-10-09 blueprint) are the executable protocols. Expression space, STATE wiring and `all` follow
+part by the 2026-10-09 blueprint) are the executable protocols. The expression space follows
 `docs/specs/2026-10-02-expression-space-and-all-pipeline-design.md`. Read the `docs/data/` card before using a dataset. Results live in `results/`, local Mac only.
 
 Name every model, head, arm, variant, run and stage by what it is ("shared MLP head", "the seed-0 joint backbone"), never by a
@@ -37,7 +37,7 @@ subcommand and `python -m` entry point is in `hpc/README.md`; the module map is 
 ```bash
 uv sync                                                   # core deps + dev group (pytest, ruff)
 uv run python -m pytest tests -q > pytest.txt 2>&1       # full suite; redirect — see rtk note
-uv run python -m pytest tests/experiments/joint/test_all.py -q  # one file; -k for one test
+uv run python -m pytest tests/experiments/sl/test_embedding.py -q  # one file; -k for one test
 .venv/bin/ruff check .                                    # lint (E,W,F only; import order not enforced)
 .venv/bin/ruff format <files you touched>                 # never `ruff format .` — rewrites unrelated files
 ```
@@ -69,7 +69,7 @@ uv run python -m pytest tests/experiments/joint/test_all.py -q  # one file; -k f
 
 ## Architecture rules
 
-- `data` and `model` never import `training`, `eval` or `experiments`. Each track's commands live in `src/experiments/{joint,linear_model,sl,stage_one,states}`;
+- `data` and `model` never import `training`, `eval` or `experiments`. Each track's commands live in `src/experiments/{linear_model,sl,stage_one}`;
   retired code is removed (cite `git show <sha>:<path>`). Tests mirror `src`; shared synthetic worlds live in `tests/fixtures/`.
 - **Expression space.** Everything except Tx1's input is log space: whole-library `normalize_total` to a recorded target `T`,
   `log1p`, then STATE's HVG slice. Tx1 reads raw UMI, not CPM.
@@ -79,8 +79,8 @@ uv run python -m pytest tests/experiments/joint/test_all.py -q  # one file; -k f
 - `configs/benchmarks/cell_line_geneeffect_split.json` (the **final split**, [card](docs/data/cell-line-geneeffect-split.md)) is
   the sole membership authority (line counts in its card; bulk-only lines join the linear model's training side through bulk RNA).
   Gene means, selective genes, residual SD and context PCA fit on its labelled training lines; `src/data/splits.py:assert_fit_eligible` guards every fit.
-- Checkpoint selection reads validation only: `val_selective_spearman` for the joint model, the per-line residual Spearman
-  for stage one (protocol §6). `all` never runs test; `revision` and `test` score a chosen `best.pt` once.
+- Checkpoint selection reads validation only: the normalized AUPRC for the SL model (SL protocol §8), the per-line residual
+  Spearman for stage one (protocol §6). A run scores its chosen `best.pt` on test once.
 - Only split, config, provenance files and the linear model's reference tables are tracked data.
 
 ## Pitfalls and claim boundaries
