@@ -4,19 +4,13 @@ features in chunks."""
 
 from __future__ import annotations
 
-import importlib.util
-
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.experiments.run_dir import REPO_ROOT
+from tests.hpc import load
 
-spec = importlib.util.spec_from_file_location(
-    "musl_prepare", REPO_ROOT / "hpc" / "musl" / "prepare.py"
-)
-prepare = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(prepare)
+prepare = load("musl_prepare", "musl/prepare.py")
 
 
 def test_a_line_with_18_cells_is_imputed_without_the_library_filter():

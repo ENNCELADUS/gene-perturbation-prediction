@@ -4,19 +4,14 @@ orientation and tie the rows a model cannot score."""
 
 from __future__ import annotations
 
-import importlib.util
 import json
 
 import numpy as np
 import pandas as pd
 
-from src.experiments.run_dir import REPO_ROOT
+from tests.hpc import load
 
-spec = importlib.util.spec_from_file_location(
-    "sl_common", REPO_ROOT / "hpc" / "common" / "sl_common.py"
-)
-common = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(common)
+common = load("sl_common", "common/sl_common.py")
 
 ROWS = pd.DataFrame(
     {

@@ -4,21 +4,13 @@ and zero fill."""
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.experiments.run_dir import REPO_ROOT
+from tests.hpc import load
 
-sys.path.insert(0, str(REPO_ROOT / "hpc" / "common"))
-spec = importlib.util.spec_from_file_location(
-    "mvgcn_prepare", REPO_ROOT / "hpc" / "mvgcn_isl" / "prepare.py"
-)
-prepare = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(prepare)
+prepare = load("mvgcn_prepare", "mvgcn_isl/prepare.py")
 
 
 def frame(**lines):

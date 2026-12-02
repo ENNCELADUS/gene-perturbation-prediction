@@ -3,23 +3,14 @@ loader's batches and RNG use, and its line selection and deletion rules."""
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-
 import numpy as np
 import pytest
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from src.experiments.run_dir import REPO_ROOT
+from tests.hpc import load
 
-spec = importlib.util.spec_from_file_location(
-    "fast_core",
-    REPO_ROOT / "hpc" / "cilantro" / "fast_core.py",
-)
-fast_core = importlib.util.module_from_spec(spec)
-sys.modules["fast_core"] = fast_core
-spec.loader.exec_module(fast_core)
+fast_core = load("fast_core", "cilantro/fast_core.py")
 
 
 class PerItem(Dataset):

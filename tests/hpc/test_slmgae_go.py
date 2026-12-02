@@ -4,19 +4,13 @@ of the two relations, and the k-nearest-neighbour graph of the official code."""
 
 from __future__ import annotations
 
-import importlib.util
-
 import numpy as np
 import pytest
 import scipy.sparse
 
-from src.experiments.run_dir import REPO_ROOT
+from tests.hpc import load
 
-spec = importlib.util.spec_from_file_location(
-    "go_similarity", REPO_ROOT / "hpc" / "slmgae" / "go_similarity.py"
-)
-go = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(go)
+go = load("go_similarity", "slmgae/go_similarity.py")
 
 PARENTS = {"R": [], "A": [("R", 0.8)], "B": [("R", 0.8)], "C": [("A", 0.8)]}  # all is_a
 
@@ -68,11 +62,7 @@ def test_knn_graph_equals_the_official_construction():
 
 
 def test_loss_index_equals_the_official_set_construction():
-    spec = importlib.util.spec_from_file_location(
-        "slmgae_train", REPO_ROOT / "hpc" / "slmgae" / "train.py"
-    )
-    train = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(train)
+    train = load("slmgae_train", "slmgae/train.py")
     n, held = 7, [(0, 3), (2, 6), (5, 6)]
     x, y = np.triu_indices(n, k=1)  # official: set of all pairs minus the masked pairs
     official = set(zip(x, y)) - set(held)
