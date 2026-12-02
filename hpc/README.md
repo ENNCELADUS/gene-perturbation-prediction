@@ -2,7 +2,7 @@
 
 Run from the repository root on an H20 container (the `hpc-execution` skill holds ports, Git-only sync and launch
 rules). `hpc/run.sh` runs `.venv-tx1/bin/python` unless `PYTHON_BIN` names another; the PIE and stage-one commands run
-`.venv-pie` (`hpc/pie/setup.sh`) and the cell-state fits `.venv-states` (`hpc/states/setup.sh`). `hpc/run.sh --help`
+`.venv-pie` (`hpc/pie/setup.sh`). `hpc/run.sh --help`
 prints every command's arguments.
 
 ## Commands
@@ -12,11 +12,10 @@ prints every command's arguments.
 | `all CONFIG` | the joint pipeline to `summary.md` (`joint.all`) | every chosen GPU | [`all`](#the-all-command) |
 | `revision CONFIG` | one joint variant: training, then validation and test (`joint.revision`) | chosen GPUs | [`revision`](#the-revision-command) |
 | `test CHECKPOINT` | one checkpoint on test (`joint.evaluate`) | one GPU | [`revision`](#the-revision-command) |
-| `linear-model`, `linear-model-selected`, `linear-model-export`, `linear-model-stack`, `linear-model-noise` | the linear model and its analyses (`linear_model.*`) | CPU | [`linear-model`](#the-linear-model-command) |
+| `linear-model` | the linear model (`linear_model.linear_model`) | CPU | [`linear-model`](#the-linear-model-command) |
 | `pie-reproduce` | PIE's released checkpoints re-scored (`stage_one.pie_reproduction`) | one GPU, `.venv-pie` | [PIE harness](#the-pie-harness) |
 | `ladder-inputs`, `gene-sources`, `pie-precompute` | the stage-one inputs and the frozen PIE's deltas | CPU; Tx1, ESM and PIE on GPUs | [Stage-one inputs](#the-stage-one-inputs) |
 | `stage-one`, `stage-one-queue`, `stage-one-report`, `stage-one-linear-model` | stage-one runs, their queue and report, the linear model reference | one GPU per run (`.venv-pie`); the linear model on CPU | [Stage-one model](#the-stage-one-model) |
-| `cell-states`, `pie-precompute --steps states` | the cell-state telemetry and the frozen PIE on its states | CPU; scVI and PIE on GPUs | [Cell states](#the-cell-states) |
 | `sl-paris`, `sl-stage-two` | PARIS (`sl.paris`) and SL stage two on stage one's GeneEffect (`sl.stage_two`) | CPU, `.venv-pie` | [SL stage two](#sl-stage-two) |
 | `sl-baselines` | baselines on the multi-study SL benchmark (`sl.benchmark_baselines`) | CPU, `.venv-pie` | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-line-specificity` | line-specific signal in the SL labels, no model (`sl.line_specificity`) | CPU, one process per study pair | [SL benchmark baselines](#sl-benchmark-baselines) |
@@ -37,8 +36,6 @@ GPU use, measured on 30838 in October 2026 (one H20 per job unless noted; SM is 
 | `stage-one`, a full-panel arm (`film_dE_full`) | frame-mean pass 1058–1349 s; 134–163 s an epoch | pass 46–53 s; 151 s an epoch, streaming from the page cache | |
 | `stage-one-queue`, four 3-epoch runs on one GPU | 417 s, one at a time | 227 s, two at a time | |
 | `ladder-inputs --steps tx1`, row T1 | | unchanged | SM 96% mean, ≥85% in 1163 of 1211 s |
-| `pie-precompute --steps states`, cycle shard 0/16 (94 contexts) | | unchanged: 1.79 s a context after 136 s of setup a process | SM 97–100% |
-| `cell-states --steps fit` | scVI minutes, cNMF hours of CPU holding no GPU | unchanged | |
 
 Validation scoring in one pass and the threaded frame-mean pass leave every number as it was; the CUDA-graph step,
 fused AdamW and the masked dependency term move them at rounding level, so the stage-one rows trained before
@@ -52,7 +49,6 @@ Direct entry points, `python -m src.<module>` from the repository root (`.venv-t
 | `experiments.joint.evaluate`, `experiments.joint.compare_runs` | a checkpoint on validation or train; the paired line bootstrap of two runs | [`revision`](#the-revision-command) |
 | `experiments.joint.train`, `.response_comparison`, `.baselines`, `.readout` | the steps `all` launches; alone only to debug | [`all`](#the-all-command) |
 | `experiments.joint.tx1_gmm_ridge` | the Tx1 GMM-ridge baseline | [Tx1 GMM-ridge baseline](#tx1-gmm-ridge-baseline) |
-| `experiments.states.programs` | the cNMF, starCAT and scVI fits (`.venv-states`), launched by `cell-states --steps fit` | [Cell states](#the-cell-states) |
 | `data.builders.build_extra_single_cell_sources`, `recount_extra_single_cell_sources`, `build_extra_single_cell_lines`, `plan_second_sources`, `build_cell_line_geneeffect_split` | the single-cell extras and the final split | [Extra single-cell lines](#extra-single-cell-lines) |
 | `data.builders.cellosaurus_context`, `embed_protein_sources`; `data.gene_sources` | the stage-one context text and gene sources | [Stage-one inputs](#the-stage-one-inputs) |
 | `data.builders.build_extra_bulk_lines`, `build_cell_line_geneeffect_226_split`, `build_sl_screen_benchmark`, `build_sl_study_benchmark`, `build_sl_split` | tracked membership files and benchmarks | their cards: [bulk lines](../docs/data/extra-bulk-lines-26q1.md), [226](../docs/data/cell-line-geneeffect-226.md), [SL benchmark](../docs/data/sl-benchmark.html) |
@@ -331,28 +327,6 @@ log shows whether they read from memory (about 1–1.5 min) or from disk. The qu
 epoch-0 line (before any update) shows validation within-gene R² equal to the base row's in the report, and the
 base's per-line residual Spearman, the selector (protocol §6).
 
-## The cell states
-
-Task 8 of the stage-one design ([protocol §17](../docs/03-geneeffect-protocol.md#17-cell-states),
-[data card](../docs/data/cell-states.md)) writes `states/` (the frozen PIE's state outputs under `states/pie/`) beside the stage-one inputs from
-`configs/stage_one/states/telemetry.yaml`. The cNMF, starCAT and scVI fits run in `.venv-states` (`hpc/states/setup.sh`:
-cnmf 1.7.1, starcatpy 1.0.10, scvi-tools 1.4.2, torch 2.10.0 cu128), which the project environment's `fit` step calls
-through `STATES_PYTHON` (default `.venv-states/bin/python`); the two exchange files only. `fit` needs one GPU visible
-for scVI; the rest of `fit`, `project` and `inputs` is CPU. Every step skips what exists.
-
-```bash
-hpc/states/setup.sh                                                                        # once
-CFG=configs/stage_one/states/telemetry.yaml
-CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=32 hpc/run.sh cell-states $CFG --steps fit,project,inputs
-for i in 0 1 2 3; do CUDA_VISIBLE_DEVICES=$i nohup hpc/run.sh pie-precompute $CFG --steps states --set ALL --shard $i/4 > outputs/launches/states_$i.log 2>&1 & done
-wait                                                                                        # every shard has exited
-hpc/run.sh pie-precompute $CFG --steps assemble_states --set ALL
-hpc/run.sh cell-states $CFG --steps report                                                 # results.md
-```
-
-`--set ALL` runs the real sets and permutation seed 0 before seeds 1 and 2; a shard can be stopped there and the others
-assembled by name (`--set cycle,programs,…`). A one-set trial before the queue: `--steps states --set cycle --shard 0/16`.
-
 ## SL stage two
 
 `sl-stage-two` (`src.experiments.sl.stage_two`, SL protocol §10) reads the SL screen benchmark
@@ -371,8 +345,6 @@ hpc/run.sh sl-stage-two configs/sl/stage_two.yaml --run-id stage_two_seed0
 
 Stage one and stage two are separate (decision 2026-11-04). The stage-one benchmark keeps the final split. Since
 2026-11-12, stage two reads the SL backbone's GeneEffect table, fitted without the SL held-out lines (below).
-`linear-model-production` (one fit on every labelled line) is kept for reference only: it reads the GeneEffect of
-most SL held-out lines.
 
 `sl-conditional` (`src.experiments.sl.conditional`, SL protocol §11 and §12) is the modular SL backbone. It fits
 the reader of its linear model config on the SL split's training side (training lines out of fold) and writes
@@ -916,45 +888,12 @@ setting builds the bridged inputs, fits the linear model for every block set and
 (and the bulk-input oracle on validation). It decides nothing: gains are measured against the reference row the config
 pins, and the table is read by a person. `configs/linear_model/default_linear_model.yaml` holds the default linear model alone;
 it reads the final split through its joint config (single-cell training lines, then the bulk-only lines; lymphoid and
-myeloid lines of either kind leave its training side). Run it with `linear-model`, then `linear-model-export`, then the two stacks:
+myeloid lines of either kind leave its training side). Run it with `linear-model`:
 
 ```bash
 R=default_linear_model_final_split_20261012
-OMP_NUM_THREADS=32 nohup bash -c "hpc/run.sh linear-model configs/linear_model/default_linear_model.yaml --run-id $R \
-  && hpc/run.sh linear-model-export configs/linear_model/default_linear_model.yaml --run-id $R" > outputs/launches/$R.log 2>&1 &
-OMP_NUM_THREADS=32 nohup hpc/run.sh linear-model-stack configs/linear_model/single_cell_stack.yaml \
-  --run-id single_cell_stack_final_split_20261012 > outputs/launches/single_cell_stack_final_split_20261012.log 2>&1 &
-```
-
-`hpc/run.sh linear-model-selected CONFIG --run-id <id>` fits the config's reference row (its last stage must be the
-data-selected genes) and writes `data_selected/{features.csv, targets.csv, ablation.json, summary.md}` into the same run
-directory: feature use, per-target gains of the stage, and scores with the stage masked to or without its top features.
-
-`hpc/run.sh linear-model-export CONFIG --run-id <id>` writes the config's reference row for the single-cell correction into
-`outputs/linear_model/<run_id>/export/{linear_model.npz, linear_model.json}`: validation and test from the reference fit, and every
-labelled single-cell training line out of fold (the bridge and every stage refitted without the line's patient-grouped
-fold), all 377 on the final split; `load_inputs` refuses an export lacking a line the run exposes. An existing export is never replaced; a correction checkpoint records the export's run id, so a new export
-needs a new run id. It runs on CPU (set `OMP_NUM_THREADS` and `MKL_NUM_THREADS`); `linear_model.json` holds its own
-validation and test scores, which reproduce the reference row of the `linear-model` run.
-
-`hpc/run.sh linear-model-stack CONFIG --run-id <id>` stacks per-gene single-cell statistics (the prepared `q_sc` caches)
-on the export of the config's `linear_model_run` (GeneEffect protocol §13) and writes
-`outputs/linear_model/<run_id>/{run_config.json, single_cell_stack/{rows/<arm>.json, facts.json, results.md}}`. It
-reads the linear model run's bound config, so its genes, residual SD and lines are the export's, and refuses an export that
-does not match them. It runs on CPU in one process (set `OMP_NUM_THREADS` and `MKL_NUM_THREADS`); a finished run
-directory is refused, so a rerun needs a new run id.
-
-`hpc/run.sh linear-model-noise CONFIG --run-id <id> [--sections A,B]` runs the noise diagnosis (GeneEffect protocol §14;
-`configs/linear_model/noise_diagnosis.yaml`) against the config's `linear_model_run` and writes
-`outputs/linear_model/<run_id>/{run_config.json, noise/{<section>.json, cell_sampling_genes.csv, results.md}}`; a
-finished section is skipped, so a rerun with the same run id resumes. The first section that needs them prepares
-`noise/subsamples.parquet` and `noise/programs/` under `prepared_root` from every line's raw cells (CPU, 16 processes);
-Sections run in the order `--sections` lists them, so the two that read no raw cells go first. `deposit_swap` first needs
-the second-deposit builds (Extra single-cell lines, below).
-
-```bash
-OMP_NUM_THREADS=32 nohup hpc/run.sh linear-model-noise configs/linear_model/noise_diagnosis.yaml --run-id noise_20261012 \
-  --sections learning_curve,deposit_confound,cell_sampling,cell_states > outputs/launches/noise_20261012.log 2>&1 &
+OMP_NUM_THREADS=32 nohup hpc/run.sh linear-model configs/linear_model/default_linear_model.yaml --run-id $R \
+  > outputs/launches/$R.log 2>&1 &
 ```
 
 The run directory is `outputs/linear_model/<run_id>/{run_config.json, rows/<experiment>__<n>.json, results.md}`.

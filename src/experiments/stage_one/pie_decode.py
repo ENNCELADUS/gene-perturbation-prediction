@@ -176,15 +176,12 @@ def forward_tensors(
     heads: bool,
     logits: bool = False,
     precise: bool = False,
-    memory: Any | None = None,
 ) -> dict[str, Any]:
     """PIE's forward on one batch, on the device: the mean latent, the decoder
     features pooled over the panel and at ``own_index``, the delta-p expectation
     per panel gene (heads) and its logits (``logits``); ``precise`` runs in
     float32 instead of the checkpoint's precision. The control and query caches
-    (``pie.cache``) are keyed by precision and the batch's lines. ``memory``, the
-    batch's encoded latents when given (``owner_memory``), replaces encoding the
-    batch."""
+    (``pie.cache``) are keyed by precision and the batch's lines."""
     import torch
 
     model = pie.model
@@ -196,8 +193,7 @@ def forward_tensors(
     group = batch.groups[0]
     lines = tuple(batch.ctx_names)
     with torch.inference_mode(), autocast(pie, precise):
-        if memory is None:
-            memory = model._encode(batch)[group.rows]
+        memory = model._encode(batch)[group.rows]
         keys = memory_keys(model, memory)
         total = int(group.gene_ids.shape[0])
         size = model.cfg.inference_chunk_size

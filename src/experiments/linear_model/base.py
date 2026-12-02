@@ -134,8 +134,7 @@ def base_on(
 ) -> RunBase:
     """``load_base`` on a given split and bulk-only lines; the space is the bulk
     genes that at least ``space_share`` of ``space_lines`` measure in pseudo-bulk
-    (default every one: the production fit passes its scored lines and a split
-    without validation or test). With
+    (default every one). With
     ``other_split`` (not the final split), the reference's line tables, pinned for
     the final split, leave out the split's held-out and excluded lines."""
     from src.data.prepared import read_manifest

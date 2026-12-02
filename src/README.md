@@ -8,7 +8,6 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 
 - `basal`: Raw-count helpers and memory-bounded readers of Perturb-seq sources.
 - `batches`: Batch records shared by the joint GeneEffect data, model and training code.
-- `cell_states`: Cell-state vocabularies (PIE stage-one design §3.5).
 - `context_pca`: Train-fit, eigen-scaled principal components of the Tx1 line context ``z_c`` (numpy only: preparation workers import this module without torch).
 - `datasets`: GeneEffect rows and anchor response conditions over prepared inputs.
 - `depmap`: Pinned DepMap matrices as ModelID x gene-symbol frames, Model.csv, and the reviewed identity table of the lines without a ModelID (`configs/benchmarks/sl_line_identities.csv`).
@@ -20,9 +19,9 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `labels`: DepMap GeneEffect labels by ModelID and what the training lines fit from them.
 - `ladder_cells`: Per-line cell inputs of the stage-one ladder (PIE's input, pseudo-bulk, per-gene spread, per-cell QC, HVG cells), each over every raw basal cell of the line; co-detection of two genes in the same cells (SL protocol §13).
 - `ladder_reader`: Readers of the stage-one inputs (``data/geneeffect_joint/v2/ladder/``, protocol §15) and their GPU-resident form, each array checked against ``lines.parquet`` and the decode panel; numpy, pandas and torch only, so ``.venv-pie`` reads them too.
-- `noise_inputs`: Per-line inputs of the noise diagnosis from a line's raw basal cells.
+- `noise_inputs`: Per-line cell draws and per-cell program scores from a line's raw basal cells (the stage-one summaries read the program scores).
 - `prepared`: Prepared joint-training inputs (``lines/<ModelID>.npz``, ``response/`` and the ``prepared_inputs.json`` manifest, written last), opened with train-only fitting or a checkpoint's restored state.
-- `linear_model_offsets`: The linear model's export (``hpc/run.sh linear-model-export``) as the joint model reads it.
+- `linear_model_offsets`: A linear model export (``export/``) as the joint model reads it.
 - `pseudobulk`: Per-line pseudo-bulk.
 - `q_sc`: Per-gene basal expression summaries ``q_sc`` of one cell line.
 - `response`: The response anchors' observed perturbation responses, from source to prepared targets.
@@ -91,11 +90,10 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `bridge`: The per-gene affine bridge from quantile-normalised pseudo-bulk to bulk, and what the bridge kinds share.
 - `folds`: Patient-grouped, seeded folds of training-side lines.
 - `gene_features`: Features of gene g in line c.
-- `noise`: Statistics of the noise diagnosis.
+- `noise`: Statistics that the stage-one inputs and report use (program features, cell-cluster shares, within-gene R²).
 - `linear-model`: The linear model.
 - `reference`: The pinned reference tables of the linear model.
 - `ridge`: Closed-form ridge stages of the linear model, each with a per-gene intercept.
-- `single_cell`: Per-gene single-cell statistics of a line's basal cells (the prepared ``q_sc`` caches: log-space mean, detected fraction, log-space variance) stacked on the linear model as a two-stage ridge (protocol §13).
 - `space`: One expression space for bulk and pseudo-bulk.
 - `targets`: The metric's fixed definitions, fitted on the labelled training lines only.
 - `views`: Context views a query line can supply, computed identically from bulk and bridged pseudo-bulk.
@@ -136,14 +134,6 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `base`: The fitted linear model every linear model command shares.
 - `config`: The linear model's configs.
 - `linear_model`: Linear model experiments.
-- `data_selected_analysis`: What the data-selected stage of the reference linear model carries.
-- `diagnosis`: What the noise diagnosis reads.
-- `noise_diagnosis`: What limits the default linear model.
-- `noise_report`: The noise diagnosis's ``results.md``.
-- `noise_sections`: The noise diagnosis's sections (protocol §14).
-- `linear_model_export`: Export of a linear model config's reference row for the single-cell correction.
-- `production`: Stage one's production fit: the reference row fitted once on every labelled line, one GeneEffect table for every single-cell line, which stage two reads.
-- `single_cell_stack`: Single-cell statistics stacked on a linear model run's export (protocol §13).
 
 ### `experiments/stage_one/` (`python -m` runs `run`)
 
@@ -151,9 +141,8 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `ladder_inputs`: The stage-one inputs under ``ladder_root`` (PIE stage-one design §5 Task 2; protocol §15).
 - `pie`: The frozen PIE as the ladder runs it.
 - `pie_decode`: PIE's decode as it runs it (``PieModel._decode_group``, step for step), with what does not change across genes hoisted, the gene pass over every line, and the check that it agrees with PIE's own data path.
-- `pie_precompute`: The frozen PIE's deltas for every line x panel gene, and on the cell-state pseudo-contexts (PIE stage-one design §3.2, §3.5; protocol §15), in ``.venv-pie``, with PIE's ``depmap_gene_effect`` token never served.
+- `pie_precompute`: The frozen PIE's deltas for every line x panel gene (PIE stage-one design §3.2; protocol §15), in ``.venv-pie``, with PIE's ``depmap_gene_effect`` token never served.
 - `pie_reproduction`: PIE reproduction (PIE stage-one design Task 1).
-- `pie_states`: The frozen PIE on cell-state pseudo-contexts (design §3.5, Task 8).
 - `linear_model_reference`: The default linear model's reference row refitted on the stage-one frame's mean channel, the like-for-like linear reference (PIE stage-one design Task 3; protocol §16), with its out-of-fold predictions, each fold's own predictions (the fold runs' input) and the expression components the components reader reads.
 - `report`: A stage-one report.
 - `resident`: What a stage-one run keeps on the device.
@@ -175,13 +164,3 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `paris`: Python port of PARIS (`third_party/paris`): random forests of each dependency gene's GeneEffect on the expression of the training-side lines; with `sl_split`, it scores the held-out rows of the multi-study SL benchmark (selected pair's importance, else 0), in shards that `--merge` joins.
 - `slidr`: Python port of SLIdR (`third_party/slidr`): per lineage of the training-side lines, the rank-sum test of a gene's GeneEffect in the lines with a driver altered against the wild-type lines; it scores the held-out rows of the multi-study SL benchmark by the held line's lineage.
 - `stage_two`: Stage two, first run (SL protocol §10): a PARIS head and a viability-embedding head, scored per held-out line and screen of the SL screen benchmark against their controls.
-
-### `experiments/states/`
-
-- `config`: The cell-state telemetry's config (protocol §17).
-- `inputs`: The ``inputs`` step.
-- `programs`: Program (cNMF, starCAT-style reference and usages) and scVI fits of the cell-state vocabularies (protocol §17), run in ``.venv-states`` from the plan the ``fit`` step writes; it exchanges files only.
-- `report`: The ``report`` step.
-- `state_telemetry`: The cell-state telemetry CLI (protocol §17).
-- `telemetry`: A cell-state telemetry run.
-- `vocabularies`: The state vocabularies.

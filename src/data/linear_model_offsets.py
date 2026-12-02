@@ -1,4 +1,4 @@
-"""The linear model's export (``hpc/run.sh linear-model-export``) as the joint model
+"""A linear model run's export (``export/``) as the joint model
 reads it: per-line residual predictions in residual-SD units, which must share the
 model's gene order and residual SD."""
 

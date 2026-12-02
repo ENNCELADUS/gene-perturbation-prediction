@@ -7,11 +7,6 @@ Usage: hpc/run.sh all CONFIG [--run-id ID] [--gpus 0,1,2,3]
        hpc/run.sh revision CONFIG [--run-id ID] [--gpus 0,1,2,3]
        hpc/run.sh test CHECKPOINT
        hpc/run.sh linear-model CONFIG [--run-id ID] [--experiments A,B]   (linear model, CPU)
-       hpc/run.sh linear-model-selected CONFIG --run-id ID   (the reference linear model's data-selected genes, CPU)
-       hpc/run.sh linear-model-export CONFIG --run-id ID   (the reference linear model's predictions for the correction, CPU)
-       hpc/run.sh linear-model-production CONFIG --sl-split SPLIT --run-id ID   (stage one's production fit for stage two, CPU)
-       hpc/run.sh linear-model-stack CONFIG --run-id ID   (single-cell statistics stacked on a linear model export, CPU)
-       hpc/run.sh linear-model-noise CONFIG --run-id ID [--sections A,B]   (what limits the linear model, CPU)
        hpc/run.sh pie-reproduce --run-id ID [--device cuda] [--steps fetch,download,evaluate,compare]   (PIE's released checkpoints, GPU)
        hpc/run.sh ladder-inputs CONFIG [--steps lines,cells,mean,summaries|tx1] [--shard I/N]   (stage-one inputs; tx1 on a GPU)
        hpc/run.sh pie-precompute CONFIG --steps rescore|pilot|basis|full|assemble [--shard I/N] [--device cuda]   (frozen-PIE deltas, GPU)
@@ -33,8 +28,6 @@ Usage: hpc/run.sh all CONFIG [--run-id ID] [--gpus 0,1,2,3]
        hpc/run.sh sl-pie-pass CONFIG --steps tables|pass|measured|rescore|own_task [--shard I/N] [--device cuda]   (PIE's profile changes for the PIE editor, GPU, .venv-pie)
        hpc/run.sh sl-pie-editor CONFIG --run-id ID   (the SL backbone with the PIE editor, CPU)
        hpc/run.sh sl-gene-in-line CONFIG --steps tx1_gene|pie_change|wide_expression|cell_spread|paralog_buffer|complex_buffer|partner_low|depmap_mutation|depmap_copy_number|line_context_text|line_cellosaurus_text|line_lineage|line_dna_signatures|line_rppa|line_metabolites|line_mirna|line_histone|protein_abundance|promoter_methylation [--shard I/N]   (the gene-in-line caches and the context-input tables of the SL model, one step for each call: Tx1-3B on a GPU, the other steps on CPU)
-       hpc/run.sh cell-states CONFIG --steps fit,project,inputs|report   (cell-state telemetry, CPU; fit runs STATES_PYTHON, scVI on a GPU)
-       hpc/run.sh pie-precompute CONFIG --steps states|assemble_states --set NAME[,NAME]|ALL [--shard I/N]   (frozen PIE on state inputs, GPU)
 PYTHON_BIN overrides the H20 .venv-tx1/bin/python environment; pie-reproduce,
 pie-precompute and the stage-one commands except stage-one-linear-model always run in
 .venv-pie.
@@ -45,17 +38,6 @@ GPU step; --gpus restricts it to the listed ids among the visible ones.
 `linear-model` runs the named experiments (default: all) of a linear model
 config: every bridge setting, block set and penalty, scored on validation and
 test, into outputs/linear_model/<id>/ (rows/, results.md).
-`linear-model-selected` fits the config's reference row and tabulates its
-data-selected stage into outputs/linear_model/<id>/data_selected/.
-`linear-model-export` writes the config's reference row, out of fold for the
-single-cell training lines, into outputs/linear_model/<id>/export/.
-`linear-model-production` fits the config's reference row once on every labelled line
-(stage one's production fit) and writes the GeneEffect of every single-cell
-line into outputs/linear_model/<id>/production/; stage two reads it.
-`linear-model-stack` stacks each arm's single-cell statistics on the export of the
-config's linear_model_run, into outputs/linear_model/<id>/single_cell_stack/.
-`linear-model-noise` runs the noise diagnosis's sections (default: all) against the
-config's linear_model_run, into outputs/linear_model/<id>/noise/.
 `pie-reproduce` fetches PIE's released checkpoints, scores them with the
 vendored PIE on their test splits and compares the released metrics, into
 outputs/pie_reproduction/<id>/ (results.md); PIE's assets go to data/pie/
@@ -76,12 +58,6 @@ skipped); `stage-one-report`
 scores a report config's rows into outputs/stage_one/<task>/<config stem>/
 (results.md); `stage-one-linear-model` writes the linear model reference the report and the
 components reader read.
-`cell-states` runs the state telemetry of a configs/stage_one/states config
-(src.experiments.states.state_telemetry): `fit` writes the fit samples and plan, runs
-src.experiments.states.programs in STATES_PYTHON (default .venv-states/bin/python,
-built by hpc/states/setup.sh) for the cNMF programs and scVI, then fits the
-mixtures; `project`, `inputs` and `report` follow. `pie-precompute` on the same
-config with `--steps states --set ALL` runs the frozen PIE on the state inputs.
 EOF
 }
 
@@ -91,7 +67,7 @@ if [[ $# == 0 || $1 == --help || $1 == -h ]]; then
 fi
 command=$1
 shift
-case "$command" in all|revision|test|linear-model|linear-model-selected|linear-model-export|linear-model-production|linear-model-stack|linear-model-noise|pie-reproduce|ladder-inputs|pie-precompute|gene-sources|stage-one|stage-one-queue|stage-one-report|stage-one-linear-model|sl-paris|sl-slidr|sl-stage-two|sl-baselines|sl-conditional|sl-embedding|sl-embedding-queue|sl-codetection|sl-line-specificity|sl-target-options|sl-pie-pass|sl-pie-editor|sl-gene-in-line|cell-states) ;; *) usage >&2; exit 2 ;; esac
+case "$command" in all|revision|test|linear-model|pie-reproduce|ladder-inputs|pie-precompute|gene-sources|stage-one|stage-one-queue|stage-one-report|stage-one-linear-model|sl-paris|sl-slidr|sl-stage-two|sl-baselines|sl-conditional|sl-embedding|sl-embedding-queue|sl-codetection|sl-line-specificity|sl-target-options|sl-pie-pass|sl-pie-editor|sl-gene-in-line) ;; *) usage >&2; exit 2 ;; esac
 if [[ $# == 0 ]]; then usage >&2; exit 2; fi
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
@@ -110,18 +86,10 @@ case "$command" in
   all) exec "$python_bin" -m src.experiments.joint.all "$@" ;;
   revision) exec "$python_bin" -m src.experiments.joint.revision "$@" ;;
   linear-model) exec "$python_bin" -m src.experiments.linear_model.linear_model "$@" ;;
-  linear-model-selected) exec "$python_bin" -m src.experiments.linear_model.data_selected_analysis "$@" ;;
-  linear-model-export) exec "$python_bin" -m src.experiments.linear_model.linear_model_export "$@" ;;
-  linear-model-production) exec "$python_bin" -m src.experiments.linear_model.production "$@" ;;
-  linear-model-stack) exec "$python_bin" -m src.experiments.linear_model.single_cell_stack "$@" ;;
-  linear-model-noise) exec "$python_bin" -m src.experiments.linear_model.noise_diagnosis "$@" ;;
   pie-reproduce)
     pie_environment
     exec "$repo_root/.venv-pie/bin/python" -m src.experiments.stage_one.pie_reproduction "$@" ;;
   ladder-inputs) exec "$python_bin" -m src.experiments.stage_one.ladder_inputs "$@" ;;
-  cell-states)
-    export STATES_PYTHON=${STATES_PYTHON:-"$repo_root/.venv-states/bin/python"}
-    exec "$python_bin" -m src.experiments.states.state_telemetry "$@" ;;
   pie-precompute)
     pie_environment
     exec "$repo_root/.venv-pie/bin/python" -m src.experiments.stage_one.pie_precompute "$@" ;;
