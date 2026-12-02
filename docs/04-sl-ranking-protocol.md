@@ -491,7 +491,8 @@ dependency reader. The line encoder, the context editor, the pair scorer and the
 `hpc/run.sh sl-codetection`, `hpc/run.sh sl-conditional` with `configs/sl/conditional_wide.yaml`,
 `conditional_codetection.yaml` and `conditional_codetection_shuffled.yaml`, then `hpc/run.sh sl-baselines
 configs/sl/benchmark_single_cell_inputs.yaml`; [plan](specs/2026-11-12-pie-and-single-cell-plan.md), round C parts 1
-and 3. Each part changes one thing of the §11 backbone and is its own run.
+and 3. Each part changes one thing of the §11 backbone and is its own run. The code of both parts is removed; read it
+with `git show c15f2c9:src/experiments/sl/conditional.py` and `git show c15f2c9:src/experiments/prepare.py`.
 
 - **Each line read in the genes it measures.** The config key `space_measured_share` (null: the §11 space, the genes
   that every held-out line measures in pseudo-bulk, 6,523) sets the reader's space to the bulk genes that at least
@@ -638,7 +639,8 @@ model trains on.
 
 `head_target` in the `sl_conditional` config (`src/experiments/sl/conditional.py`): `call`, the screen's SL call, or
 `ramp`, §16's best target. `configs/sl/conditional_buffer_ramp.yaml` is `conditional_buffer.yaml` (§12) with
-`head_target: ramp`; the harness config is `configs/sl/benchmark_ramp_head.yaml`.
+`head_target: ramp`; the harness config is `configs/sl/benchmark_ramp_head.yaml`. The option is removed; read it with
+`git show c15f2c9:src/experiments/sl/conditional.py`.
 
 - **Target.** The rank of a row's score inside its screen, turned so that the study's SL calls are high, then its top
   10% as a ramp from 0 to 1 (0 below it). A row without a score keeps its call.
