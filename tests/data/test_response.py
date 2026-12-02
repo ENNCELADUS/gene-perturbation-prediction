@@ -17,7 +17,6 @@ from src.data.response import (
     XatlasOrionSource,
     control_library_sizes,
     load_response_sources,
-    open_response_targets,
     read_response_part,
     response_bags,
     response_cells,
@@ -165,15 +164,21 @@ def test_part_file_round_trip_gives_the_same_bags(tmp_path):
         np.testing.assert_array_equal(streamed, bag)
 
 
+def _keys(directory):
+    conditions = pd.read_parquet(directory / "conditions.parquet")
+    return list(zip(conditions["model_id"], conditions["gene"], strict=True))
+
+
 def test_response_cache_roundtrip_and_overwrite(tmp_path):
     keys = [("ACH-1", "A"), ("ACH-2", "B")]
     bags = [np.ones((2, 3), dtype=np.float32), np.full((1, 3), 2.0, dtype=np.float32)]
     write_response_targets(tmp_path / "response", keys, [2, 1], 3, iter(bags))
-    cache = open_response_targets(tmp_path / "response")
-    assert cache.keys == tuple(keys)
-    np.testing.assert_array_equal(cache.target_bag(1), bags[1])
+    assert _keys(tmp_path / "response") == keys
+    cells = np.load(tmp_path / "response" / "target_cells.npy")
+    offsets = np.load(tmp_path / "response" / "offsets.npy")
+    np.testing.assert_array_equal(cells[offsets[1] : offsets[2]], bags[1])
     write_response_targets(tmp_path / "response", keys[:1], [2], 3, bags[:1])
-    assert open_response_targets(tmp_path / "response").keys == (keys[0],)
+    assert _keys(tmp_path / "response") == keys[:1]
     assert [p.name for p in tmp_path.iterdir()] == ["response"]
 
 

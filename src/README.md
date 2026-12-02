@@ -7,7 +7,7 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 ### `data/`
 
 - `basal`: Raw-count helpers and memory-bounded readers of Perturb-seq sources.
-- `context_pca`: Train-fit, eigen-scaled principal components of the Tx1 line context ``z_c`` (numpy only: preparation workers import this module without torch).
+- `context_pca`: Train-fit, eigen-scaled principal components of one row of features per line ``z_c`` (numpy only).
 - `depmap`: Pinned DepMap matrices as ModelID x gene-symbol frames, Model.csv, and the reviewed identity table of the lines without a ModelID (`configs/benchmarks/sl_line_identities.csv`).
 - `embeddings`: Precomputed ESM2 gene embeddings keyed by upper-case symbol.
 - `expression`: STATE's expression space, as arc-state's ``preprocess_train``.
@@ -15,11 +15,10 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `gene_sources`: Gene sources of the stage-one gene encoder (ladder design §4.4), aligned to the GeneEffect gene axis.
 - `io`: Atomic file writes every step shares, and plain-JSON conversion.
 - `labels`: DepMap GeneEffect labels by ModelID and what the training lines fit from them.
-- `ladder_cells`: Per-line cell inputs of the stage-one ladder (PIE's input, pseudo-bulk, per-gene spread, per-cell QC, HVG cells), each over every raw basal cell of the line; co-detection of two genes in the same cells (SL protocol §13).
+- `ladder_cells`: Per-line cell inputs of the stage-one ladder (PIE's input, pseudo-bulk, per-gene spread, per-cell QC, HVG cells), each over every raw basal cell of the line.
 - `ladder_reader`: Readers of the stage-one inputs (``data/geneeffect_joint/v2/ladder/``, protocol §15) and their GPU-resident form, each array checked against ``lines.parquet`` and the decode panel; numpy, pandas and torch only, so ``.venv-pie`` reads them too.
 - `noise_inputs`: Per-line cell draws and per-cell program scores from a line's raw basal cells (the stage-one summaries read the program scores).
-- `prepared`: Prepared joint-training inputs (``lines/<ModelID>.npz``, ``response/`` and the ``prepared_inputs.json`` manifest, written last), opened with train-only fitting or a checkpoint's restored state.
-- `linear_model_offsets`: A linear model export (``export/``) as the joint model reads it.
+- `prepared`: Prepared inputs (``lines/<ModelID>.npz``, ``response/`` and the ``prepared_inputs.json`` manifest, written last): one line's arrays and the manifest.
 - `pseudobulk`: Per-line pseudo-bulk.
 - `q_sc`: Per-gene basal expression summaries ``q_sc`` of one cell line.
 - `response`: The response anchors' observed perturbation responses, from source to prepared targets.

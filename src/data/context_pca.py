@@ -1,5 +1,5 @@
-"""Train-fit, eigen-scaled principal components of the Tx1 line context ``z_c``
-(numpy only: preparation workers import this module without torch)."""
+"""Train-fit, eigen-scaled principal components of one row of features per line
+``z_c`` (numpy only)."""
 
 from __future__ import annotations
 
@@ -9,13 +9,6 @@ from dataclasses import dataclass, field
 import numpy as np
 
 STATE_KEYS = ("mean", "scale", "components", "score_scale")
-
-
-def pooled_context(controls_tx1: np.ndarray) -> np.ndarray:
-    """``z_c``: per-dimension mean and population variance of the cells, float64."""
-    cells = np.asarray(controls_tx1, dtype=np.float64)
-    mean = cells.mean(axis=0)
-    return np.concatenate((mean, np.square(cells - mean).mean(axis=0)))
 
 
 @dataclass(frozen=True)

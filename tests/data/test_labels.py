@@ -14,9 +14,7 @@ from src.data.labels import (
     load_geneeffect_long,
     parse_gene_symbol,
 )
-from src.data.prepared import load_inputs
 from src.data.splits import FixedSplit
-from tests.fixtures.prepared import make_prepared_fixture
 
 
 def _split() -> FixedSplit:
@@ -222,47 +220,3 @@ def test_residual_scale_rejects_nonpositive_floor_and_missing_data() -> None:
         fit_residual_scale(labels, ["T1"], ["A", "B"], floor_percentile=50)
     with pytest.raises(ValueError, match="between 0 and 100"):
         fit_residual_scale(labels, train, ["A", "B"], floor_percentile=101)
-
-
-def test_selective_genes_and_residual_scale_round_trip(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import src.data.prepared as prepared
-
-    config = make_prepared_fixture(tmp_path)
-    config["features"]["selective_min_lines"] = 2
-    wide = pd.read_csv(config["paths"]["gene_effect"], index_col=0).astype(float)
-    # G0: two of the five supervised training lines depend on it.
-    wide.iloc[:5, wide.columns.get_loc("G0 (1)")] = [-1.0, -1.0, 0.0, 0.0, 0.0]
-    wide.to_csv(config["paths"]["gene_effect"])
-    fitted = load_inputs(config)
-    assert fitted.selective_genes == frozenset({"G0"})
-    assert list(fitted.residual_scale.index) == list(fitted.genes)
-    assert np.isfinite(fitted.residual_scale.to_numpy()).all()
-    assert (fitted.residual_scale.to_numpy() > 0).all()
-
-    state = fitted.preprocessing_state()
-    assert state["selective_genes"] == ["G0"]
-    assert state["residual_scale"]["symbols"] == list(fitted.genes)
-
-    def forbidden(*args, **kwargs):
-        raise AssertionError("restore must not refit")
-
-    monkeypatch.setattr(prepared, "fit_selective_genes", forbidden)
-    monkeypatch.setattr(prepared, "fit_residual_scale", forbidden)
-    restored = load_inputs(config, preprocessing=state)
-    assert restored.selective_genes == fitted.selective_genes
-    pd.testing.assert_series_equal(restored.residual_scale, fitted.residual_scale)
-
-    for missing in ("selective_genes", "residual_scale"):
-        broken = {k: v for k, v in state.items() if k != missing}
-        with pytest.raises(ValueError, match=missing):
-            load_inputs(config, preprocessing=broken)
-    both = {
-        k: v for k, v in state.items() if k not in ("selective_genes", "residual_scale")
-    }
-    with pytest.raises(ValueError, match="selective_genes, residual_scale"):
-        load_inputs(config, preprocessing=both)
-    state["residual_scale"]["values"][0] = 0.0
-    with pytest.raises(ValueError, match="finite and positive"):
-        load_inputs(config, preprocessing=state)

@@ -1,15 +1,7 @@
-# The joint config of the linear model configs: configs/geneeffect_joint.yaml with another output_root.
+# The joint config of the linear model configs: a copy of configs/geneeffect_joint.yaml.
 # It stays because the linear model run directories record this path in run_config.json.
-output_root: outputs/geneeffect_revision
 prepared_root: data/geneeffect_joint/v2
 features: {cells_per_context: 128, variable_gene_min_observations: 5, variable_gene_percentile: 75, selective_min_lines: 5, selective_max_fraction: 0.9, residual_sd_floor_percentile: 10}
-model:
-  cell_sentence_len: 64
-  esm2_adapter_hidden: 512
-  head_blocks: {use_delta_proj: true, use_s: true}
-  factor_rank: 64
-  context_components: 128
-  dropout: 0.1
 preparation:
   response_max_cells_per_gene: 128
   response_sampling_seed: 42
