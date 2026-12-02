@@ -3,7 +3,8 @@
 Updated 2026-10-23. This is the **separate SL-pair protocol** under
 [the research blueprint](01-blueprint.md); its rules are in §8. It builds on the backbone defined by the
 [GeneEffect protocol](03-geneeffect-protocol.md) (§4). The first stage-two run, on the screen benchmark with the
-stage-one backbone, is §10; §2–§6 and §9 describe the earlier, unbuilt design.
+stage-one backbone, is §10; §2–§6 and §9 describe the earlier, unbuilt design. The harness configs of the sections
+before §24 are removed; read one with `git show c15f2c9:configs/sl/<name>.yaml`.
 
 **Superseded in part (2026-10-09, benchmark 2026-10-11).** The [research blueprint](01-blueprint.md#3-task-formulation) now fixes
 the SL task differently, and this protocol is rewritten to match before stage two is implemented:

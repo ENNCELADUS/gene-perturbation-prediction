@@ -358,6 +358,9 @@ Stage one and stage two are separate (decision 2026-11-04). The stage-one benchm
 2026-11-12, stage two reads the SL backbone's GeneEffect table, fitted without the SL held-out lines (below).
 `linear-model-production` (one fit on every labelled line) is kept for reference only: it reads the GeneEffect of
 most SL held-out lines.
+`configs/sl/benchmark_auprc_selection.yaml` is the one harness config: it scores every run below under the selection
+rule of 2026-12-02. The harness configs of the earlier studies are removed; read one with
+`git show c15f2c9:configs/sl/<name>.yaml`.
 
 `sl-conditional` (`src.experiments.sl.conditional`, SL protocol §11 and §12) is the modular SL backbone. It fits
 the reader of its linear model config on the SL split's training side (training lines out of fold) and writes
@@ -404,15 +407,11 @@ dependency alone (measured GeneEffect at or above −0.5). Table 5 gives the per
 control) pair in the config's `paired_differences`, with the same line bootstrap.
 
 ```bash
-OMP_NUM_THREADS=32 MKL_NUM_THREADS=32 nohup bash -c "hpc/run.sh sl-conditional configs/sl/conditional.yaml \
-  --run-id conditional_seed0 \
-  && hpc/run.sh sl-baselines configs/sl/benchmark_baselines.yaml --run-id benchmark_backbone_seed0" \
-  > outputs/launches/sl_backbone_chain.log 2>&1 &
-# the buffer-aware reader (SL protocol §12), then the harness with both backbone runs
+OMP_NUM_THREADS=32 MKL_NUM_THREADS=32 nohup hpc/run.sh sl-conditional configs/sl/conditional.yaml \
+  --run-id conditional_seed0 > outputs/launches/conditional_seed0.log 2>&1 &
+# the buffer-aware reader (SL protocol §12)
 OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 nohup hpc/run.sh sl-conditional configs/sl/conditional_buffer.yaml \
   --run-id conditional_buffer_seed0 > outputs/launches/conditional_buffer_seed0.log 2>&1 &
-OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 nohup hpc/run.sh sl-baselines configs/sl/benchmark_baselines.yaml \
-  --run-id benchmark_buffer_seed0 > outputs/launches/benchmark_buffer_seed0.log 2>&1 &
 ```
 
 The gene-knowledge, cell-set model (SL protocol §18) is one run on one GPU: `sl-embedding` pretrains the model on the
@@ -460,7 +459,6 @@ CUDA_VISIBLE_DEVICES=1 setsid nohup hpc/run.sh sl-embedding configs/sl/embedding
   --run-id embedding_mean_token_seed0 > outputs/launches/embedding_mean_token_seed0.log 2>&1 < /dev/null &
 # the basal-input controls of a run that finished before 2026-11-20 (a later run writes them itself)
 CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding configs/sl/embedding.yaml --run-id embedding_seed0 --basal-input-controls
-hpc/run.sh sl-baselines configs/sl/benchmark_embedding.yaml --run-id benchmark_embedding_seed0_v3
 ```
 
 `sl-gene-in-line` (`src.experiments.sl.gene_in_line`) writes the gene-in-line caches of the line term
@@ -492,8 +490,6 @@ for NAME in embedding_direct embedding_direct_mean_token embedding_direct_pie_ch
     > outputs/launches/${NAME}_seed0_v2.log 2>&1 < /dev/null &
   i=$((i + 1))
 done
-# when the four runs have finished
-hpc/run.sh sl-baselines configs/sl/benchmark_line_term.yaml --run-id benchmark_line_term_seed0_v2
 ```
 
 The study of the cross-line loss and the local gene-in-line data (SL protocol §20) is seven CPU cache steps, the
@@ -515,8 +511,6 @@ for NAME in cross_line_frozen cross_line_joint cross_line_genes_input cross_line
     > outputs/launches/${NAME}_seed0.log 2>&1 < /dev/null &
   i=$((i + 1))
 done
-# when the five runs have finished
-hpc/run.sh sl-baselines configs/sl/benchmark_cross_line.yaml --run-id benchmark_cross_line_seed0_v2
 ```
 
 The rows of SL protocol §21 are the wide row on the v2 caches (`cross_line_wide_v2`), then that row with one change
@@ -539,8 +533,6 @@ for NAME in cross_line_wide_v2 cross_line_80_lines cross_line_wide_token cross_l
     > outputs/launches/${NAME}_seed0.log 2>&1 < /dev/null &
   i=$((i + 1))
 done
-# when the four runs have finished
-hpc/run.sh sl-baselines configs/sl/benchmark_context_rows.yaml --run-id benchmark_context_rows_seed0
 ```
 
 Since 2026-12-01 the bulk-RNA training lines are default (SL protocol §22). The default model is the model of
@@ -570,7 +562,6 @@ both the same list, `--shard 0/2` in one and `--shard 1/2` in the other:
 ```bash
 setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 configs/sl/head_*.yaml \
   configs/sl/embedding_direct_bulk_lines.yaml > outputs/launches/head_study_queue.log 2>&1 < /dev/null &
-hpc/run.sh sl-baselines configs/sl/benchmark_head_study.yaml --run-id benchmark_head_study_seed0
 ```
 
 The head study chose the linear head (`configs/sl/head_linear.yaml`), the default model since. The input arms are
@@ -591,7 +582,6 @@ setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3,0,1,2,3,0,1,2,3 config
   configs/sl/*_gate.yaml configs/sl/protein_abundance_add.yaml configs/sl/promoter_methylation_add.yaml \
   > outputs/launches/line_context_queue.log 2>&1 < /dev/null &
 hpc/run.sh sl-embedding-queue --gpus 0,1 --seed 1 configs/sl/head_linear.yaml configs/sl/protein_abundance_add.yaml
-hpc/run.sh sl-baselines configs/sl/benchmark_line_context.yaml --run-id benchmark_line_context_seed0_final
 ```
 
 The text of each line is built on the Mac without a key (`... -m src.data.builders.cellosaurus_context --out DIR
@@ -640,7 +630,7 @@ hpc/run.sh sl-baselines configs/sl/benchmark_auprc_selection.yaml --run-id bench
 
 The runs of 2026-11-26 chose the phase of stage two by the rule of that date (line specificity within one
 standard error of the best validation recall; since 2026-12-01 the phase has the highest validation recall, SL
-protocol §8). The eleven runs that `benchmark_context_rows.yaml` reads were
+protocol §8). The eleven runs of SL protocol §20 and §21 were
 trained again under it, as `<config>_seed0_select`, three or two runs on each GPU:
 
 ```bash
@@ -652,16 +642,13 @@ for NAME in embedding_direct_mean_token embedding_direct_pie_change cross_line_f
     --run-id ${NAME}_seed0_select > outputs/launches/${NAME}_seed0_select.log 2>&1 < /dev/null &
   i=$((i + 1))
 done
-# when the eleven runs have finished
-hpc/run.sh sl-baselines configs/sl/benchmark_context_rows.yaml --run-id benchmark_context_rows_seed0_select
 ```
 
 Two single-cell parts of the backbone (SL protocol §13). `sl-codetection JOINT_CONFIG LABELS SL_SPLIT` reads the raw
 cells of each SL split line with labelled rows and writes, per line, the co-detection of each of its pairs (real and
 after each gene's counts are permuted across the cells) to `<prepared_root>/codetection/<ModelID>.parquet` (CPU,
 16 processes, about 5 minutes for 86 lines). `configs/sl/conditional_wide.yaml` reads each line in its own genes;
-`conditional_codetection.yaml` and `conditional_codetection_shuffled.yaml` add the two co-detection inputs to the head;
-`configs/sl/benchmark_single_cell_inputs.yaml` puts them beside the backbone rerun in the narrow space.
+`conditional_codetection.yaml` and `conditional_codetection_shuffled.yaml` add the two co-detection inputs to the head.
 
 ```bash
 OMP_NUM_THREADS=2 setsid nohup hpc/run.sh sl-codetection configs/revision/frozen_huber.yaml \
@@ -674,11 +661,10 @@ for run in conditional:single_cell_narrow_seed0 conditional_wide:conditional_wid
   setsid nohup hpc/run.sh sl-conditional configs/sl/${run%%:*}.yaml --run-id ${run#*:} \
     > outputs/launches/${run#*:}.log 2>&1 < /dev/null &
 done   # the co-detection runs after the cache
-hpc/run.sh sl-baselines configs/sl/benchmark_single_cell_inputs.yaml --run-id benchmark_single_cell_inputs_seed0
 ```
 
 The head trained on the top 10% of each screen's rank as a ramp (SL protocol §17) is the same run with
-`head_target: ramp` in the config. It runs beside the head trained on the SL call, then the harness scores both:
+`head_target: ramp` in the config. It runs beside the head trained on the SL call:
 
 ```bash
 export OMP_NUM_THREADS=100 MKL_NUM_THREADS=100
@@ -686,7 +672,6 @@ for run in conditional_buffer:conditional_buffer_call_seed0 conditional_buffer_r
   setsid nohup hpc/run.sh sl-conditional configs/sl/${run%%:*}.yaml --run-id ${run#*:} \
     > outputs/launches/${run#*:}.log 2>&1 < /dev/null &
 done
-hpc/run.sh sl-baselines configs/sl/benchmark_ramp_head.yaml --run-id benchmark_ramp_head_seed0
 ```
 
 The config's `extra_scores` adds scores from other harnesses, per (gene A, gene B), with the line and the design
@@ -723,11 +708,10 @@ hpc/run.sh sl-slidr configs/sl/slidr.yaml --run-id seed0   # outputs/sl/slidr/se
 
 SLIdR with the line in its lineage's test (`configs/sl/slidr_own_line.yaml`, SL protocol §22): a held-out line joins
 the fitted lines of its lineage for its own tests, with stage one's predicted GeneEffect where it has no measured one
-and the silenced flag of the wide-expression cache where it has no mutation calls. Then the harness on the two test sets:
+and the silenced flag of the wide-expression cache where it has no mutation calls:
 
 ```bash
 hpc/run.sh sl-slidr configs/sl/slidr_own_line.yaml --run-id own_line_seed0
-hpc/run.sh sl-baselines configs/sl/benchmark_slidr_own_line.yaml --run-id benchmark_slidr_own_line_seed0
 ```
 
 PARIS on the benchmark (`configs/sl/paris_benchmark.yaml`) fits each gene of a held-out pair on DepMap 26Q1
@@ -753,8 +737,7 @@ held-out line's measured GeneEffect, so that run is a reference row. With `--hel
 stage one's predicted GeneEffect (the SL backbone's `predictions.parquet`), and the fit keeps the training-side lines'
 measured GeneEffect, both on the predicted genes: that run is a baseline row. With `--mean-input`, each held-out line
 reads the training-side lines' mean of every line input (GeneEffect, expression, copy number, mutations): the
-context-ablated control of the same run. `configs/sl/benchmark_baseline_mean_input.yaml` scores it and the logistic
-regression's `head_ablated.parquet` beside their own-input scores (recall: own − mean input).
+context-ablated control of the same run.
 
 ```bash
 .venv-tx1/bin/python hpc/paralog/dekegel_scores.py --out outputs/sl/dekegel   # seconds
@@ -763,7 +746,6 @@ OMP_NUM_THREADS=32 .venv-tx1/bin/python hpc/paralog/kebabci.py --out outputs/sl/
   --held-gene-effect outputs/sl/conditional/conditional_seed0/predictions.parquet
 OMP_NUM_THREADS=32 .venv-tx1/bin/python hpc/paralog/kebabci.py --out outputs/sl/kebabci/predicted_mean_input_seed0 \
   --held-gene-effect outputs/sl/conditional/conditional_seed0/predictions.parquet --mean-input
-hpc/run.sh sl-baselines configs/sl/benchmark_baseline_mean_input.yaml --run-id benchmark_baseline_mean_input_seed0
 ```
 
 MiT4SL (`hpc/mit4sl/`, `.venv-mit4sl`: torch 2.6 on CUDA 12.4, PyG 2.6.1, torch-sparse built from source; the released
@@ -852,9 +834,8 @@ hpc/promptcasl/setup.sh
 OMP_NUM_THREADS=16 .venv-promptcasl/bin/python hpc/promptcasl/train.py --data data/promptcasl/benchmark \
   --out outputs/sl/promptcasl/seed0 --device 3
 
-# KG4SL on the fit lines, then the harness of the published baselines
+# KG4SL on the fit lines
 PYTHONPATH=third_party/kg4sl/src .venv-kg4sl/bin/python hpc/kg4sl/train.py --out outputs/sl/kg4sl/fit_lines_seed0
-hpc/run.sh sl-baselines configs/sl/benchmark_published.yaml --run-id benchmark_published_seed0
 ```
 
 ### Line-specific signal in the labels

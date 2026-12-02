@@ -17,8 +17,8 @@ labels: data/sl_studies/benchmark_v2/labels.parquet
 split: configs/benchmarks/cell_line_sl_split.json
 gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
 model: data/sl_dependency_v0/raw/depmap/Model.csv
-# the linear expression model's GeneEffect, as in configs/sl/benchmark_line_context.yaml: it also sets the genes of
-# the scored rows
+# the linear expression model's GeneEffect (configs/sl/conditional_buffer.yaml): it also sets the genes of the
+# scored rows
 stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
 extra_scores:
   # our model: one run for each sl_embedding config
@@ -88,7 +88,7 @@ extra_scores:
   text_qwen3: outputs/sl/embedding/text_qwen3_seed0_auprc/scores/embedding.parquet
   # the earlier model of this project: logistic regression on predicted GeneEffect
   buffer_head: outputs/sl/conditional/conditional_buffer_seed0_auprc/scores/head.parquet
-  # published baselines (configs/sl/benchmark_published.yaml, benchmark_slidr_own_line.yaml, benchmark_baselines.yaml)
+  # published baselines, each with the selection rule of its own paper
   promptcasl: outputs/sl/promptcasl/seed0/scores.parquet
   musl: outputs/sl/musl/seed0/scores.parquet
   kebabci_paralog_predicted: outputs/sl/kebabci/predicted_seed0/scores.parquet

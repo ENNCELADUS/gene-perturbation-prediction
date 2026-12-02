@@ -7,7 +7,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.experiments.sl import benchmark_baselines
 from src.experiments.sl.slidr import UNTESTED, irwin_hall_cdf, load_config, run
 
 
@@ -129,7 +128,3 @@ def test_the_own_line_config_is_the_published_form_with_one_change():
     own = load_config(Path("configs/sl/slidr_own_line.yaml"))
     assert published["own_line"] is None and own["own_line"] is not None
     assert published | {"own_line": own["own_line"]} == own
-    harness = benchmark_baselines.load_config(
-        Path("configs/sl/benchmark_slidr_own_line.yaml")
-    )
-    assert set(harness["extra_scores"]) <= set(benchmark_baselines.NAMES)
