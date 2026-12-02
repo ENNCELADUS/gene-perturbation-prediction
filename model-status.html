@@ -56,16 +56,20 @@ figure img { display: block; width: 100%; height: auto; border: 1px solid var(--
 table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 720px; table-layout: fixed;
   font-variant-numeric: tabular-nums; font-size: 0.875rem; line-height: 1.4; }
 th, td { padding: 7px 10px; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; overflow-wrap: break-word; }
-thead th small { display: block; font-size: 0.72rem; font-weight: 400; color: var(--muted); }
-thead th { font-size: 0.78rem; font-weight: 600; color: var(--muted); vertical-align: bottom; text-wrap: balance; }
+/* head: a rule above and below, a short rule under each group of columns, and no vertical rule; the first
+   column of a group is wider (<colgroup>), so white space parts the groups; each label breaks where <br> says */
+thead th { padding-block: 8px; border-bottom: 0; font-size: 0.75rem; font-weight: 600; line-height: 1.35;
+  color: var(--muted); vertical-align: bottom; }
+thead th.n { padding-left: 0; white-space: nowrap; }
 thead tr:first-child th { border-top: 1.5px solid var(--fg); }
 thead tr:last-child th, thead th[rowspan] { border-bottom: 1px solid var(--fg); }
 tbody:last-child tr:last-child td { border-bottom: 1.5px solid var(--fg); }
-th.grp { text-align: center; color: var(--fg); }
+th.grp { position: relative; padding: 11px 10px 7px 12px; text-align: center; font-size: 0.8125rem; color: var(--fg); }
+th.grp::after { content: ""; position: absolute; left: 12px; right: 10px; bottom: 0; border-bottom: 1px solid var(--muted); }
+th.grp small { margin-left: 0.35em; font-size: 0.75rem; font-weight: 400; color: var(--muted); }
 td.n, th.n { text-align: right; }
 td.n { white-space: nowrap; }
 table.wide { min-width: 940px; }
-.sep { border-left: 1.5px solid var(--rule); }
 /* the model column stays in view when the table scrolls sideways */
 .name { position: sticky; left: 0; z-index: 1; background: var(--bg); }
 td.name { padding-left: 20px; }
@@ -86,8 +90,8 @@ ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 <h1>SL benchmark: our models against the baselines</h1>
 <p class="lead">The contextual gene-embedding model ranks SL pairs in an unseen cell line above every published baseline. It does so on all test lines and on the test lines that have no measured GeneEffect.</p>
 <dl class="keys">
-<div><dt>Recall in the top 10%, all test lines (16)</dt><dd class="v">0.531</dd><dd>Best published baseline: 0.447 (PromptCASL).</dd></div>
-<div><dt>Recall in the top 10%, test lines without measured GeneEffect (5)</dt><dd class="v">0.478</dd><dd>Best published baseline: 0.406 (PromptCASL).</dd></div>
+<div><dt>Recall @ top 10%, all test lines (16)</dt><dd class="v">0.531</dd><dd>Best published baseline: 0.447 (PromptCASL).</dd></div>
+<div><dt>Recall @ top 10%, test lines without measured GeneEffect (5)</dt><dd class="v">0.478</dd><dd>Best published baseline: 0.406 (PromptCASL).</dd></div>
 <div><dt>AUROC, all test lines (16)</dt><dd class="v">0.800</dd><dd>Best published baseline: 0.778 (PromptCASL).</dd></div>
 </dl>
 <p class="muted">Status of <time datetime="2026-12-01">2026-12-01</time>. Cell lines: 44 training, 17 validation, 16 test; without measured GeneEffect: 6, 5 and 5 of them. The linear-head version also trains on the 36 bulk-RNA lines with SL labels. One seed for each model.</p>
@@ -107,39 +111,39 @@ ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 
 <section>
 <h2>Stage two: SL ranking</h2>
-<p class="cap" id="t1"><strong>Table 1.</strong> SL benchmark on the two test sets; higher is better, best in bold. All test lines: the 16 test lines. Without measured GeneEffect: the 5 test lines that DepMap has no GeneEffect for (SK-MEL-5, MeWo, HEK-293, MP41, 293T); they are a part of the first set. Each metric is the mean over the lines of the set. SLIdR: the line joins the lines of its lineage in the test (the published form reads only the lineage and gives 0.115 and 0.095 in recall). Ours: one version for each design, chosen on validation (SL protocol §8).</p>
+<p class="cap" id="t1"><strong>Table 1.</strong> SL benchmark on the two test sets; higher is better, best in bold. All test lines: the 16 test lines. Without measured GeneEffect: the 5 test lines that DepMap has no GeneEffect for (SK-MEL-5, MeWo, HEK-293, MP41, 293T); they are a part of the first set. Each metric is the mean over the lines of the set. Recall @ 10% FPR: the share of a screen's SL pairs above the top 10% of its other pairs (FPR: false-positive rate). Normalized AUPRC: (AUPRC − positive rate) / (1 − positive rate), 0 for a random ranking and 1 for a perfect one. SLIdR: the line joins the lines of its lineage in the test (the published form reads only the lineage and gives 0.115 and 0.095 in recall). Ours: one version for each design, chosen on validation (SL protocol §8).</p>
 <div class="wrap" role="region" aria-labelledby="t1" tabindex="0">
 <table class="wide">
-<colgroup><col style="width:17%"><col style="width:15%"><col span="8" style="width:8.5%"></colgroup>
-<thead><tr><th rowspan="2" class="name">Model</th><th rowspan="2">What it reads</th><th colspan="4" class="grp sep">All test lines <small>(mean over 16 lines)</small></th><th colspan="4" class="grp sep">Test lines without measured GeneEffect <small>(mean over 5 lines)</small></th></tr>
-<tr><th class="n sep">Recall in the top 10%&nbsp;↑</th><th class="n">Recall at 10% false positives&nbsp;↑</th><th class="n">AUROC&nbsp;↑</th><th class="n">Chance-corrected AUPRC&nbsp;↑</th><th class="n sep">Recall in the top 10%&nbsp;↑</th><th class="n">Recall at 10% false positives&nbsp;↑</th><th class="n">AUROC&nbsp;↑</th><th class="n">Chance-corrected AUPRC&nbsp;↑</th></tr></thead>
+<colgroup><col style="width:15.8%"><col style="width:15%"><col style="width:10%"><col span="3" style="width:8.2%"><col style="width:10%"><col span="3" style="width:8.2%"></colgroup>
+<thead><tr><th rowspan="2" scope="col" class="name">Model</th><th rowspan="2" scope="col">What it reads</th><th colspan="4" scope="colgroup" class="grp">All test lines <small>16 lines</small></th><th colspan="4" scope="colgroup" class="grp">Test lines without measured GeneEffect <small>5 lines</small></th></tr>
+<tr><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">Recall @<br>10% FPR</th><th scope="col" class="n">Normalized<br>AUPRC</th><th scope="col" class="n">AUROC</th><th scope="col" class="n">Recall @<br>top 10%</th><th scope="col" class="n">Recall @<br>10% FPR</th></tr></thead>
 <tbody>
 <tr class="group"><th colspan="10" scope="rowgroup"><span>Contextual gene-embedding model (ours)</span></th></tr>
-<tr class="ours"><td class="name">Tx1-3B cell tokens, linear pair head (default)</td><td class="what">Gene knowledge; Tx1-3B cell tokens; 80 training lines; no line term</td><td class="n sep"><b>0.531</b></td><td class="n"><b>0.559</b></td><td class="n"><b>0.800</b></td><td class="n">0.308</td><td class="n sep"><b>0.478</b></td><td class="n"><b>0.543</b></td><td class="n">0.802</td><td class="n"><b>0.307</b></td></tr>
-<tr class="ours"><td class="name">No cell tokens</td><td class="what">Gene knowledge; line expression</td><td class="n sep">0.505</td><td class="n">0.540</td><td class="n">0.789</td><td class="n">0.305</td><td class="n sep">0.405</td><td class="n">0.483</td><td class="n">0.778</td><td class="n">0.276</td></tr>
-<tr class="ours"><td class="name">Tx1-3B cell tokens + line term</td><td class="what">Gene knowledge; Tx1-3B cell tokens; PIE change</td><td class="n sep">0.502</td><td class="n">0.546</td><td class="n">0.784</td><td class="n"><b>0.312</b></td><td class="n sep">0.445</td><td class="n">0.533</td><td class="n">0.779</td><td class="n">0.284</td></tr>
-<tr class="ours"><td class="name">No cell tokens + cross-line loss</td><td class="what">Gene knowledge; line expression; cross-line loss; line term trained with the model</td><td class="n sep">0.524</td><td class="n">0.558</td><td class="n">0.798</td><td class="n">0.306</td><td class="n sep">0.440</td><td class="n">0.522</td><td class="n"><b>0.804</b></td><td class="n">0.242</td></tr>
+<tr class="ours"><td class="name">Tx1-3B cell tokens, linear pair head (default)</td><td class="what">Gene knowledge; Tx1-3B cell tokens; 80 training lines; no line term</td><td class="n">0.308</td><td class="n"><b>0.800</b></td><td class="n"><b>0.531</b></td><td class="n"><b>0.559</b></td><td class="n"><b>0.307</b></td><td class="n">0.802</td><td class="n"><b>0.478</b></td><td class="n"><b>0.543</b></td></tr>
+<tr class="ours"><td class="name">No cell tokens</td><td class="what">Gene knowledge; line expression</td><td class="n">0.305</td><td class="n">0.789</td><td class="n">0.505</td><td class="n">0.540</td><td class="n">0.276</td><td class="n">0.778</td><td class="n">0.405</td><td class="n">0.483</td></tr>
+<tr class="ours"><td class="name">Tx1-3B cell tokens + line term</td><td class="what">Gene knowledge; Tx1-3B cell tokens; PIE change</td><td class="n"><b>0.312</b></td><td class="n">0.784</td><td class="n">0.502</td><td class="n">0.546</td><td class="n">0.284</td><td class="n">0.779</td><td class="n">0.445</td><td class="n">0.533</td></tr>
+<tr class="ours"><td class="name">No cell tokens + cross-line loss</td><td class="what">Gene knowledge; line expression; cross-line loss; line term trained with the model</td><td class="n">0.306</td><td class="n">0.798</td><td class="n">0.524</td><td class="n">0.558</td><td class="n">0.242</td><td class="n"><b>0.804</b></td><td class="n">0.440</td><td class="n">0.522</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="10" scope="rowgroup"><span>Earlier model of this project (ours)</span></th></tr>
-<tr class="ours"><td class="name">Logistic regression on predicted GeneEffect</td><td class="what">Predicted GeneEffect; expression</td><td class="n sep">0.361</td><td class="n">0.365</td><td class="n">0.716</td><td class="n">0.156</td><td class="n sep">0.279</td><td class="n">0.330</td><td class="n">0.705</td><td class="n">0.125</td></tr>
+<tr class="ours"><td class="name">Logistic regression on predicted GeneEffect</td><td class="what">Predicted GeneEffect; expression</td><td class="n">0.156</td><td class="n">0.716</td><td class="n">0.361</td><td class="n">0.365</td><td class="n">0.125</td><td class="n">0.705</td><td class="n">0.279</td><td class="n">0.330</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="10" scope="rowgroup"><span>Published baselines</span></th></tr>
-<tr><td class="name">PromptCASL</td><td class="what">Line omics; pathways; BiomedBERT prompt</td><td class="n sep">0.447</td><td class="n">0.471</td><td class="n">0.778</td><td class="n">0.238</td><td class="n sep">0.406</td><td class="n">0.457</td><td class="n">0.775</td><td class="n">0.202</td></tr>
-<tr><td class="name">MuSL</td><td class="what">Single-cell expression of the two genes</td><td class="n sep">0.430</td><td class="n">0.454</td><td class="n">0.770</td><td class="n">0.206</td><td class="n sep">0.343</td><td class="n">0.389</td><td class="n">0.758</td><td class="n">0.184</td></tr>
-<tr><td class="name">Kebabci 2026 paralog classifier</td><td class="what">Paralogs; predicted GeneEffect</td><td class="n sep">0.395</td><td class="n">0.383</td><td class="n">0.664</td><td class="n">0.240</td><td class="n sep">0.378</td><td class="n">0.379</td><td class="n">0.646</td><td class="n">0.232</td></tr>
-<tr><td class="name">SLMGAE</td><td class="what">Gene graphs</td><td class="n sep">0.354</td><td class="n">0.374</td><td class="n">0.672</td><td class="n">0.143</td><td class="n sep">0.310</td><td class="n">0.339</td><td class="n">0.659</td><td class="n">0.117</td></tr>
-<tr><td class="name">KG4SL</td><td class="what">Knowledge graph</td><td class="n sep">0.309</td><td class="n">0.337</td><td class="n">0.648</td><td class="n">0.107</td><td class="n sep">0.285</td><td class="n">0.334</td><td class="n">0.674</td><td class="n">0.106</td></tr>
-<tr><td class="name">MVGCN-iSL</td><td class="what">Line omics; predicted GeneEffect; gene graphs</td><td class="n sep">0.306</td><td class="n">0.307</td><td class="n">0.705</td><td class="n">0.082</td><td class="n sep">0.268</td><td class="n">0.288</td><td class="n">0.736</td><td class="n">0.083</td></tr>
-<tr><td class="name">ESM4SL</td><td class="what">Protein sequences (ESM-2)</td><td class="n sep">0.276</td><td class="n">0.277</td><td class="n">0.663</td><td class="n">0.072</td><td class="n sep">0.246</td><td class="n">0.261</td><td class="n">0.656</td><td class="n">0.069</td></tr>
-<tr><td class="name">MiT4SL</td><td class="what">Knowledge graph; line-specific graph</td><td class="n sep">0.151</td><td class="n">0.138</td><td class="n">0.560</td><td class="n">0.022</td><td class="n sep">0.150</td><td class="n">0.157</td><td class="n">0.556</td><td class="n">0.033</td></tr>
-<tr><td class="name">Cilantro-SL</td><td class="what">Geneformer embeddings</td><td class="n sep">0.134</td><td class="n">0.116</td><td class="n">0.510</td><td class="n">0.012</td><td class="n sep">0.117</td><td class="n">0.118</td><td class="n">0.512</td><td class="n">0.016</td></tr>
-<tr><td class="name">SLIdR, line in its lineage's test</td><td class="what">GeneEffect and mutations of the lineage; the line's predicted GeneEffect where it has no measured one</td><td class="n sep">0.111</td><td class="n">0.093</td><td class="n">0.495</td><td class="n">0.000</td><td class="n sep">0.088</td><td class="n">0.087</td><td class="n">0.498</td><td class="n">0.001</td></tr>
+<tr><td class="name">PromptCASL</td><td class="what">Line omics; pathways; BiomedBERT prompt</td><td class="n">0.238</td><td class="n">0.778</td><td class="n">0.447</td><td class="n">0.471</td><td class="n">0.202</td><td class="n">0.775</td><td class="n">0.406</td><td class="n">0.457</td></tr>
+<tr><td class="name">MuSL</td><td class="what">Single-cell expression of the two genes</td><td class="n">0.206</td><td class="n">0.770</td><td class="n">0.430</td><td class="n">0.454</td><td class="n">0.184</td><td class="n">0.758</td><td class="n">0.343</td><td class="n">0.389</td></tr>
+<tr><td class="name">Kebabci 2026 paralog classifier</td><td class="what">Paralogs; predicted GeneEffect</td><td class="n">0.240</td><td class="n">0.664</td><td class="n">0.395</td><td class="n">0.383</td><td class="n">0.232</td><td class="n">0.646</td><td class="n">0.378</td><td class="n">0.379</td></tr>
+<tr><td class="name">SLMGAE</td><td class="what">Gene graphs</td><td class="n">0.143</td><td class="n">0.672</td><td class="n">0.354</td><td class="n">0.374</td><td class="n">0.117</td><td class="n">0.659</td><td class="n">0.310</td><td class="n">0.339</td></tr>
+<tr><td class="name">KG4SL</td><td class="what">Knowledge graph</td><td class="n">0.107</td><td class="n">0.648</td><td class="n">0.309</td><td class="n">0.337</td><td class="n">0.106</td><td class="n">0.674</td><td class="n">0.285</td><td class="n">0.334</td></tr>
+<tr><td class="name">MVGCN-iSL</td><td class="what">Line omics; predicted GeneEffect; gene graphs</td><td class="n">0.082</td><td class="n">0.705</td><td class="n">0.306</td><td class="n">0.307</td><td class="n">0.083</td><td class="n">0.736</td><td class="n">0.268</td><td class="n">0.288</td></tr>
+<tr><td class="name">ESM4SL</td><td class="what">Protein sequences (ESM-2)</td><td class="n">0.072</td><td class="n">0.663</td><td class="n">0.276</td><td class="n">0.277</td><td class="n">0.069</td><td class="n">0.656</td><td class="n">0.246</td><td class="n">0.261</td></tr>
+<tr><td class="name">MiT4SL</td><td class="what">Knowledge graph; line-specific graph</td><td class="n">0.022</td><td class="n">0.560</td><td class="n">0.151</td><td class="n">0.138</td><td class="n">0.033</td><td class="n">0.556</td><td class="n">0.150</td><td class="n">0.157</td></tr>
+<tr><td class="name">Cilantro-SL</td><td class="what">Geneformer embeddings</td><td class="n">0.012</td><td class="n">0.510</td><td class="n">0.134</td><td class="n">0.116</td><td class="n">0.016</td><td class="n">0.512</td><td class="n">0.117</td><td class="n">0.118</td></tr>
+<tr><td class="name">SLIdR, line in its lineage's test</td><td class="what">GeneEffect and mutations of the lineage; the line's predicted GeneEffect where it has no measured one</td><td class="n">0.000</td><td class="n">0.495</td><td class="n">0.111</td><td class="n">0.093</td><td class="n">0.001</td><td class="n">0.498</td><td class="n">0.088</td><td class="n">0.087</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="10" scope="rowgroup"><span>Control</span></th></tr>
-<tr><td class="name">Random score</td><td class="what">Random number</td><td class="n sep">0.124</td><td class="n">0.105</td><td class="n">0.519</td><td class="n">0.008</td><td class="n sep">0.097</td><td class="n">0.092</td><td class="n">0.526</td><td class="n">0.012</td></tr>
+<tr><td class="name">Random score</td><td class="what">Random number</td><td class="n">0.008</td><td class="n">0.519</td><td class="n">0.124</td><td class="n">0.105</td><td class="n">0.012</td><td class="n">0.526</td><td class="n">0.097</td><td class="n">0.092</td></tr>
 </tbody>
 </table>
 </div>
@@ -154,31 +158,32 @@ ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 <section>
 <h2>Where the result holds: seen and unseen lines and pairs</h2>
 <p>A pair is seen when the same study labelled it in a training line; else it is new. Every test line is unseen.</p>
-<p class="cap" id="t2"><strong>Table 2.</strong> Recall in the top 10% by row set, mean over lines; higher is better, best in bold. Seen lines: the training lines, in sample. Unseen lines: the 16 test lines. —: no score on the training rows. Source: <a href="results/sl_selection_seed0/host/benchmark_results.md">2026-11-26 run</a>.</p>
+<p class="cap" id="t2"><strong>Table 2.</strong> Recall @ top 10% by row set, mean over lines; higher is better, best in bold. Seen lines: the training lines, in sample. Unseen lines: the 16 test lines. —: no score on the training rows. Source: <a href="results/sl_selection_seed0/host/benchmark_results.md">2026-11-26 run</a>.</p>
 <div class="wrap" role="region" aria-labelledby="t2" tabindex="0">
 <table>
-<colgroup><col style="width:32%"><col span="4" style="width:17%"></colgroup>
-<thead><tr><th class="name">Model</th><th class="n sep">Seen lines, seen pairs (training)&nbsp;↑</th><th class="n">Unseen lines, seen pairs&nbsp;↑</th><th class="n">Unseen lines, new pairs&nbsp;↑</th><th class="n">Unseen lines, seen pairs that no training line called SL&nbsp;↑</th></tr></thead>
+<colgroup><col style="width:32%"><col style="width:16%"><col style="width:17%"><col style="width:14%"><col style="width:21%"></colgroup>
+<thead><tr><th rowspan="2" scope="col" class="name">Model</th><th scope="colgroup" class="grp">Seen lines <small>training</small></th><th colspan="3" scope="colgroup" class="grp">Unseen lines <small>16 test lines</small></th></tr>
+<tr><th scope="col" class="n">Seen pairs</th><th scope="col" class="n">Seen pairs</th><th scope="col" class="n">New pairs</th><th scope="col" class="n">Seen pairs that no<br>training line called SL</th></tr></thead>
 <tbody>
 <tr class="group"><th colspan="5" scope="rowgroup"><span>Contextual gene-embedding model (ours)</span></th></tr>
-<tr class="ours"><td class="name">No cell tokens</td><td class="n sep">0.923</td><td class="n">0.529</td><td class="n">0.434</td><td class="n">0.332</td></tr>
-<tr class="ours"><td class="name">Tx1-3B cell tokens + line term</td><td class="n sep">0.838</td><td class="n">0.508</td><td class="n"><b>0.534</b></td><td class="n">0.303</td></tr>
-<tr class="ours"><td class="name">No cell tokens + cross-line loss</td><td class="n sep"><b>0.970</b></td><td class="n"><b>0.548</b></td><td class="n">0.454</td><td class="n"><b>0.403</b></td></tr>
+<tr class="ours"><td class="name">No cell tokens</td><td class="n">0.923</td><td class="n">0.529</td><td class="n">0.434</td><td class="n">0.332</td></tr>
+<tr class="ours"><td class="name">Tx1-3B cell tokens + line term</td><td class="n">0.838</td><td class="n">0.508</td><td class="n"><b>0.534</b></td><td class="n">0.303</td></tr>
+<tr class="ours"><td class="name">No cell tokens + cross-line loss</td><td class="n"><b>0.970</b></td><td class="n"><b>0.548</b></td><td class="n">0.454</td><td class="n"><b>0.403</b></td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="5" scope="rowgroup"><span>Earlier model of this project (ours)</span></th></tr>
-<tr class="ours"><td class="name">Logistic regression on predicted GeneEffect</td><td class="n sep">0.407</td><td class="n">0.359</td><td class="n"><b>0.534</b></td><td class="n">0.232</td></tr>
+<tr class="ours"><td class="name">Logistic regression on predicted GeneEffect</td><td class="n">0.407</td><td class="n">0.359</td><td class="n"><b>0.534</b></td><td class="n">0.232</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="5" scope="rowgroup"><span>Published baselines</span></th></tr>
-<tr><td class="name">Kebabci 2026 paralog classifier</td><td class="n sep">—</td><td class="n">0.412</td><td class="n">0.411</td><td class="n">0.303</td></tr>
-<tr><td class="name">KG4SL</td><td class="n sep">—</td><td class="n">0.368</td><td class="n">0.323</td><td class="n">0.226</td></tr>
-<tr><td class="name">De Kegel 2021 paralog classifier</td><td class="n sep">—</td><td class="n">0.302</td><td class="n">0.392</td><td class="n">0.206</td></tr>
+<tr><td class="name">Kebabci 2026 paralog classifier</td><td class="n">—</td><td class="n">0.412</td><td class="n">0.411</td><td class="n">0.303</td></tr>
+<tr><td class="name">KG4SL</td><td class="n">—</td><td class="n">0.368</td><td class="n">0.323</td><td class="n">0.226</td></tr>
+<tr><td class="name">De Kegel 2021 paralog classifier</td><td class="n">—</td><td class="n">0.302</td><td class="n">0.392</td><td class="n">0.206</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th colspan="5" scope="rowgroup"><span>Controls</span></th></tr>
-<tr><td class="name">Gene mean GeneEffect of the two genes (reads no line)</td><td class="n sep">0.318</td><td class="n">0.292</td><td class="n">0.382</td><td class="n">0.261</td></tr>
-<tr><td class="name">Random score</td><td class="n sep">0.093</td><td class="n">0.119</td><td class="n">0.220</td><td class="n">0.095</td></tr>
+<tr><td class="name">Gene mean GeneEffect of the two genes (reads no line)</td><td class="n">0.318</td><td class="n">0.292</td><td class="n">0.382</td><td class="n">0.261</td></tr>
+<tr><td class="name">Random score</td><td class="n">0.093</td><td class="n">0.119</td><td class="n">0.220</td><td class="n">0.095</td></tr>
 </tbody>
 </table>
 </div>
