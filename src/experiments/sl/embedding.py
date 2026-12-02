@@ -1545,28 +1545,6 @@ def controls_named(controls: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
     return {f"{SCORER}_{name}": score for name, score in controls.items()}
 
 
-def rescore(config: Mapping[str, Any], run_id: str, device: str) -> Path:
-    """The basal-input controls of a finished run, from its ``best.pt``; no training.
-    With a line term, also the model and the line term on another line's input (the
-    line term leaves the backbone and the pair head as they were)."""
-    run_dir = Path(config["output_root"]) / config["task"] / run_id
-    data, _, _ = load_data(config, torch.device(device))
-    model = build_model(config, data)
-    model.load_state_dict(
-        torch.load(run_dir / "best.pt", map_location=device)["weights"]
-    )
-    pairs = pair_rows(data, config)
-    scores = controls_named(basal_input_controls(model, data, pairs, config))
-    if config["line_term"] is not None:
-        for k, other in enumerate(other_lines(data, config)):
-            scores[f"{SCORER}_line_term_{other_line_name(k)}"] = line_term_scores(
-                model, data, pairs, np.arange(len(data.rows)), config,
-                other.__getitem__,
-            )  # fmt: skip
-    write_scores(run_dir, data.rows, scores)
-    return run_dir
-
-
 def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
     run_dir = Path(config["output_root"]) / config["task"] / run_id
     if (run_dir / "metrics.json").exists():
@@ -1773,11 +1751,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--device", default="cuda" if torch.cuda.is_available() else "cpu"
     )
     parser.add_argument(
-        "--basal-input-controls",
-        action="store_true",
-        help="score a finished run again with each line's input replaced; no training",
-    )
-    parser.add_argument(
         "--seed",
         type=int,
         help="replace the config's seed: a training is the same again under one seed, "
@@ -1790,8 +1763,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     config = load_config(args.config)
     if args.seed is not None:
         config["seed"] = args.seed
-    step = rescore if args.basal_input_controls else run
-    out = step(config, args.run_id, args.device)
+    out = run(config, args.run_id, args.device)
     print(f"gene-knowledge, cell-set model: {out}", flush=True)
     return 0
 

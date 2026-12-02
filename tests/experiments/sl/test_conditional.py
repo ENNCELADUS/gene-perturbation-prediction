@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-import pytest
 
 from src.eval.accuracy import top_recall
 from src.experiments.sl.benchmark_baselines import label_agreement
@@ -238,45 +237,14 @@ def test_the_head_learns_a_planted_term_and_is_chosen_on_validation():
     assert np.isnan(decision(head, x_train[:1]))[0]
 
 
-def test_the_ramp_target_is_the_top_tenth_of_the_screen_and_keeps_the_weighting():
-    from src.experiments.sl.conditional import fit_head, ramp_target
-
-    rng = np.random.default_rng(1)
-    rows = pd.DataFrame(
-        {"split": "train", "design": "combinatorial", "condition": "genetic",
-         "study_id": "S", "model_id": np.repeat(["L0", "L1"], 100)}
-    )  # fmt: skip
-    rows["list_id"] = rows["model_id"]
-    x = rng.normal(size=(200, 7))
-    # the study's score is low for SL; two rows have no score and keep their call
-    rows["score"] = -(x[:, 0] + 0.3 * rng.normal(size=200))
-    rows["label"] = (rows.groupby("list_id")["score"].rank() <= 12).astype(int)
-    rows.loc[[0, 1], "score"] = np.nan
-    target = ramp_target(rows)
-    assert target[:2].tolist() == rows["label"].iloc[:2].tolist()
-    scored = rows["score"].notna().to_numpy()
-    assert ((target > 0) & scored).sum() == 20
-    lowest = rows.loc[scored].groupby("list_id")["score"].idxmin()
-    assert np.allclose(target[lowest.to_numpy()], 1.0)
-    positive, negative = soft_weights(rows, target)
-    by_screen = pd.DataFrame({"p": positive, "n": negative}).groupby(rows["list_id"])
-    assert np.allclose(by_screen["p"].sum(), by_screen["n"].sum())
-    head, _ = fit_head(rows, x, rows, x, [1.0], 5, "ramp")
-    assert head[-1].coef_[0][0] > 1.0  # it learns the planted input
-
-
-def test_the_wide_space_keeps_a_gene_one_held_out_line_lacks_and_does_not_cover_it():
+def test_a_row_is_not_covered_where_its_own_line_does_not_measure_a_lost_gene():
     from src.experiments.sl.conditional import own_line_measures
-    from src.linear_model.space import measured_genes
 
     pseudo = pd.DataFrame(
         {"A": [1.0, 2.0, 3.0, np.nan], "B": [1.0, np.nan, 2.0, 2.0],
          "C": [1.0, 2.0, 3.0, 4.0]},
         index=["T0", "T1", "V0", "V1"],
     )  # fmt: skip
-    genes = ["A", "B", "C"]
-    assert measured_genes(pseudo, genes, ["V0", "V1"]) == ["B", "C"]  # the narrow one
-    assert measured_genes(pseudo, genes, ["T0", "T1"], 0.5) == genes  # the wide one
     rows = pd.DataFrame(
         {"model_id": ["V0", "V1", "V1", "V1"],
          "design": ["combinatorial", "combinatorial", "anchor", "anchor"],
@@ -288,8 +256,8 @@ def test_the_wide_space_keeps_a_gene_one_held_out_line_lacks_and_does_not_cover_
     ]  # fmt: skip
 
 
-def test_the_head_inputs_are_unchanged_without_codetection(tmp_path):
-    from src.experiments.sl.conditional import codetection_inputs, features
+def test_the_head_inputs_read_zero_for_an_anchors_own_values():
+    from src.experiments.sl.conditional import features
 
     rows = pd.DataFrame(
         {"model_id": ["L0", "L0", "L1"],
@@ -299,23 +267,7 @@ def test_the_head_inputs_are_unchanged_without_codetection(tmp_path):
     table = pd.DataFrame({"A": [1.0, 2.0], "B": [3.0, 4.0], "C": [5.0, 6.0]},
                          index=["L0", "L1"])  # fmt: skip
     pair_terms = np.array([[0.1, 0.2], [0.3, 0.0], [np.nan, 0.0]])
-    before = features(rows, pair_terms, table, table)
-    assert before.shape == (3, 7)
-    for model_id, gene_a, gene_b, share in (
-        ("L0", ["A", "A"], ["B", "C"], [0.4, 0.1]),
-        ("L1", ["DRUG"], ["B"], [np.nan]),
-    ):
-        pd.DataFrame(
-            {"gene_a": gene_a, "gene_b": gene_b, "cells": 10, "codetected": share,
-             "expected_matched": 0.2, "shuffled_codetected": 0.2,
-             "shuffled_expected_matched": 0.2}
-        ).to_parquet(tmp_path / f"{model_id}.parquet")  # fmt: skip
-    pair = codetection_inputs(rows, tmp_path, shuffled=False)
-    assert np.allclose(pair[:2, 0], [0.4, 0.1])
-    assert np.isclose(pair[0, 1], np.log(4.5 / 2.5))
-    assert np.allclose(codetection_inputs(rows, tmp_path, shuffled=True)[:2, 1], 0.0)
-    after = features(rows, pair_terms, table, table, pair)
-    assert np.array_equal(after[:, :7], before)
-    assert after[2, 7:].tolist() == [0.0, 0.0]  # a drug anchor reads 0
-    with pytest.raises(ValueError, match="no co-detection value"):
-        codetection_inputs(rows.assign(gene_b="Z"), tmp_path, shuffled=False)
+    x = features(rows, pair_terms, table, table)
+    assert x.shape == (3, 7)
+    assert x[0].tolist() == [0.1, 0.2, 1.0, 3.0, 1.0, 3.0, 1.0]
+    assert x[2].tolist() == [0.0, 0.0, 0.0, 4.0, 0.0, 4.0, 0.0]  # NaN term reads 0

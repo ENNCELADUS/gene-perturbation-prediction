@@ -16,7 +16,7 @@ import pandas as pd
 import pytest
 import torch
 
-from src.experiments.sl import benchmark_baselines, embedding
+from src.experiments.sl import embedding
 from src.experiments.sl.benchmark_baselines import HEADLINE
 
 CONFIG = {
@@ -766,14 +766,6 @@ def test_the_study_configs_differ_only_where_the_plan_says():
         assert embedding.load_config(Path(f"configs/sl/{name}.yaml")) == expected
 
 
-def test_the_harness_names_every_table_of_the_study():
-    config = benchmark_baselines.load_config(
-        Path("configs/sl/benchmark_line_term.yaml")
-    )
-    assert set(config["extra_scores"]) <= set(benchmark_baselines.NAMES)
-    assert len([k for k in config["extra_scores"] if k.startswith("direct")]) == 20
-
-
 def test_the_cross_line_configs_change_one_thing_for_each_row():
     """SL protocol §20: each config is the row above with one change."""
     cache = "data/sl_gene_in_line/v1/"
@@ -798,18 +790,6 @@ def test_the_cross_line_configs_change_one_thing_for_each_row():
                 expected[section][key] = value
             assert config == expected, name
         expected = copy.deepcopy(config)
-
-
-def test_the_harness_names_every_table_of_the_cross_line_study():
-    config = benchmark_baselines.load_config(
-        Path("configs/sl/benchmark_cross_line.yaml")
-    )
-    named = set(config["extra_scores"]) | set(config["scorer_means"])
-    assert named <= set(benchmark_baselines.NAMES)
-    # the harness's own scorers need no table
-    own = {"labels", "random", "stage_one", "pan_essentiality", "measured_geneeffect"}
-    assert set(config["cross_line_ordering"]) <= set(config["extra_scores"]) | own
-    assert {n for pair in config["paired_differences"] for n in pair} <= named
 
 
 def test_stage_one_fits_no_sl_line_and_no_line_of_an_sl_lines_patient():
@@ -874,21 +854,6 @@ def test_the_default_model_is_the_direct_model_with_the_bulk_training_lines():
     expected["eval"]["other_lines"] = 4
     default = Path("configs/sl/embedding_direct_bulk_lines.yaml")
     assert embedding.load_config(default) == expected
-
-
-def test_the_harness_names_every_table_of_the_context_rows():
-    config = benchmark_baselines.load_config(
-        Path("configs/sl/benchmark_context_rows.yaml")
-    )
-    named = set(config["extra_scores"]) | set(config["scorer_means"])
-    assert named <= set(benchmark_baselines.NAMES)
-    own = {"labels", "random", "stage_one", "pan_essentiality", "measured_geneeffect"}
-    assert set(config["cross_line_ordering"]) <= set(config["extra_scores"]) | own
-    assert {n for pair in config["paired_differences"] for n in pair} <= named
-    assert ["cross_wide_v2", "cross_wide"] in config["paired_differences"]
-    for run in ("cross_80_lines", "cross_wide_token", "cross_pair_in_line"):
-        assert [run, "cross_wide_v2"] in config["paired_differences"]
-        assert [run, f"{run}_other_lines"] in config["paired_differences"]
 
 
 def test_the_pair_tables_follow_the_reference():
@@ -1049,11 +1014,6 @@ def test_each_input_arm_is_the_base_with_one_more_input():
             expected = copy.deepcopy(base)
             expected["model"]["gene_context_inputs"] = {name: spec}
             assert arm == expected
-    harness = benchmark_baselines.load_config(
-        Path("configs/sl/benchmark_line_context.yaml")
-    )
-    assert set(harness["extra_scores"]) <= set(benchmark_baselines.NAMES)
-    assert len(harness["extra_scores"]) == 26 and harness["bulk_training_lines"]
     # the seven context sources: a context input as a gated sum, a gene-level context
     # input added
     tables = {"dna_signatures": None, "rppa": 32, "metabolites": 32, "mirna": 32,

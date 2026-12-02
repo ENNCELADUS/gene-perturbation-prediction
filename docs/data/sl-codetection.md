@@ -2,7 +2,9 @@
 
 **Status:** built on the H20 (container 30838) on 2026-11-13 under `data/geneeffect_joint/v2/codetection/` by
 `hpc/run.sh sl-codetection` (`src/experiments/prepare.py`, `prepare_codetection`), for
-[SL protocol §13](../04-sl-ranking-protocol.md#13-two-single-cell-inputs-2026-11-13).
+[SL protocol §13](../04-sl-ranking-protocol.md#13-two-single-cell-inputs-2026-11-13). The code that wrote and read it is
+removed; read it with `git show c15f2c9:src/experiments/prepare.py` and
+`git show c15f2c9:src/experiments/sl/conditional.py`.
 
 | Path | Contents | Counts |
 | --- | --- | --- |

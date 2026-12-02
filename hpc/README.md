@@ -13,7 +13,7 @@ prints every command's arguments.
 | `pie-reproduce` | PIE's released checkpoints re-scored (`stage_one.pie_reproduction`) | one GPU, `.venv-pie` | [PIE harness](#the-pie-harness) |
 | `ladder-inputs`, `gene-sources`, `pie-precompute` | the stage-one inputs and the frozen PIE's deltas | CPU; Tx1, ESM and PIE on GPUs | [Stage-one inputs](#the-stage-one-inputs) |
 | `stage-one`, `stage-one-queue`, `stage-one-report`, `stage-one-linear-model` | stage-one runs, their queue and report, the linear model reference | one GPU per run (`.venv-pie`); the linear model on CPU | [Stage-one model](#the-stage-one-model) |
-| `sl-paris`, `sl-stage-two` | PARIS (`sl.paris`) and SL stage two on stage one's GeneEffect (`sl.stage_two`) | CPU, `.venv-pie` | [SL stage two](#sl-stage-two) |
+| `sl-paris` | PARIS, ported to Python, scores for `sl-baselines` (`sl.paris`) | CPU, `.venv-pie` | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-baselines` | baselines on the multi-study SL benchmark (`sl.benchmark_baselines`) | CPU, `.venv-pie` | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-line-specificity` | line-specific signal in the SL labels, no model (`sl.line_specificity`) | CPU, one process per study pair | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-target-options` | four options for a less noisy SL target, by the repeat of the line-specific part (`sl.target_options`) | CPU, one process per study pair | [SL benchmark baselines](#sl-benchmark-baselines) |
@@ -21,8 +21,8 @@ prints every command's arguments.
 | `sl-embedding` | the gene-knowledge, cell-set SL model: GeneEffect pretraining, then the pair head on gene-in-line embeddings, then the line term (`sl.embedding`) | one GPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-embedding-queue` | a queue of `sl-embedding` runs, one process for each listed GPU (a GPU listed twice runs two); run id `<config file name>_seed<N>` (`--seed N` replaces the config's seed; `--tag TAG` adds `_TAG`); a finished run is skipped; `--shard I/N` splits one list between containers (`sl.embedding_queue`) | the listed GPUs | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-slidr` | SLIdR, ported to Python, scores for `sl-baselines` (`sl.slidr`) | CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
-| `sl-pie-pass`, `sl-pie-editor` | the PIE editor of the SL backbone: PIE's profile changes, then the scores (`sl.pie_pass`, `sl.pie_editor`) | PIE on GPUs (`.venv-pie`); the editor on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
-| `sl-gene-in-line` | the gene-in-line caches of the SL model: Tx1-3B's gene embeddings, PIE's predicted changes, wide expression, spread over cells, paralog and complex buffers, DepMap mutations and copy number; and the context-input tables (`line_context_text`, `line_lineage`) (`sl.gene_in_line`) | Tx1-3B on GPUs; the others on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
+| `sl-pie-pass` | PIE's predicted profile changes that the `pie_change` cache of `sl-gene-in-line` reads (`sl.pie_pass`) | PIE on GPUs (`.venv-pie`) | [SL benchmark baselines](#sl-benchmark-baselines) |
+| `sl-gene-in-line` | the gene-in-line caches of the SL model: Tx1-3B's gene embeddings, PIE's predicted changes, wide expression, spread over cells, paralog and complex buffers, DepMap mutations and copy number; and the context-input tables (`line_cellosaurus_text`, `line_lineage` and the other `line_*` steps) (`sl.gene_in_line`) | Tx1-3B on GPUs; the others on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 
 GPU use, measured on 30838 in October 2026 (one H20 per job unless noted; SM is `nvidia-smi dmon`'s busy share):
 
@@ -222,24 +222,13 @@ log shows whether they read from memory (about 1–1.5 min) or from disk. The qu
 epoch-0 line (before any update) shows validation within-gene R² equal to the base row's in the report, and the
 base's per-line residual Spearman, the selector (protocol §6).
 
-## SL stage two
-
-`sl-stage-two` (`src.experiments.sl.stage_two`, SL protocol §10) reads the SL screen benchmark
-(`data/sl_screens/benchmark/pairs.parquet`), the PARIS pairs and each arm's finished GeneEffect (a linear model reference, or a
-stage-one run with its five fold runs and `V.npy`). It fits a PARIS head per arm and a viability-embedding head per
-stage-one run on the single-cell SL training lines and writes
-`scores.parquet`, `metrics.json` and `results.md` to `outputs/sl/stage_two/<run id>/`, in a few minutes on the CPU. The
-run directory refuses another config.
-
-```bash
-OMP_NUM_THREADS=1 hpc/run.sh sl-paris configs/sl/paris.yaml --run-id paris_seed0   # ~4,250 genes, n_jobs 60
-hpc/run.sh sl-stage-two configs/sl/stage_two.yaml --run-id stage_two_seed0
-```
-
 ## SL benchmark baselines
 
 Stage one and stage two are separate (decision 2026-11-04). The stage-one benchmark keeps the final split. Since
 2026-11-12, stage two reads the SL backbone's GeneEffect table, fitted without the SL held-out lines (below).
+`configs/sl/benchmark_auprc_selection.yaml` is the one harness config: it scores every run below under the selection
+rule of 2026-12-02. The harness configs of the earlier studies are removed; read one with
+`git show c15f2c9:configs/sl/<name>.yaml`.
 
 `sl-conditional` (`src.experiments.sl.conditional`, SL protocol §11 and §12) is the modular SL backbone. It fits
 the reader of its linear model config on the SL split's training side (training lines out of fold) and writes
@@ -250,28 +239,21 @@ two DepMap screens of one line, the head's penalties) to `outputs/sl/conditional
 reads the buffer-aware reader (the partner block added). The terms come from each line's edited rows; a full run
 queries each line and each lost gene once.
 
-`sl-pie-pass` (`src.experiments.sl.pie_pass`, `.venv-pie`, SL protocol §14) and `sl-pie-editor`
-(`src.experiments.sl.pie_editor`, CPU) are the PIE editor. `configs/sl/pie_editor.yaml` names the PIE root
-(`data/sl_pie/v1`, not the ladder root). The pass's steps: `tables` writes `lines.parquet`, `genes.parquet` and
-`mean/pie_input.parquet` for the 86 screened SL lines from the ladder's cell files (the panel is the reader's 6,523
-expression genes); `pass` writes PIE's predicted change of every screened line after each lost gene,
-`pie/change/<gene>.npy` (lines x panel, float16), one process per GPU with `--shard I/4`; `measured` writes the
-measured Perturb-seq changes of the reference contexts (`measured/`); `rescore` scores PIE's cross-dataset checkpoint on
-Replogle with the DepMap source masked; `own_task` scores PIE's four Replogle folds against the mean response of the
-other lines (`pie/own_task/pairs.csv`). Each step records into `pie/run.json`. The context text of the SL split's lines
-is built on the Mac (`src.data.builders.cellosaurus_context --split configs/benchmarks/cell_line_sl_split.json`, with
-`--cellosaurus-release` set to the release the API serves) and copied to `data/sl_pie/v1/context_text/` with a SHA-256
-check. `sl-pie-editor` writes `scores/<row>.parquet`, `metrics.json` (the zero-change check, coverage, how far the
-change moves a row after normalisation) and `results.md` to `outputs/sl/pie_editor/<run id>/`;
-`configs/sl/benchmark_pie_editor.yaml` is the harness with its rows.
+`sl-pie-pass` (`src.experiments.sl.pie_pass`, `.venv-pie`, SL protocol §14) writes PIE's predicted profile changes.
+`configs/sl/pie_editor.yaml` names the PIE root (`data/sl_pie/v1`, not the ladder root). The pass's steps: `tables`
+writes `lines.parquet`, `genes.parquet` and `mean/pie_input.parquet` for the 86 screened SL lines from the ladder's cell
+files (the panel is the reader's 6,523 expression genes); `pass` writes PIE's predicted change of every screened line
+after each lost gene, `pie/change/<gene>.npy` (lines x panel, float16), one process per GPU with `--shard I/4`. Each
+step records into `pie/run.json`. The `pie_change` step of `sl-gene-in-line` reads the changes. The context text of
+the SL split's lines is built on the Mac (`src.data.builders.cellosaurus_context --split
+configs/benchmarks/cell_line_sl_split.json`, with `--cellosaurus-release` set to the release the API serves) and
+copied to `data/sl_pie/v1/context_text/` with a SHA-256 check. The editor that scored the changes, and the steps
+`measured`, `rescore` and `own_task`, are removed (`git show c15f2c9:src/experiments/sl/pie_editor.py`).
 
 ```bash
 hpc/run.sh sl-pie-pass configs/sl/pie_editor.yaml --steps tables
 for i in 0 1 2 3; do CUDA_VISIBLE_DEVICES=$i OMP_NUM_THREADS=8 setsid nohup hpc/run.sh sl-pie-pass \
   configs/sl/pie_editor.yaml --steps pass --shard $i/4 > outputs/launches/sl_pie_pass_$i.log 2>&1 < /dev/null & done
-hpc/run.sh sl-pie-pass configs/sl/pie_editor.yaml --steps measured,rescore,own_task
-OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 hpc/run.sh sl-pie-editor configs/sl/pie_editor.yaml --run-id pie_editor_seed0
-hpc/run.sh sl-baselines configs/sl/benchmark_pie_editor.yaml --run-id benchmark_pie_editor_seed0
 ```
 
 `sl-baselines` (`src.experiments.sl.benchmark_baselines`) reads the multi-study SL benchmark's labels, the SL split
@@ -293,15 +275,11 @@ dependency alone (measured GeneEffect at or above −0.5). Table 5 gives the per
 control) pair in the config's `paired_differences`, with the same line bootstrap.
 
 ```bash
-OMP_NUM_THREADS=32 MKL_NUM_THREADS=32 nohup bash -c "hpc/run.sh sl-conditional configs/sl/conditional.yaml \
-  --run-id conditional_seed0 \
-  && hpc/run.sh sl-baselines configs/sl/benchmark_baselines.yaml --run-id benchmark_backbone_seed0" \
-  > outputs/launches/sl_backbone_chain.log 2>&1 &
-# the buffer-aware reader (SL protocol §12), then the harness with both backbone runs
+OMP_NUM_THREADS=32 MKL_NUM_THREADS=32 nohup hpc/run.sh sl-conditional configs/sl/conditional.yaml \
+  --run-id conditional_seed0 > outputs/launches/conditional_seed0.log 2>&1 &
+# the buffer-aware reader (SL protocol §12)
 OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 nohup hpc/run.sh sl-conditional configs/sl/conditional_buffer.yaml \
   --run-id conditional_buffer_seed0 > outputs/launches/conditional_buffer_seed0.log 2>&1 &
-OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 nohup hpc/run.sh sl-baselines configs/sl/benchmark_baselines.yaml \
-  --run-id benchmark_buffer_seed0 > outputs/launches/benchmark_buffer_seed0.log 2>&1 &
 ```
 
 The gene-knowledge, cell-set model (SL protocol §18) is one run on one GPU: `sl-embedding` pretrains the model on the
@@ -309,8 +287,7 @@ GeneEffect of the lines without an SL label, trains the pair head on its gene-in
 model, and writes `scores/embedding.parquet`, `predictions.parquet`, `metrics.json` and `results.md` under
 `outputs/sl/embedding/<run id>/`. It also writes the basal-input controls, the same weights with each line's input
 replaced: `scores/embedding_mean_input.parquet` (the fit lines' mean input, no cells: the context-ablated row) and
-`scores/embedding_other_line.parquet` (another line's input). `--basal-input-controls` writes these two tables for
-a finished run from its `best.pt`, without training. It reads the gene sources of the stage-one inputs (`ladder/gene_sources/`) and the
+`scores/embedding_other_line.parquet` (another line's input). It reads the gene sources of the stage-one inputs (`ladder/gene_sources/`) and the
 cache of every cell's embedding (`cell_embeddings`: Tx1's, or CellNet's), and stops if a line with cells is not in it. Two inputs are built first when they are
 absent: the three gene sources (function text, ESM C, STRING space; `--sources` leaves out ESM3 and Gene2vec) and the
 Tx1 cache of the SL split's lines that the stage-one inputs did not embed (`--tx1-split`; `--tx1-kinds real` leaves
@@ -347,9 +324,6 @@ CUDA_VISIBLE_DEVICES=2 setsid nohup hpc/run.sh sl-embedding configs/sl/embedding
 # the same model without its basal cell tokens (needs no Tx1 cache)
 CUDA_VISIBLE_DEVICES=1 setsid nohup hpc/run.sh sl-embedding configs/sl/embedding_mean_token.yaml \
   --run-id embedding_mean_token_seed0 > outputs/launches/embedding_mean_token_seed0.log 2>&1 < /dev/null &
-# the basal-input controls of a run that finished before 2026-11-20 (a later run writes them itself)
-CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding configs/sl/embedding.yaml --run-id embedding_seed0 --basal-input-controls
-hpc/run.sh sl-baselines configs/sl/benchmark_embedding.yaml --run-id benchmark_embedding_seed0_v3
 ```
 
 `sl-gene-in-line` (`src.experiments.sl.gene_in_line`) writes the gene-in-line caches of the line term
@@ -381,12 +355,10 @@ for NAME in embedding_direct embedding_direct_mean_token embedding_direct_pie_ch
     > outputs/launches/${NAME}_seed0_v2.log 2>&1 < /dev/null &
   i=$((i + 1))
 done
-# when the four runs have finished
-hpc/run.sh sl-baselines configs/sl/benchmark_line_term.yaml --run-id benchmark_line_term_seed0_v2
 ```
 
-The study of the cross-line loss and the local gene-in-line data (SL protocol §20) is seven CPU cache steps, the
-other-line controls of the finished reference run, five `sl-embedding` runs (one GPU each), then the harness. With
+The study of the cross-line loss and the local gene-in-line data (SL protocol §20) is seven CPU cache steps, then five
+`sl-embedding` runs (one GPU each). With
 `eval.other_lines: N` a run writes one score table for each other line (`embedding_other_line.parquet`,
 `embedding_other_line_2.parquet`, ...; the same for `embedding_line_term_other_line`). `cross_line_wide` and
 `cross_line_depmap_dna` read the new caches, so the caches come first:
@@ -395,17 +367,12 @@ other-line controls of the finished reference run, five `sl-embedding` runs (one
 for STEP in wide_expression cell_spread paralog_buffer complex_buffer partner_low depmap_mutation depmap_copy_number; do
   OMP_NUM_THREADS=16 hpc/run.sh sl-gene-in-line configs/sl/gene_in_line.yaml --steps $STEP
 done
-# the reference run's four other-line controls, from its best.pt (no training)
-CUDA_VISIBLE_DEVICES=0 hpc/run.sh sl-embedding configs/sl/embedding_direct_mean_token.yaml \
-  --run-id embedding_direct_mean_token_seed0_v2 --basal-input-controls
 i=0
 for NAME in cross_line_frozen cross_line_joint cross_line_genes_input cross_line_wide cross_line_depmap_dna; do
   CUDA_VISIBLE_DEVICES=$((i % 4)) setsid nohup hpc/run.sh sl-embedding configs/sl/$NAME.yaml --run-id ${NAME}_seed0 \
     > outputs/launches/${NAME}_seed0.log 2>&1 < /dev/null &
   i=$((i + 1))
 done
-# when the five runs have finished
-hpc/run.sh sl-baselines configs/sl/benchmark_cross_line.yaml --run-id benchmark_cross_line_seed0_v2
 ```
 
 The rows of SL protocol §21 are the wide row on the v2 caches (`cross_line_wide_v2`), then that row with one change
@@ -428,8 +395,6 @@ for NAME in cross_line_wide_v2 cross_line_80_lines cross_line_wide_token cross_l
     > outputs/launches/${NAME}_seed0.log 2>&1 < /dev/null &
   i=$((i + 1))
 done
-# when the four runs have finished
-hpc/run.sh sl-baselines configs/sl/benchmark_context_rows.yaml --run-id benchmark_context_rows_seed0
 ```
 
 Since 2026-12-01 the bulk-RNA training lines are default (SL protocol §22). The default model is the model of
@@ -444,11 +409,10 @@ The head study and the context input study (SL protocol §23,
 [design](../docs/specs/2026-12-01-line-context-inputs-design.md) §8 to §10) run on a branch worktree of the H20
 (`/2023533015/VCC_Project_line_context`, with links to the shared `data`, `outputs` and environments) when the
 shared checkout must stay on `main`. First the CPU steps: the context-input tables, and the two DepMap caches for
-every line of the split file (a gene-level context input is read for stage one's fit lines too). The Cellosaurus text source must
-be in `data/geneeffect_joint/v2/ladder/context_text/` (built on the Mac, as above):
+every line of the split file (a gene-level context input is read for stage one's fit lines too):
 
 ```bash
-for STEP in line_lineage line_context_text depmap_mutation depmap_copy_number; do
+for STEP in line_lineage depmap_mutation depmap_copy_number; do
   OMP_NUM_THREADS=16 hpc/run.sh sl-gene-in-line configs/sl/gene_in_line.yaml --steps $STEP
 done
 ```
@@ -459,7 +423,6 @@ both the same list, `--shard 0/2` in one and `--shard 1/2` in the other:
 ```bash
 setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 configs/sl/head_*.yaml \
   configs/sl/embedding_direct_bulk_lines.yaml > outputs/launches/head_study_queue.log 2>&1 < /dev/null &
-hpc/run.sh sl-baselines configs/sl/benchmark_head_study.yaml --run-id benchmark_head_study_seed0
 ```
 
 The head study chose the linear head (`configs/sl/head_linear.yaml`), the default model since. The input arms are
@@ -480,7 +443,6 @@ setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3,0,1,2,3,0,1,2,3 config
   configs/sl/*_gate.yaml configs/sl/protein_abundance_add.yaml configs/sl/promoter_methylation_add.yaml \
   > outputs/launches/line_context_queue.log 2>&1 < /dev/null &
 hpc/run.sh sl-embedding-queue --gpus 0,1 --seed 1 configs/sl/head_linear.yaml configs/sl/protein_abundance_add.yaml
-hpc/run.sh sl-baselines configs/sl/benchmark_line_context.yaml --run-id benchmark_line_context_seed0_final
 ```
 
 The text of each line is built on the Mac without a key (`... -m src.data.builders.cellosaurus_context --out DIR
@@ -529,7 +491,7 @@ hpc/run.sh sl-baselines configs/sl/benchmark_auprc_selection.yaml --run-id bench
 
 The runs of 2026-11-26 chose the phase of stage two by the rule of that date (line specificity within one
 standard error of the best validation recall; since 2026-12-01 the phase has the highest validation recall, SL
-protocol §8). The eleven runs that `benchmark_context_rows.yaml` reads were
+protocol §8). The eleven runs of SL protocol §20 and §21 were
 trained again under it, as `<config>_seed0_select`, three or two runs on each GPU:
 
 ```bash
@@ -541,42 +503,11 @@ for NAME in embedding_direct_mean_token embedding_direct_pie_change cross_line_f
     --run-id ${NAME}_seed0_select > outputs/launches/${NAME}_seed0_select.log 2>&1 < /dev/null &
   i=$((i + 1))
 done
-# when the eleven runs have finished
-hpc/run.sh sl-baselines configs/sl/benchmark_context_rows.yaml --run-id benchmark_context_rows_seed0_select
 ```
 
-Two single-cell parts of the backbone (SL protocol §13). `sl-codetection JOINT_CONFIG LABELS SL_SPLIT` reads the raw
-cells of each SL split line with labelled rows and writes, per line, the co-detection of each of its pairs (real and
-after each gene's counts are permuted across the cells) to `<prepared_root>/codetection/<ModelID>.parquet` (CPU,
-16 processes, about 5 minutes for 86 lines). `configs/sl/conditional_wide.yaml` reads each line in its own genes;
-`conditional_codetection.yaml` and `conditional_codetection_shuffled.yaml` add the two co-detection inputs to the head;
-`configs/sl/benchmark_single_cell_inputs.yaml` puts them beside the backbone rerun in the narrow space.
-
-```bash
-OMP_NUM_THREADS=2 setsid nohup hpc/run.sh sl-codetection configs/revision/frozen_huber.yaml \
-  data/sl_studies/benchmark_v2/labels.parquet configs/benchmarks/cell_line_sl_split.json \
-  > outputs/launches/sl_codetection_cache.log 2>&1 < /dev/null &
-export OMP_NUM_THREADS=16 MKL_NUM_THREADS=16
-for run in conditional:single_cell_narrow_seed0 conditional_wide:conditional_wide_seed0 \
-  conditional_codetection:conditional_codetection_seed0 \
-  conditional_codetection_shuffled:conditional_codetection_shuffled_seed0; do
-  setsid nohup hpc/run.sh sl-conditional configs/sl/${run%%:*}.yaml --run-id ${run#*:} \
-    > outputs/launches/${run#*:}.log 2>&1 < /dev/null &
-done   # the co-detection runs after the cache
-hpc/run.sh sl-baselines configs/sl/benchmark_single_cell_inputs.yaml --run-id benchmark_single_cell_inputs_seed0
-```
-
-The head trained on the top 10% of each screen's rank as a ramp (SL protocol §17) is the same run with
-`head_target: ramp` in the config. It runs beside the head trained on the SL call, then the harness scores both:
-
-```bash
-export OMP_NUM_THREADS=100 MKL_NUM_THREADS=100
-for run in conditional_buffer:conditional_buffer_call_seed0 conditional_buffer_ramp:conditional_buffer_ramp_seed0; do
-  setsid nohup hpc/run.sh sl-conditional configs/sl/${run%%:*}.yaml --run-id ${run#*:} \
-    > outputs/launches/${run#*:}.log 2>&1 < /dev/null &
-done
-hpc/run.sh sl-baselines configs/sl/benchmark_ramp_head.yaml --run-id benchmark_ramp_head_seed0
-```
+The two single-cell options of the backbone (SL protocol §13: each line in its own genes, the co-detection inputs of
+the head) and the head trained on the rank as a ramp (SL protocol §17) are removed, with the `sl-codetection` command;
+read them with `git show c15f2c9:src/experiments/sl/conditional.py`.
 
 The config's `extra_scores` adds scores from other harnesses, per (gene A, gene B), with the line and the design
 when the table has `model_id` and `design`; the run stops if a held-out row is missing from a table, and a NaN score
@@ -612,11 +543,10 @@ hpc/run.sh sl-slidr configs/sl/slidr.yaml --run-id seed0   # outputs/sl/slidr/se
 
 SLIdR with the line in its lineage's test (`configs/sl/slidr_own_line.yaml`, SL protocol §22): a held-out line joins
 the fitted lines of its lineage for its own tests, with stage one's predicted GeneEffect where it has no measured one
-and the silenced flag of the wide-expression cache where it has no mutation calls. Then the harness on the two test sets:
+and the silenced flag of the wide-expression cache where it has no mutation calls:
 
 ```bash
 hpc/run.sh sl-slidr configs/sl/slidr_own_line.yaml --run-id own_line_seed0
-hpc/run.sh sl-baselines configs/sl/benchmark_slidr_own_line.yaml --run-id benchmark_slidr_own_line_seed0
 ```
 
 PARIS on the benchmark (`configs/sl/paris_benchmark.yaml`) fits each gene of a held-out pair on DepMap 26Q1
@@ -642,8 +572,7 @@ held-out line's measured GeneEffect, so that run is a reference row. With `--hel
 stage one's predicted GeneEffect (the SL backbone's `predictions.parquet`), and the fit keeps the training-side lines'
 measured GeneEffect, both on the predicted genes: that run is a baseline row. With `--mean-input`, each held-out line
 reads the training-side lines' mean of every line input (GeneEffect, expression, copy number, mutations): the
-context-ablated control of the same run. `configs/sl/benchmark_baseline_mean_input.yaml` scores it and the logistic
-regression's `head_ablated.parquet` beside their own-input scores (recall: own − mean input).
+context-ablated control of the same run.
 
 ```bash
 .venv-tx1/bin/python hpc/paralog/dekegel_scores.py --out outputs/sl/dekegel   # seconds
@@ -652,7 +581,6 @@ OMP_NUM_THREADS=32 .venv-tx1/bin/python hpc/paralog/kebabci.py --out outputs/sl/
   --held-gene-effect outputs/sl/conditional/conditional_seed0/predictions.parquet
 OMP_NUM_THREADS=32 .venv-tx1/bin/python hpc/paralog/kebabci.py --out outputs/sl/kebabci/predicted_mean_input_seed0 \
   --held-gene-effect outputs/sl/conditional/conditional_seed0/predictions.parquet --mean-input
-hpc/run.sh sl-baselines configs/sl/benchmark_baseline_mean_input.yaml --run-id benchmark_baseline_mean_input_seed0
 ```
 
 MiT4SL (`hpc/mit4sl/`, `.venv-mit4sl`: torch 2.6 on CUDA 12.4, PyG 2.6.1, torch-sparse built from source; the released
@@ -741,9 +669,8 @@ hpc/promptcasl/setup.sh
 OMP_NUM_THREADS=16 .venv-promptcasl/bin/python hpc/promptcasl/train.py --data data/promptcasl/benchmark \
   --out outputs/sl/promptcasl/seed0 --device 3
 
-# KG4SL on the fit lines, then the harness of the published baselines
+# KG4SL on the fit lines
 PYTHONPATH=third_party/kg4sl/src .venv-kg4sl/bin/python hpc/kg4sl/train.py --out outputs/sl/kg4sl/fit_lines_seed0
-hpc/run.sh sl-baselines configs/sl/benchmark_published.yaml --run-id benchmark_published_seed0
 ```
 
 ### Line-specific signal in the labels

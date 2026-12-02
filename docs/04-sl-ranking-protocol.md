@@ -3,7 +3,8 @@
 Updated 2026-10-23. This is the **separate SL-pair protocol** under
 [the research blueprint](01-blueprint.md); its rules are in §8. It builds on the backbone defined by the
 [GeneEffect protocol](03-geneeffect-protocol.md) (§4). The first stage-two run, on the screen benchmark with the
-stage-one backbone, is §10; §2–§6 and §9 keep only a short note on the earlier, unbuilt design.
+stage-one backbone, is §10; §2–§6 and §9 keep only a short note on the earlier, unbuilt design. The harness configs
+of the sections before §24 are removed; read one with `git show c15f2c9:configs/sl/<name>.yaml`.
 
 **Superseded in part (2026-10-09, benchmark 2026-10-11).** The [research blueprint](01-blueprint.md#3-task-formulation) now fixes
 the SL task differently, and this protocol is rewritten to match before stage two is implemented:
@@ -200,7 +201,8 @@ This section listed the output files of a run of the earlier design. Superseded 
 Superseded by §11: it used the three-screen split, and its heads read the sum of two single-gene
 dependencies. No number from it is carried forward.
 
-`src/experiments/sl/stage_two.py`, `configs/sl/stage_two.yaml`, `hpc/run.sh sl-stage-two`. It follows the
+`src/experiments/sl/stage_two.py`, `configs/sl/stage_two.yaml`, `hpc/run.sh sl-stage-two`. The code is removed; read it with
+`git show c15f2c9:src/experiments/sl/stage_two.py`. It follows the
 2026-10-09 decisions above and blueprint §3.7 on the screen benchmark, and replaces §5–§6's backbone and features
 with the stage-one backbone (GeneEffect protocol §16). Two heads, chosen 2026-10-23, share one MLP
 (`[inputs] → Linear 64 → ReLU → Linear 1`, standardised on the training rows, binary cross-entropy with each
@@ -335,7 +337,8 @@ dependency reader. The line encoder, the context editor, the pair scorer and the
 `hpc/run.sh sl-codetection`, `hpc/run.sh sl-conditional` with `configs/sl/conditional_wide.yaml`,
 `conditional_codetection.yaml` and `conditional_codetection_shuffled.yaml`, then `hpc/run.sh sl-baselines
 configs/sl/benchmark_single_cell_inputs.yaml`; [plan](specs/2026-11-12-pie-and-single-cell-plan.md), round C parts 1
-and 3. Each part changes one thing of the §11 backbone and is its own run.
+and 3. Each part changes one thing of the §11 backbone and is its own run. The code of both parts is removed; read it
+with `git show c15f2c9:src/experiments/sl/conditional.py` and `git show c15f2c9:src/experiments/prepare.py`.
 
 - **Each line read in the genes it measures.** The config key `space_measured_share` (null: the §11 space, the genes
   that every held-out line measures in pseudo-bulk, 6,523) sets the reader's space to the bulk genes that at least
@@ -370,7 +373,9 @@ and 3. Each part changes one thing of the §11 backbone and is its own run.
 
 `src/experiments/sl/pie_pass.py` (`hpc/run.sh sl-pie-pass`, `.venv-pie`), `src/experiments/sl/pie_editor.py`
 (`hpc/run.sh sl-pie-editor`), `configs/sl/pie_editor.yaml`, `configs/sl/benchmark_pie_editor.yaml`; plan
-[round A](specs/2026-11-12-pie-and-single-cell-plan.md). This module changes one slot of §11, the context editor. The
+[round A](specs/2026-11-12-pie-and-single-cell-plan.md). The editor and the steps `measured`, `rescore` and `own_task` of
+the pass are removed; read them with `git show c15f2c9:src/experiments/sl/pie_editor.py` and
+`git show c15f2c9:src/experiments/sl/pie_pass.py`. This module changes one slot of §11, the context editor. The
 reader (the default linear expression model of the backbone run), the line encoder, the conditional score and the
 head's inputs do not change.
 
@@ -480,7 +485,8 @@ model trains on.
 
 `head_target` in the `sl_conditional` config (`src/experiments/sl/conditional.py`): `call`, the screen's SL call, or
 `ramp`, §16's best target. `configs/sl/conditional_buffer_ramp.yaml` is `conditional_buffer.yaml` (§12) with
-`head_target: ramp`; the harness config is `configs/sl/benchmark_ramp_head.yaml`.
+`head_target: ramp`; the harness config is `configs/sl/benchmark_ramp_head.yaml`. The option is removed; read it with
+`git show c15f2c9:src/experiments/sl/conditional.py`.
 
 - **Target.** The rank of a row's score inside its screen, turned so that the study's SL calls are high, then its top
   10% as a ramp from 0 to 1 (0 below it). A row without a score keeps its call.
@@ -567,7 +573,8 @@ gene-in-line embeddings, not its predicted GeneEffect. A better GeneEffect is no
   `mean_input`: the fit lines' mean expression and no cells, so the score reads the two genes alone and a pair has one
   score in every line (the context-ablated row of §8). `other_line`: the expression and the cells of another
   benchmark line, the next one in a seeded order. A run writes `scores/embedding_mean_input.parquet` and
-  `scores/embedding_other_line.parquet`; `--basal-input-controls` writes them for a finished run from its `best.pt`.
+  `scores/embedding_other_line.parquet`. The `--basal-input-controls` flag that wrote them for a finished run is removed
+  (`git show c15f2c9:src/experiments/sl/embedding.py`).
 - **Row sets of the harness** (`training_calls` in `src/experiments/sl/benchmark_baselines.py`, 2026-11-20). A pair
   is seen when the same study labelled it in a training line. The seen pairs divide by the calls of those training
   lines: no line called the pair SL, the lines differ, every line called it SL. No label of the held-out line defines

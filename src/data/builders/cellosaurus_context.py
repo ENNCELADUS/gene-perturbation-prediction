@@ -379,7 +379,7 @@ def write_context_descriptions(
     """Write ``<out>/context_descriptions.json``, {line: its Cellosaurus text} of every
     split line with text (for a line PIE released: the released text). No embedding
     and no key: the texts are for an embedding model other than PIE's
-    (``src.experiments.sl.gene_in_line``, the ``line_context_text_local`` step)."""
+    (``src.experiments.sl.gene_in_line``, the ``line_cellosaurus_text`` step)."""
     out = Path(out)
     lines = split_lines(json.loads(Path(split_path).read_text(encoding="utf-8")))
     accessions, _ = line_accessions(lines, read_rrids(models_path))

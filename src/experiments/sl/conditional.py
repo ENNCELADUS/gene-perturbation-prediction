@@ -17,24 +17,14 @@ expression to the training side's ``LOW_PERCENTILE`` percentile, and leaves it a
 when it is already lower. The context-ablated score reads the training-side mean
 profile in place of the line's. A logistic head on the training lines' SL labels reads
 both terms, the predicted GeneEffect and the expression of both genes and the design;
-its penalty is chosen on validation recall in the top 10%; ``head_target`` makes it
-train on the SL calls or on the top 10% of each screen's rank as a ramp (SL protocol
-§17). Each score goes to
+its penalty is chosen on the validation normalized AUPRC. Each score goes to
 ``scores/<name>.parquet`` for the benchmark harness (``extra_scores``) with
 ``covered`` (the reader can edit the row) and ``partner`` (A is a paralog or complex
 co-member of B, or for a pair B of A), and the reader's GeneEffect table to
 ``predictions.parquet`` (its ``stage_one``). ``metrics.json`` also holds the
-stage-one ceiling: one DepMap screen of a line as the prediction of another.
-
-Two single-cell options (SL protocol §13). ``space_measured_share`` widens the
-reader's expression space from the genes every held-out line measures to the genes
-that at least that share of the labelled single-cell training lines measure; an
-unmeasured value takes the training mean, and a row is covered only where its own
-line measures each gene it loses. ``codetection`` (``real`` or ``shuffled``) adds
-two head inputs per row from the co-detection cache (``prepare.py
---codetection``): the share of the line's cells that detect both genes and the log
-ratio of that share to the share expected under independence; the context-ablated
-head reads their mean over the training rows."""
+stage-one ceiling: one DepMap screen of a line as the prediction of another. The
+reader's expression space is the genes every held-out line measures; a row is
+covered only where its own line measures each gene it loses."""
 
 from __future__ import annotations
 
@@ -49,7 +39,6 @@ import pandas as pd
 
 from src.data.extra_lines import load_bulk_lines
 from src.data.io import jsonable, write_json, write_text
-from src.experiments.joint_config import load_config as load_joint_config
 from src.data.splits import load_geneeffect_split
 from src.eval.accuracy import fold_accuracy, wide_accuracy
 from src.experiments.config import read_yaml, require_keys
@@ -61,7 +50,6 @@ from src.experiments.linear_model.base import (
     stages,
 )
 from src.experiments.linear_model.config import load_linear_model_config
-from src.experiments.prepare import CODETECTION_DIR
 from src.experiments.run_dir import bind
 from src.experiments.sl.benchmark_baselines import (
     HEADLINE,
@@ -71,7 +59,6 @@ from src.experiments.sl.benchmark_baselines import (
     list_records,
     read_gene_effect,
 )
-from src.experiments.sl.line_specificity import oriented_rank, ramp
 from src.linear_model.bridge import Bridge, fit_bridge
 from src.linear_model.folds import training_side_folds
 from src.linear_model.linear_model import (
@@ -96,12 +83,6 @@ FEATURES = (
     "expression_b",
     "combinatorial",
 )
-#: The head's co-detection inputs (the ``codetection`` option).
-CODETECTION_FEATURES = ("codetection", "codetection_log_ratio")
-CODETECTION_MODES = (None, "real", "shuffled")
-#: What the head trains on: the screen's SL call, or the top 10% of the screen's
-#: rank as a ramp from 0 to 1 (SL protocol §17).
-HEAD_TARGETS = ("call", "ramp")
 #: Pairs reported by name where a held-out line screened them.
 NAMED = (("SMARCA4", "SMARCA2"), ("ARID1A", "ARID1B"))
 #: The full fit's key among the readers (folds are 0..k-1).
@@ -115,16 +96,11 @@ def load_config(path: Path) -> dict[str, Any]:
     require_keys(
         config,
         {"kind", "seed", "output_root", "task", "linear_model", "labels", "split",
-         "head_penalties", "top_k", "screen_gene_effect", "screen_map",
-         "space_measured_share", "codetection", "head_target"},
+         "head_penalties", "top_k", "screen_gene_effect", "screen_map"},
         "config",
     )  # fmt: skip
     if config["kind"] != "sl_conditional":
         raise ValueError(f"{path} is a {config['kind']} config")
-    if config["codetection"] not in CODETECTION_MODES:
-        raise ValueError(f"codetection must be one of {CODETECTION_MODES}")
-    if config["head_target"] not in HEAD_TARGETS:
-        raise ValueError(f"head_target must be one of {HEAD_TARGETS}")
     return config
 
 
@@ -253,46 +229,15 @@ def own_line_measures(rows: pd.DataFrame, measured: pd.DataFrame) -> np.ndarray:
     return a & (b | (rows["design"] == "anchor").to_numpy())
 
 
-def codetection_inputs(rows: pd.DataFrame, root: Path, shuffled: bool) -> np.ndarray:
-    """Rows x CODETECTION_FEATURES from the cache: the share of the line's cells that
-    detect both genes, and ``log((k + 0.5) / (e + 0.5))`` with ``k`` and ``e`` the
-    observed and the expected counts of such cells (each gene's rate matched to its
-    detection share). With ``shuffled``, the same after each gene's counts were
-    permuted across the cells. NaN where the source does not list a gene (a drug
-    anchor included). Raises when a row's line or pair is not in the cache."""
-    prefix = "shuffled_" if shuffled else ""
-    keys = ["model_id", "gene_a", "gene_b"]
-    tables = []
-    for model_id in rows["model_id"].unique():
-        path = root / f"{model_id}.parquet"
-        if not path.is_file():
-            raise FileNotFoundError(f"no co-detection table for {model_id} in {root}")
-        tables.append(pd.read_parquet(path).assign(model_id=model_id))
-    table = pd.concat(tables).set_index(keys)
-    index = pd.MultiIndex.from_frame(rows[keys])
-    missing = int((~index.isin(table.index)).sum())
-    if missing:
-        raise ValueError(f"{root} has no co-detection value for {missing} rows")
-    chosen = table.reindex(index)
-    cells = chosen["cells"].to_numpy(dtype=np.float64)
-    observed = chosen[f"{prefix}codetected"].to_numpy(dtype=np.float64)
-    expected = chosen[f"{prefix}expected_matched"].to_numpy(dtype=np.float64)
-    ratio = np.log((observed * cells + 0.5) / (expected * cells + 0.5))
-    return np.column_stack([observed, ratio])
-
-
 def features(
     rows: pd.DataFrame,
     pair_terms: np.ndarray,
     effects: pd.DataFrame,
     expression: pd.DataFrame,
-    codetection: np.ndarray | None = None,
 ) -> np.ndarray:
-    """The head's inputs (FEATURES, then CODETECTION_FEATURES when ``codetection``
-    is given). Gene A of an anchor list is one gene or drug for the whole list, so
-    its own values read 0; so does a value the reader cannot give (a gene outside
-    the expression space). A pair's co-detection is kept for an anchor that is a
-    gene the line's source lists, and reads 0 otherwise."""
+    """The head's inputs (FEATURES). Gene A of an anchor list is one gene or drug
+    for the whole list, so its own values read 0; so does a value the reader cannot
+    give (a gene outside the expression space)."""
     anchor = (rows["design"] == "anchor").to_numpy()
     own_a = np.stack(
         [gather(effects, rows, "gene_a"), gather(expression, rows, "gene_a")]
@@ -306,18 +251,9 @@ def features(
             own_a[1],
             gather(expression, rows, "gene_b"),
             (~anchor).astype(np.float64),
-            *([] if codetection is None else [codetection]),
         ]
     )
     return np.nan_to_num(values, nan=0.0)
-
-
-def ramp_target(rows: pd.DataFrame) -> np.ndarray:
-    """The head's continuous target: the rank of the row's score inside its screen,
-    turned so that the study's SL calls are high, then its top 10% as a ramp from 0
-    to 1. A row without a score keeps its call."""
-    value, _ = oriented_rank(rows)
-    return np.where(np.isfinite(value), ramp(value), rows["label"].to_numpy(float))
 
 
 def soft_weights(rows: pd.DataFrame, target: np.ndarray) -> tuple[np.ndarray, ...]:
@@ -372,21 +308,16 @@ def fit_head(
     x_val: np.ndarray,
     penalties: Sequence[float],
     top_k: int,
-    target: str = "call",
 ) -> tuple[Any, list[dict[str, float]]]:
-    """A logistic head per penalty (sklearn's C is its inverse), weighted as the
-    benchmark; the one with the best validation normalized AUPRC of the calls.
-    ``target`` (HEAD_TARGETS) is what it trains on."""
+    """A logistic head per penalty (sklearn's C is its inverse) on the SL calls,
+    weighted as the benchmark; the one with the best validation normalized AUPRC."""
     from sklearn.linear_model import LogisticRegression
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
 
     keep = head_rows(train, x_train)
     chosen = train[keep]
-    if target == "ramp":
-        positive, negative = soft_weights(chosen, ramp_target(chosen))
-    else:
-        positive, negative = soft_weights(chosen, chosen["label"].to_numpy(float))
+    positive, negative = soft_weights(chosen, chosen["label"].to_numpy(float))
     # each row once for each class it has weight in
     x_fit = np.concatenate([x_train[keep][positive > 0], x_train[keep][negative > 0]])
     y_fit = np.repeat([1, 0], [(positive > 0).sum(), (negative > 0).sum()])
@@ -593,15 +524,13 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
     split_path = Path(config["split"])
     split = load_geneeffect_split(split_path)
     linear_model_config = load_linear_model_config(Path(config["linear_model"]))
-    share = config["space_measured_share"]
     held = [*split.val, *split.test]
     base = base_on(
         linear_model_config,
         split,
         load_bulk_lines(split_path, split),
-        held if share is None else list(split.supervised_train),
+        held,
         other_split=True,
-        space_share=1.0 if share is None else float(share),
     )
     leaked = set(base.labelled) & {*split.val, *split.test}
     if leaked:
@@ -647,19 +576,7 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
     partner = partner_rows(rows, base.reference)
     for values in reading.values():
         np.nan_to_num(values[0], copy=False, nan=0.0)
-    extra, names = {"line": None, "ablated": None}, list(FEATURES)
-    if config["codetection"] is not None:
-        joint = load_joint_config(Path(linear_model_config["joint_config"]))
-        pair = codetection_inputs(
-            rows,
-            Path(joint["prepared_root"]) / CODETECTION_DIR,
-            config["codetection"] == "shuffled",
-        )
-        # the context-ablated head reads the training rows' mean co-detection
-        train_mean = np.nanmean(pair[(rows["split"] == "train").to_numpy()], axis=0)
-        extra = {"line": pair, "ablated": np.tile(train_mean, (len(rows), 1))}
-        names += CODETECTION_FEATURES
-    x = {name: features(rows, *values, extra[name]) for name, values in reading.items()}
+    x = {name: features(rows, *values) for name, values in reading.items()}
     train = (rows["split"] == "train").to_numpy()
     val = (rows["split"] == "val").to_numpy()
     head, selection = fit_head(
@@ -669,7 +586,6 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
         x["line"][val],
         config["head_penalties"],
         int(config["top_k"]),
-        config["head_target"],
     )
     scores = {
         "conditional": -reading["line"][0].sum(axis=1),
@@ -705,11 +621,11 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
                                     & (rows["design"] == d).to_numpy()].mean())
                    for d in sorted(rows["design"].unique())}
             for side in ("train", "val", "test")},
-        "space": {"measured_share": share, "genes": int(base.measured.shape[1]),
+        "space": {"genes": int(base.measured.shape[1]),
                   "held_out_unmeasured": {"min": int(unmeasured.min()),
                                           "median": float(unmeasured.median()),
                                           "max": int(unmeasured.max())}},
-        "head": {"target": config["head_target"], "features": names,
+        "head": {"features": list(FEATURES),
                  "selection": selection,
                  "coefficients": head[-1].coef_[0].tolist()},
         "stage_one": stage_one_metrics(base, residual, int(config["seed"])),

@@ -1,26 +1,20 @@
 """PIE's side of the PIE editor (SL protocol §14), in ``.venv-pie``: the PIE root's
-tables for the screened SL lines, the frozen cross-dataset PIE's predicted profile
-change after each lost gene in every screened line (DepMap source masked), the
-measured Perturb-seq changes of the reference lines, and two measurements of PIE on
-its own data (the masked re-score, and the held-out line's response against the mean
-response of the other lines). The editor (``pie_editor``) reads the outputs without
-the ``pie`` package.
+tables for the screened SL lines and the frozen cross-dataset PIE's predicted profile
+change after each lost gene in every screened line (DepMap source masked). The
+``pie_change`` step of ``sl.gene_in_line`` reads the changes.
 
 Layout under ``pie_root``: ``lines.parquet`` (role train / val / test),
 ``genes.parquet`` (upper-case symbol; ``in_panel``: a decoded gene, the reader's
 expression space with a PIE gene key; ``lost``: a lost gene with a key),
-``mean/pie_input.parquet``, ``pie/change/<gene>.npy`` (lines x panel, float16, the
+``mean/pie_input.parquet`` and ``pie/change/<gene>.npy`` (lines x panel, float16, the
 softmax expectation of PIE's delta-p bins: a change of the mean over cells of
-log1p CP10K), ``measured/<dataset>__<context>.npz`` (perturbations x panel) and
-``pie/own_task/``, ``pie/rescore/``."""
+log1p CP10K)."""
 
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
 import logging
-import os
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -29,29 +23,25 @@ from typing import Any, Final
 import numpy as np
 import pandas as pd
 
-from src.data.io import write_npy, write_npz, write_parquet
+from src.data.io import write_npy, write_parquet
 from src.experiments.config import read_yaml, require_keys
 from src.experiments.run_dir import absolute, record_step, shard
 from src.experiments.stage_one.ladder_inputs import read_cells
 
 log = logging.getLogger(__name__)
 
-STEPS: Final[tuple[str, ...]] = ("tables", "pass", "measured", "own_task", "rescore")
+STEPS: Final[tuple[str, ...]] = ("tables", "pass")
 ROLES: Final[tuple[str, ...]] = ("train", "val", "test")
 KEYS: Final[list[str]] = ["model_id", "design", "gene_a", "gene_b"]
 CHANGE: Final[str] = "change"
-MEASURED: Final[str] = "measured"
-#: PIE's Replogle folds: one line held out each (``pie_reproduction.TARGETS``).
-FOLD_SPLIT: Final[str] = "replogle_wdataset/unseen_ctx/{fold}/test.json"
 
 
 def load_config(path: Path) -> dict[str, Any]:
     config = read_yaml(path)
     require_keys(
         config,
-        {"kind", "seed", "output_root", "task", "pie_root", "ladder_root",
-         "linear_model", "labels", "split", "simple_scores", "head_penalties",
-         "top_k", "paths", "pie", "measured", "references"},
+        {"kind", "pie_root", "ladder_root", "linear_model", "split", "simple_scores",
+         "paths", "pie"},
         "config",
     )  # fmt: skip
     if config["kind"] != "sl_pie_editor":
@@ -238,240 +228,6 @@ def run_pass(
     }
 
 
-def on_panel(genes: Sequence[str], panel: Sequence[str]) -> np.ndarray:
-    """Each panel gene's column in ``genes`` (upper-cased; -1: absent, or spelled
-    twice)."""
-    upper = pd.Series([str(g).upper() for g in genes])
-    column = pd.Series(np.arange(len(upper)), index=upper)
-    column = column[~column.index.duplicated(keep=False)]
-    return column.reindex(list(panel)).fillna(-1).to_numpy(dtype=np.int64)
-
-
-def measured_change(
-    delta_p: np.ndarray, genes: Sequence[str], panel: Sequence[str]
-) -> np.ndarray:
-    """Rows of a dataset's measured ``delta_p`` on the panel; NaN where the dataset
-    lacks the gene."""
-    take = on_panel(genes, panel)
-    out = np.asarray(delta_p, dtype=np.float32)[:, np.maximum(take, 0)]
-    out[:, take < 0] = np.nan
-    return out
-
-
-def export_measured(config: Mapping[str, Any]) -> dict[str, Any]:
-    """The measured change (pseudo-bulk of the perturbed cells minus the control
-    mean, PIE's ``delta_p``) of each reference context's perturbations, on the
-    panel, as ``measured/<dataset>__<context>.npz``."""
-    from pie.data.preprocessed import PreprocessedDir
-
-    from src.experiments.stage_one.pie import read_tables
-
-    root = absolute(config["pie_root"])
-    panel = read_tables(root).panel
-    wanted = sorted({c for pair in config["references"].values() for c in pair})
-    (root / MEASURED).mkdir(exist_ok=True)
-    record = {}
-    for name in wanted:
-        dataset, context = name.split("/")
-        data = PreprocessedDir.open(absolute(config["measured"][dataset]))
-        rows = np.flatnonzero(data.ctx_ids[:] == data.meta.context_to_id[context])
-        perts = [data.perts[p].upper() for p in data.pert_ids[rows]]
-        if len(set(perts)) != len(perts):
-            raise ValueError(f"{name}: a perturbation spelled twice")
-        change = measured_change(data.delta_p[rows], data.genes, panel)
-        write_npz(
-            root / MEASURED / f"{dataset}__{context}.npz",
-            perturbations=np.asarray(perts),
-            change=change.astype(np.float16),
-        )
-        record[name] = {
-            "perturbations": len(perts),
-            "panel_genes_measured": int(np.isfinite(change[0]).sum()),
-        }
-    return record
-
-
-def response_scores(
-    predicted: np.ndarray, truth: np.ndarray, others: np.ndarray, one: np.ndarray
-) -> dict[str, float]:
-    """One (line, perturbation): Pearson and Spearman over genes of PIE's predicted
-    response and of the other lines' mean response with the measured response, and
-    of PIE's deviation from that mean with the measured deviation. Both deviations
-    subtract the same mean, which makes their correlation positive for any
-    prediction; the deviation of one other line's measured response (``one``) from
-    the mean gives that level, and the mean shrunk toward zero (any factor below
-    one: its deviation is ``-mean``) the level of a prediction that only shrinks."""
-    from scipy.stats import pearsonr, spearmanr
-
-    keep = (np.isfinite(predicted) & np.isfinite(truth) & np.isfinite(others)
-            & np.isfinite(one))  # fmt: skip
-    p, t, o, w = predicted[keep], truth[keep], others[keep], one[keep]
-    out = {}
-    for name, (x, y) in {
-        "pie": (p, t),
-        "other_lines_mean": (o, t),
-        "pie_deviation": (p - o, t - o),
-        "one_other_line_deviation": (w - o, t - o),
-        "shrunk_mean_deviation": (-o, t - o),
-    }.items():
-        varies = np.ptp(x) > 0 and np.ptp(y) > 0
-        out[f"{name}_pearson"] = float(pearsonr(x, y)[0]) if varies else np.nan
-        out[f"{name}_spearman"] = float(spearmanr(x, y)[0]) if varies else np.nan
-    return out
-
-
-def own_task_table(
-    predictions: pd.DataFrame, delta_p: np.ndarray, row_index: Mapping[tuple, int]
-) -> pd.DataFrame:
-    """Per predicted (context, perturbation) with a measured response in the
-    context and in at least one other context: ``response_scores`` and the count of
-    other contexts."""
-    contexts = sorted({c for c, _ in row_index})
-    records = []
-    for context, perturbation, predicted in zip(
-        predictions["context"], predictions["perturbation"], predictions["delta_p_pred"]
-    ):
-        others = [
-            row_index[(c, perturbation)]
-            for c in contexts
-            if c != context and (c, perturbation) in row_index
-        ]
-        if not others or (context, perturbation) not in row_index:
-            continue
-        truth = np.asarray(delta_p[row_index[(context, perturbation)]], np.float64)
-        measured = np.asarray(delta_p[others], np.float64)
-        records.append(
-            {"context": context, "perturbation": perturbation, "others": len(others)}
-            | response_scores(
-                np.asarray(predicted, np.float64),
-                truth,
-                measured.mean(axis=0),
-                measured[0],
-            )  # fmt: skip
-        )
-    return pd.DataFrame(records)
-
-
-def _evaluate(runs: Path, experiment: str, checkpoint: Path, split: str, row_set: str,
-              device: str, masked: bool, predictions: bool) -> Path:  # fmt: skip
-    """PIE's ``run_eval`` of a released checkpoint linked under ``runs``; its
-    output directory (reused when its tables exist)."""
-    from pie.config import EvalConfig
-    from pie.evaluate import run_eval
-
-    from src.experiments.stage_one.pie import depmap_masked_prediction
-    from src.experiments.stage_one.pie_reproduction import CHECKPOINT_FILES, CKPT
-
-    directory = runs / experiment
-    directory.mkdir(parents=True, exist_ok=True)
-    for name in CHECKPOINT_FILES:
-        link = directory / name
-        if not link.is_symlink():
-            link.symlink_to(checkpoint.parent / name)
-    out = directory / "eval" / row_set
-    if (out / f"granular_{CKPT}.csv").is_file():
-        return out
-    for name in ("metrics", "granular", "predictions"):
-        (out / f"{name}_{CKPT}.{'parquet' if name == 'predictions' else 'csv'}").unlink(
-            missing_ok=True
-        )
-    os.environ["PIE_RUNS_ROOT"] = str(runs)
-    config = EvalConfig(
-        experiment_name=experiment,
-        run_dir=str(directory),
-        ckpt=CKPT,
-        split_path=split,
-        row_set=row_set,
-        preprocessed_dirs=None,
-        save_predictions=predictions,
-        overwrite=False,
-        device=device,
-        batch_size=16,
-    )
-    masking = depmap_masked_prediction() if masked else contextlib.nullcontext()
-    with contextlib.chdir(directory), masking:
-        run_eval(config)
-    return out
-
-
-def own_task(config: Mapping[str, Any], device: str) -> dict[str, Any]:
-    """PIE's Replogle folds (one line held out each), DepMap unmasked and masked:
-    the held-out line's predicted response against the mean measured response of
-    the other lines (``own_task_table``), per fold and over the folds."""
-    from pie.data.preprocessed import PreprocessedDir
-
-    from src.experiments.stage_one.pie_reproduction import (
-        CKPT,
-        SPLITS_URI,
-        WDATASET_FOLDS,
-    )
-
-    root = absolute(config["pie_root"]) / "pie" / "own_task"
-    data = PreprocessedDir.open(absolute(config["measured"]["replogle"]))
-    index = data.row_index()
-    delta_p = data.delta_p
-    released = absolute(config["paths"]["wdataset"])
-    record: dict[str, Any] = {}
-    tables = []
-    for masking in ("unmasked", "masked"):
-        for fold in WDATASET_FOLDS:
-            out = _evaluate(
-                root / masking / "runs",
-                f"replogle_wdataset/{fold}",
-                released / fold / f"{CKPT}.ckpt",
-                f"{SPLITS_URI}/{FOLD_SPLIT.format(fold=fold)}",
-                "unseen_ctx",
-                device,
-                masking == "masked",
-                predictions=True,
-            )
-            predictions = pd.read_parquet(out / f"predictions_{CKPT}.parquet")
-            if set(predictions["dataset"]) != {data.dataset}:
-                raise ValueError(f"{out}: predictions of {set(predictions['dataset'])}")
-            table = own_task_table(predictions, delta_p, index)
-            tables.append(table.assign(masking=masking, fold=fold))
-    joined = pd.concat(tables, ignore_index=True)
-    joined.to_csv(root / "pairs.csv", index=False)
-    scores = [c for c in joined.columns if c.endswith(("_pearson", "_spearman"))]
-    for (masking, fold), group in joined.groupby(["masking", "fold"]):
-        record.setdefault(masking, {})[fold] = {"pairs": len(group)} | {
-            c: float(group[c].mean()) for c in scores
-        }
-    for masking, folds in record.items():
-        folds["mean_over_folds"] = {
-            c: float(np.mean([v[c] for v in folds.values()])) for c in scores
-        }
-    return record
-
-
-def rescore(config: Mapping[str, Any], device: str) -> dict[str, Any]:
-    """PIE's own metrics of the cross-dataset checkpoint on Replogle's seen and
-    unseen perturbations with the DepMap source masked (``all`` row)."""
-    from src.experiments.stage_one.pie import EXPERIMENT, ROW_SETS, pie_environment
-    from src.experiments.stage_one.pie_reproduction import CKPT, SPLITS_URI, read_table
-
-    out = pie_layout(config)
-    record = {}
-    with pie_environment(out):
-        for row_set in ROW_SETS:
-            directory = _evaluate(
-                out.pie / "runs",
-                EXPERIMENT,
-                out.checkpoint,
-                f"{SPLITS_URI}/replogle_xdataset/{row_set}.json",
-                row_set,
-                device,
-                masked=True,
-                predictions=False,
-            )
-            table = read_table(directory / f"metrics_{CKPT}.csv")
-            overall = table[table["context"] == "all"].iloc[0]
-            record[row_set] = {
-                k: float(v) for k, v in overall.items() if k not in ("context",)
-            }
-    return record
-
-
 def run(config: Mapping[str, Any], steps: Sequence[str], shard_of: tuple[int, int],
         device: str) -> None:  # fmt: skip
     root = absolute(config["pie_root"])
@@ -486,12 +242,6 @@ def run(config: Mapping[str, Any], steps: Sequence[str], shard_of: tuple[int, in
                 f"pass_shard_{shard_of[0]}_of_{shard_of[1]}",
                 run_pass(config, shard_of, device),
             )
-        elif step == "measured":
-            record_step(record, "measured", export_measured(config))
-        elif step == "own_task":
-            record_step(record, "own_task", own_task(config, device))
-        elif step == "rescore":
-            record_step(record, "rescore", rescore(config, device))
 
 
 def main(argv: Sequence[str] | None = None) -> int:

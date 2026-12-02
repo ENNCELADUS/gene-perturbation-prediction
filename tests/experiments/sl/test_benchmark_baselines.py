@@ -22,6 +22,7 @@ from src.experiments.sl.benchmark_baselines import (
     no_dependency_alone,
     pair_identity,
     positive_ranks,
+    ranking_metrics,
     run,
     strata,
     summary,
@@ -102,6 +103,19 @@ def test_a_drug_anchor_list_is_ranked_by_gene_b():
     no_line = effects.rename(index={"E0": "X"})  # a line without GeneEffect
     assert no_dependency_alone(no_line, pair).tolist() == [False] * 2
     assert no_dependency_alone(effects, pair).tolist() == [True, False]
+
+
+def test_ranking_metrics_drop_unscored_pairs_and_need_both_classes():
+    label = np.array([1, 0, 1, 0, 1])
+    score = np.array([0.9, 0.1, 0.8, np.nan, 0.2])
+    out = ranking_metrics(label, score, 2)
+    assert out["pairs"] == 4 and out["positives"] == 3
+    assert out["auroc"] == 1.0 and out["auprc"] == pytest.approx(1.0)
+    assert out["recall_at_k"] == pytest.approx(2 / 3)
+    assert ranking_metrics(np.ones(3), np.arange(3.0), 2) == {
+        "pairs": 3,
+        "positives": 3,
+    }
 
 
 def test_recall_in_the_top_tenth_and_percentiles_of_a_known_list():
@@ -500,17 +514,20 @@ def test_an_extra_training_line_gives_training_rows():
     )
 
 
-def test_published_baseline_config_names_known_scorers():
+def test_the_selection_config_names_only_scorers_the_harness_knows():
+    """Every name in configs/sl/benchmark_auprc_selection.yaml resolves on the Mac:
+    a table without a NAMES entry would drop out of the report's tables."""
     from src.experiments.run_dir import REPO_ROOT
 
-    config = benchmark_baselines.load_config(
-        REPO_ROOT / "configs" / "sl" / "benchmark_published.yaml"
-    )
-    scorers = set(config["extra_scores"])
-    assert scorers <= set(benchmark_baselines.NAMES)
-    assert {"slmgae", "esm4sl", "mvgcn_isl", "musl", "promptcasl"} <= scorers
-    assert not {"paris", "slidr", "dekegel_paralog"} & scorers
-    assert ["mvgcn_isl", "mvgcn_isl_mean_input"] in config["paired_differences"]
+    config = load_config(REPO_ROOT / "configs/sl/benchmark_auprc_selection.yaml")
+    tables = set(config["extra_scores"])
+    assert tables <= set(benchmark_baselines.NAMES)
+    assert {"slmgae", "esm4sl", "mvgcn_isl", "musl", "promptcasl"} <= tables
+    own = {"pair_identity", "pan_essentiality", "measured_geneeffect", "labels",
+           "random", "stage_one"}  # fmt: skip
+    paired = {n for pair in config["paired_differences"] for n in pair}
+    assert len(config["paired_differences"]) == 137
+    assert paired <= tables | own
 
 
 def test_the_bulk_only_lines_are_training_lines_when_the_config_says_so(tmp_path):

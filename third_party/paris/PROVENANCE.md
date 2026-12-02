@@ -4,7 +4,7 @@ Source: https://github.com/sbenfatto/PARIS, commit `179b67a58b2855b411d06877a436
 (`LICENSE.md`). Copied: `R/*.R` (without the empty `R/.Rhistory`), `DESCRIPTION`, `LICENSE.md`, `README.md`. Not copied:
 `data/*.rda` (140 MB of 2020 DepMap tables), `man/`, `NAMESPACE`. The R code is not run; it is the specification.
 
-The Python port is `src/experiments/sl/paris.py` (`configs/sl/paris.yaml`). It reproduces `RF_exp` for
+The Python port is `src/experiments/sl/paris.py` (`configs/sl/paris_benchmark.yaml`). It reproduces `RF_exp` for
 `imp.score = "raw"` (`Boruta(maxRuns = 500, getImp = getImpRfRaw)`, confirmed attributes only, importance =
 `attStats` `medianImp`) and `"Ginicorrected"` (`ranger(importance = "impurity_corrected")`, then
 `importance_pvalues` with the default Janitza method, keeping p-value 0; a gene with no negative importance is skipped, as

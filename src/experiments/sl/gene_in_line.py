@@ -19,9 +19,8 @@ stage one's fit lines.
 The ``line_*`` steps write the context inputs of the model (``model.context_inputs``),
 one table for each: ``<out>/line_inputs/<name>.parquet`` (ModelID x values, every line
 the source holds) and ``<name>.json`` (its lines, columns and the SL lines it covers).
-``line_context_text``: the Cellosaurus text vector of the ladder's ``context_text``
-cache (PIE's encoder, ``text-embedding-3-large``). ``line_cellosaurus_text``: the same
-texts (``context.descriptions``, from ``src.data.builders.cellosaurus_context
+``line_cellosaurus_text``: the Cellosaurus text of each line
+(``context.descriptions``, from ``src.data.builders.cellosaurus_context
 --texts-only``) embedded with the open model of ``context.text_model``
 (Qwen/Qwen3-Embedding-8B), on a GPU when there is one. ``line_lineage``: one 0/1 column
 for each OncotreeLineage of DepMap's ``Model.csv``. The five tables of the ``context``
@@ -71,7 +70,6 @@ STEPS: Final[tuple[str, ...]] = (
     "partner_low",
     "depmap_mutation",
     "depmap_copy_number",
-    "line_context_text",
     "line_cellosaurus_text",
     "line_lineage",
     "line_dna_signatures",
@@ -613,19 +611,6 @@ def promoter_methylation(
     gene_table_cache(config, "promoter_methylation", table, genes, lines)
 
 
-def line_context_text(config: Mapping[str, Any]) -> None:
-    """The Cellosaurus text vector of every line of the ladder's ``context_text``
-    cache (keyed by ModelID)."""
-    from src.data.gene_sources import read_pie_dense
-
-    table = read_pie_dense(Path(config["ladder"]) / "context_text")
-    vectors = np.asarray(table.vectors, dtype=np.float32)
-    columns = [f"text_{i}" for i in range(vectors.shape[1])]
-    write_line_table(
-        config, "context_text", pd.DataFrame(vectors, index=table.keys, columns=columns)
-    )
-
-
 def line_cellosaurus_text(config: Mapping[str, Any]) -> None:
     """The Cellosaurus text of each line (``context.descriptions``, {ModelID: text})
     as the vector of ``context.text_model``
@@ -840,7 +825,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         },
         "depmap_mutation": lambda: depmap_mutation(config, genes, whole),
         "depmap_copy_number": lambda: depmap_copy_number(config, genes, whole),
-        "line_context_text": lambda: line_context_text(config),
         "line_cellosaurus_text": lambda: line_cellosaurus_text(config),
         "line_lineage": lambda: line_lineage(config),
         **{

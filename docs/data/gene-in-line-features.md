@@ -28,12 +28,11 @@ line outside the table reads zeros and a presence flag of 0.
 | --- | --- | --- | --- | --- |
 | `lineage` | `line_lineage` | `OncotreeLineage` of DepMap's `Model.csv`, one 0/1 column for each lineage | 2,141 x 34 | 86 of 90 / 16 of 17 / 14 of 16 |
 | `cellosaurus_text` | `line_cellosaurus_text` | the Cellosaurus text of each line (`ladder/context_descriptions.json`, release 57.0; `src.data.builders.cellosaurus_context --texts-only` on the Mac), embedded with the open encoder `Qwen/Qwen3-Embedding-8B` at `1d8ad4ca` (4,096 values, the normalised state of the last token; no instruction before the text) | 1,120 x 4,096 | 88 of 90 / 17 of 17 / 16 of 16 |
-| `context_text` | `line_context_text` | the same texts as PIE embeds them (`text-embedding-3-large`, 3,072 values), from `ladder/context_text/` | not built | — |
 | `dna_signatures`, `rppa`, `metabolites`, `mirna`, `histone` | `line_<name>` | the context files of the lines ([card](depmap-context.md)) | in that card | in that card |
 
-`ladder/context_text/` is not on the H20 or the Mac on 2026-12-01 (the 1,108-line source of the stage-one
-architecture arms is gone), and the OpenAI account has no credits to build it again. The study reads the open
-encoder's table. The two gene caches of the context files, `protein_abundance` and `promoter_methylation` (one value
+PIE's text vectors of the same texts (`text-embedding-3-large`, `ladder/context_text/`) are not on the H20 or the
+Mac on 2026-12-01, so the study reads the open encoder's table. The step that read PIE's vectors (`line_context_text`)
+is removed (`git show c15f2c9:src/experiments/sl/gene_in_line.py`). The two gene caches of the context files, `protein_abundance` and `promoter_methylation` (one value
 for each gene, every line of the split file), are in the same card.
 
 **Two cache roots since 2026-11-25.** `data/sl_gene_in_line/v2` is the root that the code writes now; `v1` keeps
