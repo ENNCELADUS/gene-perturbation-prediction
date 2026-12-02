@@ -9,6 +9,6 @@ gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
 expression: data/sl_dependency_v0/raw/depmap/OmicsExpressionTPMLogp1HumanProteinCodingGenes.csv
 output_root: outputs/sl
 task: paris_benchmark
-mode: Ginicorrected  # raw (Boruta) or Ginicorrected (ranger impurity_corrected); see configs/sl/paris.yaml
+mode: Ginicorrected  # raw (Boruta) or Ginicorrected (ranger impurity_corrected); a 20-gene raw pilot finished no gene in 32 min (2026-10-23)
 seed: 43
 n_jobs: 60

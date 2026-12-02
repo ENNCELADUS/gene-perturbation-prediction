@@ -17,7 +17,7 @@ prints every command's arguments.
 | `ladder-inputs`, `gene-sources`, `pie-precompute` | the stage-one inputs and the frozen PIE's deltas | CPU; Tx1, ESM and PIE on GPUs | [Stage-one inputs](#the-stage-one-inputs) |
 | `stage-one`, `stage-one-queue`, `stage-one-report`, `stage-one-linear-model` | stage-one runs, their queue and report, the linear model reference | one GPU per run (`.venv-pie`); the linear model on CPU | [Stage-one model](#the-stage-one-model) |
 | `cell-states`, `pie-precompute --steps states` | the cell-state telemetry and the frozen PIE on its states | CPU; scVI and PIE on GPUs | [Cell states](#the-cell-states) |
-| `sl-paris`, `sl-stage-two` | PARIS (`sl.paris`) and SL stage two on stage one's GeneEffect (`sl.stage_two`) | CPU, `.venv-pie` | [SL stage two](#sl-stage-two) |
+| `sl-paris` | PARIS, ported to Python, scores for `sl-baselines` (`sl.paris`) | CPU, `.venv-pie` | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-baselines` | baselines on the multi-study SL benchmark (`sl.benchmark_baselines`) | CPU, `.venv-pie` | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-line-specificity` | line-specific signal in the SL labels, no model (`sl.line_specificity`) | CPU, one process per study pair | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-target-options` | four options for a less noisy SL target, by the repeat of the line-specific part (`sl.target_options`) | CPU, one process per study pair | [SL benchmark baselines](#sl-benchmark-baselines) |
@@ -351,20 +351,6 @@ hpc/run.sh cell-states $CFG --steps report                                      
 
 `--set ALL` runs the real sets and permutation seed 0 before seeds 1 and 2; a shard can be stopped there and the others
 assembled by name (`--set cycle,programs,…`). A one-set trial before the queue: `--steps states --set cycle --shard 0/16`.
-
-## SL stage two
-
-`sl-stage-two` (`src.experiments.sl.stage_two`, SL protocol §10) reads the SL screen benchmark
-(`data/sl_screens/benchmark/pairs.parquet`), the PARIS pairs and each arm's finished GeneEffect (a linear model reference, or a
-stage-one run with its five fold runs and `V.npy`). It fits a PARIS head per arm and a viability-embedding head per
-stage-one run on the single-cell SL training lines and writes
-`scores.parquet`, `metrics.json` and `results.md` to `outputs/sl/stage_two/<run id>/`, in a few minutes on the CPU. The
-run directory refuses another config.
-
-```bash
-OMP_NUM_THREADS=1 hpc/run.sh sl-paris configs/sl/paris.yaml --run-id paris_seed0   # ~4,250 genes, n_jobs 60
-hpc/run.sh sl-stage-two configs/sl/stage_two.yaml --run-id stage_two_seed0
-```
 
 ## SL benchmark baselines
 

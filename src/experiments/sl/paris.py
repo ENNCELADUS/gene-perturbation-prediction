@@ -2,10 +2,9 @@
 (``third_party/paris/R``, ``RF_exp``). For each dependency gene B a random forest
 predicts B's GeneEffect across cell lines from the expression of the other genes; the
 features A the forest finds important are reported with the Pearson r between B's
-dependency and A's expression. Stage two reads these pairs as SL evidence. With an
-``sl_split``, PARIS fits DepMap's GeneEffect on its bulk expression in the SL split's
-training-side lines and also scores each pair of the multi-study SL benchmark in the
-held-out lines and, in sample, in the training lines (``benchmark_scores``).
+dependency and A's expression. PARIS fits DepMap's GeneEffect on its bulk expression in
+the SL split's training-side lines and scores each pair of the multi-study SL benchmark
+in the held-out lines and, in sample, in the training lines (``benchmark_scores``).
 
 ``raw``: Boruta (Kursa & Rudnicki) with ranger's raw out-of-bag permutation importance.
 ``Ginicorrected``: ranger ``importance = "impurity_corrected"`` (Nembrini et al. 2018)
@@ -271,25 +270,16 @@ def paris(
 
 
 def load_config(path: Path) -> dict[str, Any]:
-    """The stage-two config (``ladder_config``), or with ``sl_split`` the benchmark
-    config, which reads DepMap's tables."""
     config = read_yaml(path)
-    keys = {"benchmark", "output_root", "task", "mode", "seed", "n_jobs"} | (
-        {"sl_split", "gene_effect", "expression"}
-        if "sl_split" in config
-        else {"ladder_config"}
-    )
-    require_keys(config, keys, "config")
+    require_keys(
+        config,
+        {"benchmark", "sl_split", "gene_effect", "expression", "output_root", "task",
+         "mode", "seed", "n_jobs"},
+        "config",
+    )  # fmt: skip
     if config["mode"] not in MODES:
         raise ValueError(f"{path}: mode {config['mode']!r} is not one of {MODES}")
     return config
-
-
-def reference_lines(ladder: Any, pairs: pd.DataFrame) -> list[str]:
-    """The stage-one frame minus every line of the SL benchmark: PARIS fits on them,
-    and stage two's context-ablated control averages over them."""
-    screened = set(pairs["model_id"].dropna())
-    return [m for m in ladder.frame if m not in screened]
 
 
 def sl_split_lines(path: Path) -> tuple[set[str], set[str]]:
@@ -332,7 +322,7 @@ def benchmark_scores(
     return pairs.assign(score=np.nan_to_num(value, nan=0.0), covered=covered)
 
 
-def benchmark_inputs(config: Mapping[str, Any]) -> tuple[pd.DataFrame, pd.DataFrame]:
+def inputs(config: Mapping[str, Any]) -> tuple[pd.DataFrame, pd.DataFrame]:
     """DepMap's GeneEffect (the genes of the benchmark's held-out pairs) and bulk
     expression (log2 TPM + 1, every protein-coding gene) on the SL split's
     training-side lines that have both. No validation or test line enters."""
@@ -347,28 +337,6 @@ def benchmark_inputs(config: Mapping[str, Any]) -> tuple[pd.DataFrame, pd.DataFr
     pairs = labelled_pairs(pd.read_parquet(config["benchmark"]), held)
     genes = sorted((set(pairs["gene_a"]) | set(pairs["gene_b"])) & set(effect.columns))
     return effect.loc[lines, genes], expression.loc[lines]
-
-
-def inputs(config: Mapping[str, Any]) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Dependency (GeneEffect units) and expression on the reference lines: the
-    stage-one frame minus every line of the SL screen benchmark, so no validation or
-    test line, and no line an SL row is scored on, enters."""
-    from src.data.ladder_reader import mean_channel
-    from src.experiments.stage_one.setup import load_setup
-
-    if "sl_split" in config:
-        return benchmark_inputs(config)
-    setup = load_setup(config["ladder_config"])
-    ladder = setup.ladder
-    pairs = pd.read_parquet(config["benchmark"])
-    lines = reference_lines(ladder, pairs)
-    if set(lines) & set(ladder.role_lines("val", "test")):
-        raise ValueError("a validation or test line is among the reference lines")
-    labelled = pairs[pairs["label"].notna()]
-    genes = sorted(set(labelled["gene_a"]) | set(labelled["gene_b"]))
-    genes = [g for g in genes if g in ladder.genes.index]
-    units = setup.truth(lines) * ladder.genes["sigma_g"] + ladder.genes["mu_g"]
-    return units[genes], mean_channel(ladder).loc[lines]
 
 
 def write_scores(
@@ -427,7 +395,7 @@ def run(
     wall = time.perf_counter() - start
     pairs = stack(parts)
     write_parquet(run_dir / "pairs.parquet", pairs)
-    if "sl_split" in config and shard is None:
+    if shard is None:
         write_scores(run_dir, config, pairs, dependency, expression)
     write_json(
         run_dir / "run.json",

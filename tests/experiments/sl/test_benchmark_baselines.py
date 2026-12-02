@@ -22,6 +22,7 @@ from src.experiments.sl.benchmark_baselines import (
     no_dependency_alone,
     pair_identity,
     positive_ranks,
+    ranking_metrics,
     run,
     strata,
     summary,
@@ -102,6 +103,19 @@ def test_a_drug_anchor_list_is_ranked_by_gene_b():
     no_line = effects.rename(index={"E0": "X"})  # a line without GeneEffect
     assert no_dependency_alone(no_line, pair).tolist() == [False] * 2
     assert no_dependency_alone(effects, pair).tolist() == [True, False]
+
+
+def test_ranking_metrics_drop_unscored_pairs_and_need_both_classes():
+    label = np.array([1, 0, 1, 0, 1])
+    score = np.array([0.9, 0.1, 0.8, np.nan, 0.2])
+    out = ranking_metrics(label, score, 2)
+    assert out["pairs"] == 4 and out["positives"] == 3
+    assert out["auroc"] == 1.0 and out["auprc"] == pytest.approx(1.0)
+    assert out["recall_at_k"] == pytest.approx(2 / 3)
+    assert ranking_metrics(np.ones(3), np.arange(3.0), 2) == {
+        "pairs": 3,
+        "positives": 3,
+    }
 
 
 def test_recall_in_the_top_tenth_and_percentiles_of_a_known_list():

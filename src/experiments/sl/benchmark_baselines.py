@@ -48,7 +48,6 @@ from src.data.labels import parse_gene_symbol
 from src.data.splits import FixedSplit, assert_fit_eligible, load_geneeffect_split
 from src.experiments.config import read_yaml, require_keys
 from src.experiments.run_dir import bind
-from src.experiments.sl.stage_two import ranking_metrics
 
 SIDES = ("train", "val", "test")
 LIST_KEYS = ["split", "design", "condition", "study_id", "list_id", "model_id"]
@@ -553,6 +552,30 @@ def positive_ranks(label: np.ndarray, score: np.ndarray) -> tuple[np.ndarray, ..
     below = np.searchsorted(negative, positive, side="left")
     tied = np.searchsorted(negative, positive, side="right") - below
     return credit, gain, (below + 0.5 * tied) / len(negative)
+
+
+def ranking_metrics(label: np.ndarray, score: np.ndarray, k: int) -> dict[str, Any]:
+    from sklearn.metrics import roc_auc_score
+
+    from src.eval.metrics import average_precision
+
+    keep = np.isfinite(score)
+    label, score = label[keep].astype(int), score[keep]
+    positives = int(label.sum())
+    out: dict[str, Any] = {"pairs": int(len(label)), "positives": positives}
+    if not 0 < positives < len(label):
+        return out
+    rate = positives / len(label)
+    auprc = average_precision(label, score)
+    top = label[np.argsort(-score, kind="stable")[:k]]
+    return out | {
+        "positive_rate": rate,
+        "auprc": auprc,
+        "auprc_lift": auprc / rate,
+        "auroc": float(roc_auc_score(label, score)),
+        "precision_at_k": float(top.mean()),
+        "recall_at_k": float(top.sum() / positives),
+    }
 
 
 def list_records(scores: pd.DataFrame, k: int) -> pd.DataFrame:

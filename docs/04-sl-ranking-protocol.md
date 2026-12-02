@@ -355,7 +355,8 @@ its integrity checks pass.
 Superseded by §11: it used the three-screen split, and its heads read the sum of two single-gene
 dependencies. No number from it is carried forward.
 
-`src/experiments/sl/stage_two.py`, `configs/sl/stage_two.yaml`, `hpc/run.sh sl-stage-two`. It follows the
+`src/experiments/sl/stage_two.py`, `configs/sl/stage_two.yaml`, `hpc/run.sh sl-stage-two`. The code is removed; read it with
+`git show c15f2c9:src/experiments/sl/stage_two.py`. It follows the
 2026-10-09 decisions above and blueprint §3.7 on the screen benchmark, and replaces §5–§6's backbone and features
 with the stage-one backbone (GeneEffect protocol §16). Two heads, chosen 2026-10-23, share one MLP
 (`[inputs] → Linear 64 → ReLU → Linear 1`, standardised on the training rows, binary cross-entropy with each

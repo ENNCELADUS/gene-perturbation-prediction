@@ -178,7 +178,6 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 - `gene_in_line`: The gene-in-line caches of the SL model and its context-input tables (the `line_*` steps: Cellosaurus text, lineage): for each gene of the SL labels in each line, Tx1-3B's mean contextual embedding and the share of cells that hold the gene, and PIE's predicted change after the gene's loss in components fitted on the SL training lines.
 - `paris`: Python port of PARIS (`third_party/paris`): random forests of each dependency gene's GeneEffect on the expression of the training-side lines; with `sl_split`, it scores the held-out rows of the multi-study SL benchmark (selected pair's importance, else 0), in shards that `--merge` joins.
 - `slidr`: Python port of SLIdR (`third_party/slidr`): per lineage of the training-side lines, the rank-sum test of a gene's GeneEffect in the lines with a driver altered against the wild-type lines; it scores the held-out rows of the multi-study SL benchmark by the held line's lineage.
-- `stage_two`: Stage two, first run (SL protocol §10): a PARIS head and a viability-embedding head, scored per held-out line and screen of the SL screen benchmark against their controls.
 
 ### `experiments/states/`
 

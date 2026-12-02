@@ -22,7 +22,6 @@ Usage: hpc/run.sh all CONFIG [--run-id ID] [--gpus 0,1,2,3]
        hpc/run.sh stage-one-linear-model CONFIG --run-id ID   (the default linear model refitted on the stage-one frame, CPU)
        hpc/run.sh sl-paris CONFIG --run-id ID [--genes N]   (PARIS, ported to Python, CPU, .venv-pie)
        hpc/run.sh sl-slidr CONFIG --run-id ID   (SLIdR, ported to Python, CPU)
-       hpc/run.sh sl-stage-two CONFIG --run-id ID   (SL stage two on stage one's GeneEffect, CPU, .venv-pie)
        hpc/run.sh sl-baselines CONFIG --run-id ID   (baselines on the multi-study SL benchmark, CPU, .venv-pie)
        hpc/run.sh sl-conditional CONFIG --run-id ID   (the SL backbone: held-out reader, conditional score, head, CPU)
        hpc/run.sh sl-embedding CONFIG --run-id ID [--device cuda] [--seed N]   (the gene-knowledge, cell-set SL model: GeneEffect pretraining, then the pair head, one GPU)
@@ -91,7 +90,7 @@ if [[ $# == 0 || $1 == --help || $1 == -h ]]; then
 fi
 command=$1
 shift
-case "$command" in all|revision|test|linear-model|linear-model-selected|linear-model-export|linear-model-production|linear-model-stack|linear-model-noise|pie-reproduce|ladder-inputs|pie-precompute|gene-sources|stage-one|stage-one-queue|stage-one-report|stage-one-linear-model|sl-paris|sl-slidr|sl-stage-two|sl-baselines|sl-conditional|sl-embedding|sl-embedding-queue|sl-codetection|sl-line-specificity|sl-target-options|sl-pie-pass|sl-pie-editor|sl-gene-in-line|cell-states) ;; *) usage >&2; exit 2 ;; esac
+case "$command" in all|revision|test|linear-model|linear-model-selected|linear-model-export|linear-model-production|linear-model-stack|linear-model-noise|pie-reproduce|ladder-inputs|pie-precompute|gene-sources|stage-one|stage-one-queue|stage-one-report|stage-one-linear-model|sl-paris|sl-slidr|sl-baselines|sl-conditional|sl-embedding|sl-embedding-queue|sl-codetection|sl-line-specificity|sl-target-options|sl-pie-pass|sl-pie-editor|sl-gene-in-line|cell-states) ;; *) usage >&2; exit 2 ;; esac
 if [[ $# == 0 ]]; then usage >&2; exit 2; fi
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
@@ -137,7 +136,6 @@ case "$command" in
   stage-one-linear-model) exec "$python_bin" -m src.experiments.stage_one.linear_model_reference "$@" ;;
   sl-paris) exec "$repo_root/.venv-pie/bin/python" -m src.experiments.sl.paris "$@" ;;
   sl-slidr) exec "$python_bin" -m src.experiments.sl.slidr "$@" ;;
-  sl-stage-two) exec "$repo_root/.venv-pie/bin/python" -m src.experiments.sl.stage_two "$@" ;;
   sl-baselines) exec "$repo_root/.venv-pie/bin/python" -m src.experiments.sl.benchmark_baselines "$@" ;;
   sl-conditional) exec "$python_bin" -m src.experiments.sl.conditional "$@" ;;
   sl-embedding) exec "$python_bin" -m src.experiments.sl.embedding "$@" ;;
