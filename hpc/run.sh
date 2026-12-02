@@ -8,7 +8,7 @@ Usage: hpc/run.sh all CONFIG [--run-id ID] [--gpus 0,1,2,3]
        hpc/run.sh test CHECKPOINT
        hpc/run.sh linear-model CONFIG [--run-id ID] [--experiments A,B]   (linear model, CPU)
        hpc/run.sh pie-reproduce --run-id ID [--device cuda] [--steps fetch,download,evaluate,compare]   (PIE's released checkpoints, GPU)
-       hpc/run.sh ladder-inputs CONFIG [--steps lines,cells,mean,summaries|tx1] [--shard I/N]   (stage-one inputs; tx1 on a GPU)
+       hpc/run.sh ladder-inputs CONFIG [--steps lines,cells,mean,programs,summaries|tx1] [--shard I/N]   (stage-one inputs; tx1 on a GPU)
        hpc/run.sh pie-precompute CONFIG --steps rescore|pilot|basis|full|assemble [--shard I/N] [--device cuda]   (frozen-PIE deltas, GPU)
        hpc/run.sh gene-sources proteins|afdb|esm|align|text ARGS   (the gene encoder's sources; text: texts in an open encoder's space)
        hpc/run.sh stage-one CONFIG [--run-id ID] [--fold K] [--device cuda]   (one stage-one run, 1 GPU)

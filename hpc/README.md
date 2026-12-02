@@ -261,7 +261,7 @@ reference pass and `run.json` through a lock file (`pie/.lock`). Launch each wit
 
 ```bash
 CFG=configs/stage_one/ladder_inputs.yaml
-OMP_NUM_THREADS=32 hpc/run.sh ladder-inputs $CFG --steps lines,cells,mean,summaries       # CPU, ~20 min
+OMP_NUM_THREADS=32 hpc/run.sh ladder-inputs $CFG --steps lines,cells,mean,programs,summaries   # CPU, ~20 min
 CUDA_VISIBLE_DEVICES=$i hpc/run.sh ladder-inputs $CFG --steps tx1 --shard $i/4            # one per GPU, ~7 cells/s each
 SRC=data/pie/hf/datasets/arcinstitute/pie_sources/cb1aaa4e7655605bdc70a9bd77bbd62016b8c7d7
 OUT=data/geneeffect_joint/v2/ladder/gene_sources

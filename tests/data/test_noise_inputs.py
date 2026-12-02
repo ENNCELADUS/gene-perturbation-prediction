@@ -17,7 +17,6 @@ from src.data.pseudobulk import pseudobulk
 from src.experiments.prepare import (
     prepare_inputs,
     prepare_noise_inputs,
-    prepare_second_source,
 )
 from tests.fixtures.prepare import CELLS_PER_LINE, SOURCE_GENES, TRAIN, build_world
 
@@ -104,39 +103,3 @@ def test_noise_inputs_are_written_once_from_raw_cells(world):
     )
     with pytest.raises(ValueError, match="other settings"):
         prepare_noise_inputs(world, genes, cells=[4], programs=programs)
-
-
-def _second(directory: Path, model_id: str, seed: int) -> ad.AnnData:
-    rng = np.random.default_rng(seed)
-    counts = rng.poisson(2.0, size=(6, len(SOURCE_GENES))).astype(np.float32)
-    adata = ad.AnnData(
-        X=csr_matrix(counts),
-        obs=pd.DataFrame({"model_id": model_id}, index=[f"s{i}" for i in range(6)]),
-        var=pd.DataFrame(
-            {
-                "ensembl_id": [f"ENSG{i:011d}" for i in range(len(SOURCE_GENES))],
-                "gene_symbol": list(SOURCE_GENES),
-            },
-            index=[f"v{i}" for i in range(len(SOURCE_GENES))],
-        ),
-    )
-    directory.mkdir(parents=True, exist_ok=True)
-    adata.write_h5ad(directory / f"{model_id}.h5ad")
-    return adata
-
-
-def test_second_deposit_pseudobulk_grows_by_new_files(world, tmp_path):
-    genes = ["GA", "GB", "H1"]
-    second = tmp_path / "second"
-    first = _second(second, TRAIN[4], seed=1)
-    path = prepare_second_source(world, genes, second)
-    frame = pd.read_parquet(path.parent / "pseudobulk.parquet")
-    assert list(frame.index) == [TRAIN[4]]
-    assert np.allclose(frame.iloc[0], pseudobulk(first.X, list(SOURCE_GENES), genes))
-    _second(second, TRAIN[5], seed=2)
-    prepare_second_source(world, genes, second)
-    grown = pd.read_parquet(path.parent / "pseudobulk.parquet")
-    assert list(grown.index) == [TRAIN[4], TRAIN[5]]
-    pd.testing.assert_frame_equal(grown.loc[[TRAIN[4]]], frame)
-    with pytest.raises(ValueError, match="another second-deposit"):
-        prepare_second_source(world, genes[:2], second)

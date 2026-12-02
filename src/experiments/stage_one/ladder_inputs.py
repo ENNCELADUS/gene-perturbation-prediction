@@ -1,6 +1,7 @@
 """The stage-one inputs under ``ladder_root`` (PIE stage-one design §5 Task 2; protocol
 §15): the frame and its genes, each line's cells, the mean channel and PIE's input,
-cell summaries and Tx1 embeddings, each step skipping what exists."""
+the per-cell program scores, cell summaries and Tx1 embeddings, each step skipping
+what exists."""
 
 from __future__ import annotations
 
@@ -24,7 +25,14 @@ from src.experiments.stage_one.setup import Setup, load_setup
 
 _LOGGER = logging.getLogger(__name__)
 
-STEPS: Final[tuple[str, ...]] = ("lines", "cells", "mean", "summaries", "tx1")
+STEPS: Final[tuple[str, ...]] = (
+    "lines",
+    "cells",
+    "mean",
+    "programs",
+    "summaries",
+    "tx1",
+)
 MANIFEST: Final[str] = "manifest.json"
 #: Scrublet needs enough cells for its 30 principal components and neighbours.
 SCRUBLET_MIN_CELLS: Final[int] = 100
@@ -498,6 +506,36 @@ def build_mean(setup: Setup, frame: Frame) -> dict[str, Any]:
     }
 
 
+def build_programs(setup: Setup, frame: Frame) -> dict[str, Any]:
+    """The per-cell program scores that the summaries read
+    (``<prepared>/noise/programs/``), from the raw cells of every split line. A
+    root with the same settings is reused; one with other settings is refused."""
+    from src.data.pseudobulk import PSEUDOBULK_DIR
+    from src.experiments.prepare import prepare_noise_inputs
+
+    reference = Path(setup.linear_model["paths"]["reference"])
+    cycle = pd.read_csv(reference / "cell_cycle.tsv", sep="\t")
+    meta = pd.read_csv(reference / "meta_programs.tsv", sep="\t")
+    tables = {
+        **{phase: list(group["gene"]) for phase, group in cycle.groupby("phase")},
+        **{name: list(group["gene"]) for name, group in meta.groupby("program")},
+    }
+    programs = list(setup.noise["cell_states"]["programs"])
+    unknown = [p for p in programs if p not in tables]
+    if unknown:
+        raise ValueError(f"programs absent from the pinned tables: {unknown}")
+    scoring = json.loads(
+        (setup.prepared / PSEUDOBULK_DIR / "manifest.json").read_text()
+    )["genes"]
+    manifest = prepare_noise_inputs(
+        setup.joint,
+        scoring,
+        cells=setup.noise["cell_sampling"]["cells"],
+        programs={p: tables[p] for p in programs},
+    )
+    return {"manifest": str(manifest), "programs": len(programs)}
+
+
 def build_summaries(setup: Setup, frame: Frame) -> dict[str, Any]:
     """``summaries.parquet``: per split line, program fractions and means and
     cluster shares, from all cells."""
@@ -651,6 +689,7 @@ def run(
         "lines": build_lines,
         "cells": build_cells,
         "mean": build_mean,
+        "programs": build_programs,
         "summaries": build_summaries,
     }
     for step in steps:
@@ -675,7 +714,7 @@ def run(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
-    parser.add_argument("--steps", default="lines,cells,mean,summaries")
+    parser.add_argument("--steps", default="lines,cells,mean,programs,summaries")
     parser.add_argument("--shard", type=shard, default=(0, 1))
     parser.add_argument(
         "--tx1-split",

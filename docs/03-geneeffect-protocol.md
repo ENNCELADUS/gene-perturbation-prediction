@@ -936,7 +936,7 @@ on that run's metric; gains carry 95% paired line-bootstrap intervals. The diagn
 Task 2 of the [PIE stage-one design](specs/2026-10-16-pie-geneeffect-ladder-design.md) writes the fixed inputs every stage-one arm reads under
 `data/geneeffect_joint/v2/ladder/` (`configs/stage_one/ladder_inputs.yaml`, which names the default linear model's config for
 the split, labels, bulk RNA and dropped lineages and the noise diagnosis's for programs and clusters).
-`hpc/run.sh ladder-inputs CONFIG --steps lines,cells,mean,summaries` (`src/experiments/stage_one/ladder_inputs.py`, project
+`hpc/run.sh ladder-inputs CONFIG --steps lines,cells,mean,programs,summaries` (`src/experiments/stage_one/ladder_inputs.py`, project
 environment) and `--steps tx1 --shard I/N` (one GPU per shard); `hpc/run.sh pie-precompute CONFIG --steps …`
 (`src/experiments/stage_one/pie_precompute.py`, `.venv-pie`); `hpc/run.sh gene-sources STEP …`. Every step skips what exists;
 `manifest.json` records the settings (a root written under others is refused) and each step's counts.

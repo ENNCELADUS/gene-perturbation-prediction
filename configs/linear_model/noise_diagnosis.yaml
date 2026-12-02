@@ -1,7 +1,8 @@
 # What limits the default linear model (noise-diagnosis design of 2026-10-12, protocol §14): per-cell sampling, the number of
 # training lines, the deposit a line's cells come from, cell-state heterogeneity and the noise of the label, each
 # measured against the default linear model of the final split. Every row is reported on validation and test; nothing is
-# chosen in code. `hpc/run.sh linear-model-noise CONFIG --run-id ID [--sections A,B]`.
+# chosen in code. The diagnosis command is removed (`git show c15f2c9:src/experiments/linear_model/noise_diagnosis.py`).
+# The stage-one inputs (`hpc/run.sh ladder-inputs`) read `seed`, `cell_sampling.cells` and `cell_states` of this file.
 seed: 0
 output_root: outputs/linear_model
 linear_model_run: outputs/linear_model/default_linear_model_final_split_20261012

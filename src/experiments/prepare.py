@@ -584,65 +584,6 @@ def prepare_noise_inputs(
     return manifest_path
 
 
-def prepare_second_source(
-    config: Mapping[str, Any], genes: Sequence[str], second_root: Path
-) -> Path:
-    """Write ``<prepared_root>/noise/second_source/``: pseudo-bulk, in the
-    prepared transform over ``genes``, of every split line with a second-deposit
-    h5ad ``<second_root>/<ModelID>.h5ad``; rows of lines already written stay as
-    written and new files add rows. Refuses a root for other genes or another
-    second-deposit directory."""
-    import numpy as np
-    import pandas as pd
-
-    from src.data.splits import load_geneeffect_split
-
-    root = Path(config["prepared_root"]) / NOISE_DIR / "second_source"
-    manifest_path = root / "manifest.json"
-    settings = {"genes": list(genes), "second_root": str(second_root)}
-    split = load_geneeffect_split(Path(config["paths"]["split"]))
-    available = {
-        model_id: Path(second_root) / f"{model_id}.h5ad"
-        for model_id in split.all_model_ids
-        if (Path(second_root) / f"{model_id}.h5ad").is_file()
-    }
-    if manifest_path.is_file():
-        recorded = json.loads(manifest_path.read_text())
-        if recorded["settings"] != settings:
-            raise ValueError(f"{root} holds another second-deposit pseudo-bulk")
-        frame = pd.read_parquet(root / "pseudobulk.parquet")
-    else:
-        frame = pd.DataFrame(columns=list(genes), dtype=np.float32)
-    missing = [m for m in available if m not in frame.index]
-    if not missing and manifest_path.is_file():
-        return manifest_path
-    options = config["preparation"]
-    calls = [
-        partial(
-            _pseudobulk_line,
-            model_id,
-            available[model_id],
-            var_ensembl_col=options["var_ensembl_col"],
-            genes=tuple(genes),
-        )
-        for model_id in missing
-    ]
-    if calls:
-        added = pd.DataFrame(
-            np.stack(list(in_processes(calls, LINE_PROCESSES))),
-            index=missing,
-            columns=list(genes),
-        )
-        frame = pd.concat([frame, added]) if len(frame) else added
-    frame.index.name = "model_id"
-    root.mkdir(parents=True, exist_ok=True)
-    temporary = root / "pseudobulk.parquet.tmp"
-    frame.to_parquet(temporary)
-    os.replace(temporary, root / "pseudobulk.parquet")
-    write_json(manifest_path, {"settings": settings, "lines": list(frame.index)})
-    return manifest_path
-
-
 CODETECTION_DIR: Final[str] = "codetection"
 #: The seed of the shuffled cells (``shuffle_counts``).
 CODETECTION_SEED: Final[int] = 0
