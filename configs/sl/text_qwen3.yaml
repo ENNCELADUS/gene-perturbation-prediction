@@ -1,7 +1,8 @@
-# The text-encoder study (SL protocol §24): one open encoder, Qwen/Qwen3-Embedding-8B, for the texts the model reads.
-# This arm: every text in the Qwen3 space: the gene function text (configs/sl/text_qwen3_gene.yaml) and the
-# Cellosaurus text of the line as one more token beside the mean token (configs/sl/text_qwen3_line.yaml).
-# `hpc/run.sh sl-embedding configs/sl/text_qwen3_gene_line.yaml --run-id text_qwen3_gene_line_seed0_auprc` (one GPU).
+# The text-encoder arm (SL protocol §24): every text the model reads comes from one open encoder,
+# Qwen/Qwen3-Embedding-8B. It is configs/sl/context_text_token.yaml (the default model with the Cellosaurus text of
+# the line as one more token beside the mean token) with the gene function text in the Qwen3 space also (PIE's texts,
+# `hpc/run.sh gene-sources text`; 4,096 values) in place of PIE's `text-embedding-3-large` vectors.
+# `hpc/run.sh sl-embedding configs/sl/text_qwen3.yaml --run-id text_qwen3_seed0_auprc` (one GPU).
 kind: sl_embedding
 seed: 0
 output_root: outputs/sl
@@ -30,7 +31,7 @@ model:
   head_hidden: 64
   head: linear
   gene_inputs: {}
-  line_inputs: {context_text: {components: 64, merge: token, table: data/sl_gene_in_line/v2/line_inputs/cellosaurus_text_qwen3.parquet}}
+  line_inputs: {context_text: {components: 64, merge: token, table: data/sl_gene_in_line/v2/line_inputs/cellosaurus_text.parquet}}
 # cells of a line at one training step, and the rate at which a line reads its mean token alone
 cells: {per_step: 256, dropout: 0.25}
 stage_one:

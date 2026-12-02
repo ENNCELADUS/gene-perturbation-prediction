@@ -270,15 +270,10 @@ NAMES = {
                     ("head_film", "FiLM on the pair head"),
                 )
             ),
-            # the text-encoder study (SL protocol §24)
-            ("text_qwen3_gene", "linear head, gene text from Qwen3-Embedding-8B"),
+            # the text-encoder arm (SL protocol §24)
             (
-                "text_qwen3_line",
-                "with the Cellosaurus text from Qwen3-Embedding-8B as an added token",
-            ),
-            (
-                "text_qwen3_gene_line",
-                "gene text and Cellosaurus text (an added token) from "
+                "text_qwen3",
+                "with the Cellosaurus text as an added token, gene text from "
                 "Qwen3-Embedding-8B",
             ),
             *(

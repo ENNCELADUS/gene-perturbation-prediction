@@ -1,5 +1,6 @@
-"""Text vectors from an open Hugging Face encoder. ``encode`` gives one normalised
-vector for each text; the command writes a PIE dense source dir (``embeddings.npy``,
+"""Text vectors from an open causal text encoder of Hugging Face
+(Qwen/Qwen3-Embedding-8B). ``encode`` gives one normalised vector for each text; the
+command writes a PIE dense source dir (``embeddings.npy``,
 ``meta.json``) from a ``{key: text}`` file, so that ``src.data.gene_sources`` reads
 the gene text in another encoder's space."""
 
@@ -15,22 +16,17 @@ import numpy as np
 import torch
 
 
-def pool(state: torch.Tensor, mask: torch.Tensor, pooling: str) -> torch.Tensor:
-    """One state for each text: ``first``, the first token's (an encoder with a
-    class token); ``last``, the last token's that is not padding, on either padding
-    side (a causal model)."""
-    if pooling == "first":
-        return state[:, 0]
-    if pooling == "last":
-        last = mask.shape[1] - 1 - mask.flip(1).argmax(1)
-        return state[torch.arange(len(state)), last]
-    raise ValueError(f"pooling {pooling!r}; expected first or last")
+def last_state(state: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    """The state of each text's last token that is not padding, on either padding
+    side: the end-of-text token that the tokenizer adds."""
+    last = mask.shape[1] - 1 - mask.flip(1).argmax(1)
+    return state[torch.arange(len(state)), last]
 
 
 def encode(texts: Sequence[str], spec: Mapping[str, Any]) -> np.ndarray:
     """``texts`` as float32 unit vectors of the model ``spec`` names (``name``,
-    ``revision``, ``pooling``, ``max_tokens``, ``batch``), in the dtype of its
-    weights, on a GPU when there is one. A text is cut at ``max_tokens``."""
+    ``revision``, ``max_tokens``, ``batch``): the last token's state, in the dtype of
+    the weights, on a GPU when there is one. A text is cut at ``max_tokens``."""
     from transformers import AutoModel, AutoTokenizer
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -50,10 +46,8 @@ def encode(texts: Sequence[str], spec: Mapping[str, Any]) -> np.ndarray:
                 max_length=int(spec["max_tokens"]),
                 return_tensors="pt",
             ).to(device)
-            state = pool(
-                model(**batch).last_hidden_state,
-                batch["attention_mask"],
-                spec["pooling"],
+            state = last_state(
+                model(**batch).last_hidden_state, batch["attention_mask"]
             )
             rows.append(torch.nn.functional.normalize(state.float(), dim=-1).cpu())
     return torch.cat(rows).numpy()
@@ -65,7 +59,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--source", required=True, help="the source's name in meta")
     parser.add_argument("--model", required=True)
     parser.add_argument("--revision", required=True)
-    parser.add_argument("--pooling", choices=("first", "last"), required=True)
     parser.add_argument("--max-tokens", type=int, required=True)
     parser.add_argument("--batch", type=int, required=True)
     parser.add_argument("--out", type=Path, required=True)
@@ -75,7 +68,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     spec = {
         "name": args.model,
         "revision": args.revision,
-        "pooling": args.pooling,
         "max_tokens": args.max_tokens,
         "batch": args.batch,
     }

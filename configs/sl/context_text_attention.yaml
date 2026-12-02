@@ -1,6 +1,6 @@
 # The line-context input study (SL protocol §23; docs/specs/2026-12-01-line-context-inputs-design.md): the base
 # model, configs/sl/head_linear.yaml (the head chosen by the head study), with one more input of the line.
-# This arm: the Cellosaurus text of the line (BAAI/bge-m3 vectors, read as 64 principal components), as one more token in the softmax over the line's cells.
+# This arm: the Cellosaurus text of the line (Qwen/Qwen3-Embedding-8B vectors, read as 64 principal components), as one more token in the softmax over the line's cells.
 # `hpc/run.sh sl-embedding configs/sl/context_text_attention.yaml --run-id context_text_attention_seed0` (one GPU).
 kind: sl_embedding
 seed: 0

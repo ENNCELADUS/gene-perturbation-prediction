@@ -21,9 +21,9 @@ source holds) and ``<name>.json`` (its lines, columns and the SL lines it covers
 ``line_context_text``: the Cellosaurus text vector of the ladder's ``context_text``
 cache (PIE's encoder, ``text-embedding-3-large``). ``line_cellosaurus_text``: the same
 texts (``context.descriptions``, from ``src.data.builders.cellosaurus_context
---texts-only``) embedded with each open model of ``context.text_models`` (line table:
-model), on a GPU when there is one; a table that exists is kept. ``line_lineage``:
-one 0/1 column for each OncotreeLineage of DepMap's
+--texts-only``) embedded with the open model of ``context.text_model``
+(Qwen/Qwen3-Embedding-8B), on a GPU when there is one. ``line_lineage``: one 0/1
+column for each OncotreeLineage of DepMap's
 ``Model.csv``. The five tables of the ``context`` files (docs/data/depmap-context.md):
 ``line_dna_signatures`` (DepMap's global DNA signatures), ``line_rppa``,
 ``line_metabolites``, ``line_mirna`` (``log2(1 + count)``) and ``line_histone`` (CCLE
@@ -124,15 +124,14 @@ def load_config(path: Path) -> dict[str, Any]:
     require_keys(
         config["context"],
         {"signatures", "proteins", "protein_accessions", "methylation", "rppa",
-         "metabolites", "mirna", "histone", "descriptions", "text_models"},
+         "metabolites", "mirna", "histone", "descriptions", "text_model"},
         "context",
     )  # fmt: skip
-    for table, spec in config["context"]["text_models"].items():
-        require_keys(
-            spec,
-            {"name", "revision", "pooling", "max_tokens", "batch"},
-            f"text_models.{table}",
-        )
+    require_keys(
+        config["context"]["text_model"],
+        {"name", "revision", "max_tokens", "batch"},
+        "text_model",
+    )
     return config
 
 
@@ -629,21 +628,17 @@ def line_context_text(config: Mapping[str, Any]) -> None:
 
 def line_cellosaurus_text(config: Mapping[str, Any]) -> None:
     """The Cellosaurus text of each line (``context.descriptions``, {ModelID: text})
-    as the vectors of each encoder of ``context.text_models`` ({line table: encoder},
-    ``src.data.builders.embed_texts.encode``). A table that exists is kept."""
+    as the vector of ``context.text_model``
+    (``src.data.builders.embed_texts.encode``)."""
     from src.data.builders.embed_texts import encode
 
     texts = json.loads(Path(config["context"]["descriptions"]).read_text())
     lines = sorted(texts)
-    for table, spec in config["context"]["text_models"].items():
-        if (Path(config["out"]) / "line_inputs" / f"{table}.parquet").exists():
-            log.info("%s: the table exists, kept", table)
-            continue
-        vectors = encode([texts[m] for m in lines], spec)
-        columns = [f"text_{i}" for i in range(vectors.shape[1])]
-        write_line_table(
-            config, table, pd.DataFrame(vectors, index=lines, columns=columns)
-        )
+    vectors = encode([texts[m] for m in lines], config["context"]["text_model"])
+    columns = [f"text_{i}" for i in range(vectors.shape[1])]
+    write_line_table(
+        config, "cellosaurus_text", pd.DataFrame(vectors, index=lines, columns=columns)
+    )
 
 
 def line_lineage(config: Mapping[str, Any]) -> None:

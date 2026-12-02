@@ -597,8 +597,8 @@ hpc/run.sh sl-baselines configs/sl/benchmark_head_study.yaml --run-id benchmark_
 The head study chose the linear head (`configs/sl/head_linear.yaml`), the default model since. The input arms are
 that config with one more input: the text and the lineage with five merge layers, mutations and copy number with
 two, then the seven context sources ([card](../docs/data/depmap-context.md)). Their caches first (CPU, except the
-text encoder, which uses a GPU when there is one; `BAAI/bge-m3` comes through `HF_ENDPOINT=https://hf-mirror.com`
-into `HF_HOME=/2023533015/.cache/huggingface`), then the trainings, three for each GPU, and the harness:
+text encoder, which uses a GPU when there is one; `Qwen/Qwen3-Embedding-8B` is in
+`HF_HOME=/2023533015/.cache/huggingface`, see "One text encoder" below), then the trainings, three for each GPU, and the harness:
 
 ```bash
 HF_HOME=/2023533015/.cache/huggingface HF_HUB_OFFLINE=1 hpc/run.sh sl-gene-in-line configs/sl/gene_in_line.yaml \
@@ -622,6 +622,27 @@ The text of each line is built on the Mac without a key (`... -m src.data.builde
 Each run's log is `outputs/sl/embedding/logs/<run id>.log`. A training under one seed gives the same numbers again on
 this host (the default trained two times on 2026-12-01: every metric equal), so the spread between trainings is read
 from a second seed: `hpc/run.sh sl-embedding-queue --gpus 0 --seed 1 CONFIG`.
+
+**One text encoder** (SL protocol §24): the two texts the model reads come from one open encoder,
+`Qwen/Qwen3-Embedding-8B` (Apache-2.0, 15 GB; through the mirror into `HF_HOME=/2023533015/.cache/huggingface`; the
+mirror answers 429 at times, so try again). The line text of the five text arms is its table; the arm
+`configs/sl/text_qwen3.yaml` reads the gene text from it also. One GPU for the two encodings (16 GB), then the gene
+axis (CPU), then the trainings.
+
+```bash
+export HF_HOME=/2023533015/.cache/huggingface HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=0
+SRC=data/pie/hf/datasets/arcinstitute/pie_sources/cb1aaa4e7655605bdc70a9bd77bbd62016b8c7d7
+OUT=data/geneeffect_joint/v2/ladder/gene_sources
+hpc/run.sh sl-gene-in-line configs/sl/gene_in_line.yaml --steps line_cellosaurus_text
+hpc/run.sh gene-sources text --texts $SRC/gene_text/descriptions.json --source gene_text \
+  --model Qwen/Qwen3-Embedding-8B --revision 1d8ad4ca9b3dd8059ad90a75d4983776a23d44af \
+  --max-tokens 8192 --batch 16 --out data/pie/qwen3_sources/gene_text
+hpc/run.sh gene-sources align --genes data/geneeffect_joint/v2/ladder/genes.parquet \
+  --pie-sources data/pie/qwen3_sources --protein $OUT/protein --gene2vec data/cilantro/official/gene2vec_embs.pt \
+  --gene-names data/cilantro/geneformer/geneformer/gene_dictionaries_30m/gene_name_id_dict_gc30M.pkl \
+  --out ${OUT}_qwen3 --sources gene_text
+hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag auprc configs/sl/context_text_*.yaml configs/sl/text_qwen3.yaml
+```
 
 **Every variant under the selection rule of 2026-12-02** (the validation normalized AUPRC, SL protocol §8): each
 `sl_embedding` config trained again as `<config>_seed0_auprc`, one half of the list in each container, then the

@@ -27,7 +27,7 @@ line outside the table reads zeros and a presence flag of 0.
 | Table | Step | Source | Lines x columns | Labelled SL lines with the source (training / validation / test) |
 | --- | --- | --- | --- | --- |
 | `lineage` | `line_lineage` | `OncotreeLineage` of DepMap's `Model.csv`, one 0/1 column for each lineage | 2,141 x 34 | 86 of 90 / 16 of 17 / 14 of 16 |
-| `cellosaurus_text` | `line_cellosaurus_text` | the Cellosaurus text of each line (`ladder/context_descriptions.json`, release 57.0; `src.data.builders.cellosaurus_context --texts-only` on the Mac), embedded with the open encoder `BAAI/bge-m3` (1,024 values, the normalised first-token state) | 1,120 x 1,024 | 88 of 90 / 17 of 17 / 16 of 16 |
+| `cellosaurus_text` | `line_cellosaurus_text` | the Cellosaurus text of each line (`ladder/context_descriptions.json`, release 57.0; `src.data.builders.cellosaurus_context --texts-only` on the Mac), embedded with the open encoder `Qwen/Qwen3-Embedding-8B` at `1d8ad4ca` (4,096 values, the normalised state of the last token; no instruction before the text) | 1,120 x 4,096 | 88 of 90 / 17 of 17 / 16 of 16 |
 | `context_text` | `line_context_text` | the same texts as PIE embeds them (`text-embedding-3-large`, 3,072 values), from `ladder/context_text/` | not built | — |
 | `dna_signatures`, `rppa`, `metabolites`, `mirna`, `histone` | `line_<name>` | the context files of the lines ([card](depmap-context.md)) | in that card | in that card |
 

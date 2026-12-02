@@ -49,10 +49,8 @@ context:
   mirna: data/sl_dependency_v0/raw/depmap_context/CCLE_miRNA_20181103.gct
   histone: data/sl_dependency_v0/raw/depmap_context/CCLE_GlobalChromatinProfiling_20181130.csv
   # The Cellosaurus text of each line ({ModelID: text}; src.data.builders.cellosaurus_context --texts-only, on the Mac)
-  # and the open encoders of the line_cellosaurus_text step (line table: encoder). PIE's encoder (text-embedding-3-large) needs OpenAI credits;
+  # and the open encoder of the line_cellosaurus_text step (the same encoder as the gene text of the text-encoder
+  # study, `hpc/run.sh gene-sources text`). PIE's encoder (text-embedding-3-large) needs OpenAI credits;
   # its vectors, when built, are read by the line_context_text step from <ladder>/context_text.
   descriptions: data/geneeffect_joint/v2/ladder/context_descriptions.json
-  # pooling: the state of the first token (an encoder with a class token) or of the last token (a causal model)
-  text_models:
-    cellosaurus_text: {name: BAAI/bge-m3, revision: 5617a9f61b028005a4858fdac845db406aefb181, pooling: first, max_tokens: 8192, batch: 4}
-    cellosaurus_text_qwen3: {name: Qwen/Qwen3-Embedding-8B, revision: 1d8ad4ca9b3dd8059ad90a75d4983776a23d44af, pooling: last, max_tokens: 8192, batch: 8}
+  text_model: {name: Qwen/Qwen3-Embedding-8B, revision: 1d8ad4ca9b3dd8059ad90a75d4983776a23d44af, max_tokens: 8192, batch: 8}
