@@ -627,8 +627,8 @@ lineages dropped from the extra lines), the linear model (component count, folds
 data-selected genes), the penalty grids, the **block sets** (each starts with the expression
 components and adds gene-level blocks: own expression, partner group, data-selected genes), the
 pinned **reference row** (experiment, block set, components penalty and gene penalty, on the
-experiment's first setting), and the **experiments**. An experiment is one bridge remedy (`kind`,
-a module under `src/linear_model/remedies/`), a list of **settings** of that remedy, and the
+experiment's first setting), and the **experiments**. An experiment is one bridge remedy (`kind`;
+`affine` is the one kind, in `src/linear_model/bridge.py`), a list of **settings** of that remedy, and the
 block sets to fit under it. A run:
 
 1. **Pseudo-bulk and the bridge inputs.** Preparation sums each line's raw UMI over all its basal
