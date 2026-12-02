@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -18,7 +17,7 @@ from typing import Any, Final
 import numpy as np
 import pandas as pd
 
-from src.data.io import write_json, write_parquet
+from src.data.io import write_json, write_npz, write_parquet
 from src.experiments import run_dir
 from src.experiments.run_dir import record_step, shard
 from src.experiments.stage_one.setup import Setup, load_setup
@@ -318,25 +317,22 @@ def _cells_line(
             doublet_scores(source.X),
         ]
     ).astype(np.float32)
-    temporary = output_path.with_name(f".{output_path.name}.tmp")
-    with temporary.open("wb") as handle:
-        np.savez(
-            handle,
-            cell_ids=np.asarray(source.obs_names, dtype=str),
-            pie_input=summaries.pie_input,
-            pseudobulk=summaries.pseudobulk,
-            detected=summaries.detected,
-            sd=summaries.sd,
-            detected_expected=summaries.detected_expected,
-            sd_expected=summaries.sd_expected,
-            listed=summaries.listed,
-            qc=qc,
-            hvg=hvg.cells,
-            hvg_shuffled=hvg.shuffled,
-            hvg_mean=hvg.mean_cell,
-            hvg_listed=hvg.listed,
-        )
-    os.replace(temporary, output_path)
+    write_npz(
+        output_path,
+        cell_ids=np.asarray(source.obs_names, dtype=str),
+        pie_input=summaries.pie_input,
+        pseudobulk=summaries.pseudobulk,
+        detected=summaries.detected,
+        sd=summaries.sd,
+        detected_expected=summaries.detected_expected,
+        sd_expected=summaries.sd_expected,
+        listed=summaries.listed,
+        qc=qc,
+        hvg=hvg.cells,
+        hvg_shuffled=hvg.shuffled,
+        hvg_mean=hvg.mean_cell,
+        hvg_listed=hvg.listed,
+    )
     return int(source.n_obs)
 
 

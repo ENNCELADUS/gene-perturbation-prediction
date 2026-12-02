@@ -12,7 +12,6 @@ import json
 import logging
 import logging.handlers
 import multiprocessing
-import os
 import shutil
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -21,7 +20,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Final
 
-from src.data.io import write_json
+from src.data.io import write_json, write_npz, write_parquet
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -441,9 +440,7 @@ def prepare_pseudobulk(config: Mapping[str, Any], genes: Sequence[str]) -> Path:
     frame = pd.concat([frame, added]) if len(frame) else added
     frame.index.name = "model_id"
     root.mkdir(parents=True, exist_ok=True)
-    temporary = root / "pseudobulk.parquet.tmp"
-    frame.to_parquet(temporary)
-    os.replace(temporary, root / "pseudobulk.parquet")
+    write_parquet(root / "pseudobulk.parquet", frame)
     write_json(
         manifest_path,
         {"transform": TRANSFORM, "genes": list(genes), "lines": list(frame.index)},
@@ -468,7 +465,6 @@ def _noise_line(
     """One line's draw pseudo-bulks (draw name to row) and the shares of the
     scoring set and of each program its source lists; writes its per-cell program
     scores to ``programs_path``."""
-    import numpy as np
 
     from src.data.basal import symbol_column
     from src.data.noise_inputs import cell_draws, program_scores
@@ -487,10 +483,7 @@ def _noise_line(
         ).items()
     }
     scores, listed = program_scores(source.X, symbols, genes, programs, target_sum)
-    temporary = programs_path.with_name(f".{programs_path.name}.tmp")
-    with temporary.open("wb") as handle:
-        np.savez(handle, scores=scores)
-    os.replace(temporary, programs_path)
+    write_npz(programs_path, scores=scores)
     return draws, listed
 
 
@@ -565,9 +558,7 @@ def prepare_noise_inputs(
         index=pd.MultiIndex.from_tuples(index, names=["model_id", "draw"]),
         columns=list(genes),
     )
-    temporary = root / "subsamples.parquet.tmp"
-    frame.to_parquet(temporary)
-    os.replace(temporary, root / "subsamples.parquet")
+    write_parquet(root / "subsamples.parquet", frame)
     scoring = {str(gene).upper() for gene in genes}
     write_json(
         manifest_path,

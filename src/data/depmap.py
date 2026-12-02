@@ -38,6 +38,16 @@ def depmap_symbol(column: str) -> str:
     return match.group("symbol").upper()
 
 
+def read_copy_number(path: Path) -> pd.DataFrame:
+    """DepMap's gene copy number, lines x symbols; its columns named by an Ensembl ID
+    only (no symbol, 531 in 26Q1) are dropped, so is a repeated symbol."""
+    frame = pd.read_csv(path, index_col=0)
+    frame = frame.loc[:, ~frame.columns.str.startswith("ENSG")]
+    frame.index = frame.index.astype(str)
+    frame.columns = [depmap_symbol(column) for column in frame.columns]
+    return frame.loc[:, ~frame.columns.duplicated()]
+
+
 def read_depmap_matrix(path: Path) -> pd.DataFrame:
     """A DepMap matrix as float64, indexed by ModelID, columns upper-case symbols.
 

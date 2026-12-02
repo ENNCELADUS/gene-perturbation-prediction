@@ -168,8 +168,7 @@ def main() -> None:
     )
     cli = parser.parse_args()
     # imported here: train.py imports this file without the project's packages
-    from src.data.depmap import read_depmap_matrix
-    from src.experiments.sl.slidr import read_copy_number
+    from src.data.depmap import read_copy_number, read_depmap_matrix
 
     rows = sl_common.benchmark_rows(cli.labels, cli.split)
     fit_lines = set(rows.loc[rows["side"].isin(sl_common.FIT_SIDES), "model_id"])

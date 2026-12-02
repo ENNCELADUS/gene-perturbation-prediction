@@ -114,16 +114,6 @@ def omics_tables(
     return {"GE": ge, "CNGene": cn, "MU": mutated}
 
 
-def read_copy_number(depmap, path: Path) -> pd.DataFrame:
-    """DepMap's copy number, lines x upper-case symbols (a column named by an Ensembl ID
-    only, and a repeated symbol, are dropped)."""
-    frame = pd.read_csv(path, index_col=0)
-    frame = frame.loc[:, ~frame.columns.str.startswith("ENSG")]
-    frame.index = frame.index.astype(str)
-    frame.columns = [depmap.depmap_symbol(c) for c in frame.columns]
-    return frame.loc[:, ~frame.columns.duplicated()]
-
-
 def read_pseudo_bulk(line: str, genes) -> pd.Series | None:
     import anndata
 
@@ -346,7 +336,7 @@ def build_omics(out: Path, rows: pd.DataFrame, lines: list[str]) -> dict:
     expression = depmap.read_depmap_matrix(
         DEPMAP / "OmicsExpressionTPMLogp1HumanProteinCodingGenes.csv"
     )
-    copy_number = read_copy_number(depmap, DEPMAP / "PortalOmicsCNGeneLog2.csv")
+    copy_number = depmap.read_copy_number(DEPMAP / "PortalOmicsCNGeneLog2.csv")
     mutation = pd.concat(
         [
             depmap.read_depmap_matrix(DEPMAP / f"OmicsSomaticMutationsMatrix{kind}.csv")
