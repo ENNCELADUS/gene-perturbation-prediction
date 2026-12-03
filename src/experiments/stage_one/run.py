@@ -1,5 +1,5 @@
 """Stage-one training runs, their queue over GPUs, and the report entry point (PIE
-stage-one design §3.3, §4, Task 3; protocol §16), in ``.venv-pie``."""
+stage-one design §3.3, §4, Task 3; GeneEffect protocol §8), in ``.venv-pie``."""
 
 from __future__ import annotations
 

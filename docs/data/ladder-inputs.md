@@ -3,8 +3,8 @@
 **Status:** built on the H20 (container 30838) on 2026-10-16 and 2026-10-17 under
 `data/geneeffect_joint/v2/ladder/` (Tx1 cells under `data/tx1_basal_embeddings/v2_all/`), by Task 2 of the
 [PIE stage-one design](../specs/2026-10-16-pie-geneeffect-ladder-design.md); the definitions are in
-[protocol §15](../03-geneeffect-protocol.md#15-stage-one-inputs) and the build record in
-[`results/ladder_inputs/`](../../results/ladder_inputs/README.md). The stage-one model (protocol §16) reads them
+[protocol §7](../03-geneeffect-protocol.md#7-stage-one-inputs) and the build record in
+[`results/ladder_inputs/`](../../results/ladder_inputs/README.md). The stage-one model (protocol §8) reads them
 through `src/data/ladder_reader.py`, which refuses a `pie/index.json` whose lines or genes are not `lines.parquet`'s
 and the decode panel in order.
 
@@ -38,7 +38,7 @@ is refused), the expression space of each channel and each step's counts.
 | `cells/<ModelID>.npz` | PIE input, pseudo-bulk, spread against depth-expected values, per-cell QC, HVG cells and their shuffle | 434 lines, 573,532 cells, 19,277 source genes |
 | `mean/` | mean channel in the default linear model's space, PIE input of every line, `pie_listed.parquet` | 1,036 lines, 8,810 space genes |
 | `summaries.parquet` | program fractions and means, cluster shares at 8 and 16 | 434 lines × 70 features |
-| `gene_sources_qwen3/` | `gene_text` alone: PIE's 31,684 gene texts (`pie_sources/.../gene_text/descriptions.json`) embedded with the open encoder `Qwen/Qwen3-Embedding-8B` at `1d8ad4ca` (4,096 values, the normalised state of the last token; `hpc/run.sh gene-sources text`, then `align`), for the text-encoder arm `configs/sl/text_qwen3.yaml` (SL protocol §24) | as `gene_text` below |
+| `gene_sources_qwen3/` | `gene_text` alone: PIE's 31,684 gene texts (`pie_sources/.../gene_text/descriptions.json`) embedded with the open encoder `Qwen/Qwen3-Embedding-8B` at `1d8ad4ca` (4,096 values, the normalised state of the last token; `hpc/run.sh gene-sources text`, then `align`), for the text-encoder arm `configs/sl/text_qwen3.yaml` (SL protocol §6) | as `gene_text` below |
 | `gene_sources/` | `gene_text`, `esmc_600m`, `esm3_open`, `string_space`, `gene2vec` on the gene axis; `coverage.json`; `protein/` (sequences, raw ESM tables, structure status) | see below |
 | `context_text/` | PIE `context_text` source keyed by ModelID; `context_text_provenance.json` beside it | 1,108 lines with text (42 reused from PIE, 1,066 embedded) |
 | `pie/` | frozen-PIE re-score, reference pass, per-gene shards, basis, assembled deltas, `run.json` | see the results record |

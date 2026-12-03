@@ -1,5 +1,5 @@
 """The gene-knowledge, cell-set model on the multi-study SL benchmark (SL protocol
-§18; docs/specs/2026-11-19-embedding-transfer-plan.md). One model
+§5; docs/specs/2026-11-19-embedding-transfer-plan.md). One model
 (``src/model/sl_embedding.py``), two stages:
 
 1. Stage one, pretraining: GeneEffect itself of the fit lines, which are the labelled
@@ -33,7 +33,7 @@ and one token for each cell (its cached Tx1-3B embedding): a random subset at ea
 training step (or none, at ``cells.dropout``), all of them at scoring. A bulk-only line
 has the basal mean token alone. With ``cells.mean_token_dropout`` a line that has cells
 at a training step loses its basal mean token at that rate and reads its cells alone
-(at 1, at scoring too): the token cannot stand in for the cells (SL protocol §25).
+(at 1, at scoring too): the token cannot stand in for the cells (SL protocol §7).
 ``cell_embeddings`` names the cache of the cells'
 embeddings (``<ModelID>/embeddings.npy``): Tx1-3B's, or another frozen model's
 (CellNet's, ``hpc/cellnet/embed_lines.py``). The run stops if a line with cells is not
@@ -42,7 +42,7 @@ mean token alone. With ``cells.subgroups`` (``count``, ``hidden``, ``heads``) th
 of a line are replaced at load by its soft subgroups (``subgroup_tokens``: at most
 ``count`` centroids with weights; one subgroup is the mean cell embedding) and the
 model reads them with the subgroup readout (``src/model/sl_embedding.py``; SL protocol
-§27).
+§8).
 
 The line term (config section ``line_term``; ``null`` for none) trains last, on the
 chosen phase; with ``line_term.joint`` it trains with the whole model in each
@@ -137,7 +137,7 @@ from src.model.sl_embedding import (
 )
 from src.training.stage_one_trainer import masked_mse
 
-#: The validation metric that selects the epoch and the phase (SL protocol §8).
+#: The validation metric that selects the epoch and the phase (SL protocol §3).
 SELECT = "auprc_corrected"
 log = logging.getLogger(__name__)
 
@@ -1192,7 +1192,7 @@ def read_cells(
 
 def soft_subgroups(cells: np.ndarray, covariates: np.ndarray, count: int) -> np.ndarray:
     """The responsibilities (cells, ``count``) of a line's cells in ``count`` soft
-    subgroups, by the rule of the stage-one probe (SL protocol §27): each cell
+    subgroups, by the rule of the stage-one probe (SL protocol §8): each cell
     embedding at unit RMS, the line mean and the ``covariates`` (cells, n; depth)
     removed, the line's first 32 principal components, a diagonal Gaussian mixture.
     The mixture's seed is 0 in every run: the subgroups are an input and do not change

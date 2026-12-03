@@ -1,5 +1,5 @@
 """The stage-one configs: the ladder's inputs and every stage-one run, linear model
-reference and report (PIE stage-one design; protocol §15, §16). Every key explicit,
+reference and report (PIE stage-one design; protocol §7, §8). Every key explicit,
 unknown keys rejected."""
 
 from collections.abc import Mapping
@@ -34,7 +34,7 @@ def load_ladder_config(path: Path) -> dict[str, Any]:
     return validate_ladder_config(read_yaml(path))
 
 
-# --- the stage-one model (PIE stage-one design §3.3, §4; protocol §16) -------------
+# --- the stage-one model (PIE stage-one design §3.3, §4; GeneEffect protocol §8) --
 
 STAGE_ONE_KINDS = ("train", "linear_model_reference", "report")
 STAGE_ONE_ARMS = ("film", "multi_encoder", "direct_readout", "hybrid", "gene_reader")

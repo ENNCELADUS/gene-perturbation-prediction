@@ -1,4 +1,4 @@
-"""The stage-one training loop (PIE stage-one design §4.1; protocol §16), plain torch on
+"""The stage-one training loop (PIE stage-one design §4.1; protocol §8), plain torch on
 one device for ``.venv-pie``: residual-SD MSE plus ``train.dependency_weight`` times the
 dependency call's cross-entropy on selective genes, AdamW with the shared schedule and
 optional EMA weights (then the ones validated and saved). Validation runs before the
@@ -38,7 +38,7 @@ log = logging.getLogger(__name__)
 
 #: The validation metric ``best.pt`` and early stopping follow: the per-line residual
 #: Spearman over the selective genes, as stage two reads each held-out line on its own
-#: (protocol §6).
+#: (GeneEffect protocol §4).
 SELECTOR = "val_line_spearman"
 
 

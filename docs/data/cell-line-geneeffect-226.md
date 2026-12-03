@@ -34,7 +34,7 @@ semantic. **Resolved 2026-08-18:** the 152 `kinker_sccle` lines were published a
 pooling; [result](../../results/exp13_stage0/README.md)). Raw UMI counts from
 SCP542 now back all 152 lines — protocol §6, branch 1. Membership is unchanged.
 
-Fitting and selection follow the [protocol rules](../03-geneeffect-protocol.md#11-rules). GeneEffect is single-gene
+Fitting and selection follow the [protocol rules](../03-geneeffect-protocol.md#5-rules). GeneEffect is single-gene
 dependency, not SL. The two unlabeled train members are excluded from every supervised residual, context model and
 nearest-label donor fit; they remain part of the requested train membership. The split declares exactly these two
 IDs in `unlabeled_train`; any other missing train label, or any missing validation/test label, is a hard runtime

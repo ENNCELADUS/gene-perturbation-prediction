@@ -247,14 +247,14 @@ def results_markdown(payload: Mapping[str, Any]) -> str:
         f"# Stage-one report: {Path(config['task'])} ({len(config['rows'])} rows)",
         "",
         "Scoring units: every prediction is GeneEffect re-centred on the protocol's "
-        "377-line mean (`(m_g - mu_g) / sigma_g + z`); metrics as protocol §6 and "
-        "§14 (within-gene R² pooled over the selective genes; calibration slope: "
+        "377-line mean (`(m_g - mu_g) / sigma_g + z`); metrics as protocol §4 "
+        "(within-gene R² pooled over the selective genes; calibration slope: "
         "measured residual on predicted, each gene's offset removed). "
         f"Validation {counts['val']} lines, test {counts['test']}, out of fold "
         f"{counts['oof']} single-cell training lines (each scored by the run without "
         "its fold; each fold's base differs, so the rank metrics are scored within "
         "each fold and averaged, and within-gene R², RMSE and per-line Pearson are "
-        "pooled). The per-line residual Spearman (the selector, protocol §6) "
+        "pooled). The per-line residual Spearman (the selector, protocol §4) "
         "correlates each line's predicted and measured residuals across the 4,323 "
         "selective genes and averages over lines; it is pooled out of fold, as each "
         "line is compared with its own truth. "

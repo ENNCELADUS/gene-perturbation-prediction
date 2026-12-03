@@ -244,8 +244,8 @@ result, not a failed plan.
   pseudo-bulk average does not. Held-out lines have basal single cells only: perturbation responses exist for
   four anchor lines, so a held-out line's response is a model's prediction, not a measurement.
 - *Approach, in layers:* first, per-gene single-cell statistics (detected fraction and variance across cells)
-  stacked linearly on the default linear model, against a mean-expression arm built the same way (GeneEffect protocol
-  §13); only where that finds signal, distribution-level models of cellular heterogeneity, cell-state
+  stacked linearly on the default linear model, against a mean-expression arm built the same way (archived GeneEffect protocol,
+  `git show a2bdeca:docs/03-geneeffect-protocol.md` §13); only where that finds signal, distribution-level models of cellular heterogeneity, cell-state
   proportions and perturbation-sensitive subpopulations, with AI-virtual-cell representations, built from the
   statistic that carries it.
 - *Evaluation:* single-cell and pseudo-bulk arms under identical conditions: the same lines, genes, split,
@@ -260,7 +260,7 @@ linear model scores 0.205 validation / 0.203 test, and the single-cell statistic
 with intervals spanning zero; at one penalty pair the single-cell arm beats the mean arm on validation (+0.0009
 [+0.0001, +0.0017]) but not on test. Earlier results stay as records of their splits. Evidence so far: the
 joint STATE model trailed the context ridge, and in the single-cell correction every trained epoch lowered
-validation and STATE absent beat STATE frozen or trainable (GeneEffect protocol §7, §12).
+validation and STATE absent beat STATE frozen or trainable (archived GeneEffect protocol, `git show a2bdeca:docs/03-geneeffect-protocol.md` §7, §12).
 
 **SL prediction in unseen lines.** Stage one's predicted, line-specific dependencies feed an
 SL framework evaluated on held-out lines, on cell-line-specific benchmarks: multi-line combinatorial screens that

@@ -5,7 +5,7 @@
 2026-12-01"). The steps of `src/experiments/sl/gene_in_line.py` (`hpc/run.sh sl-gene-in-line
 configs/sl/gene_in_line.yaml --steps STEP`, CPU) build one table or cache from each. Five are line tables
 (`model.context_inputs`), two are caches of one value for each gene (`model.gene_context_inputs`). Study and results:
-SL protocol §23 and §24 (no gain on test). DepMap's mutations, copy number, lineage and the Cellosaurus text are in
+SL protocol §5 and §6 (no gain on test). DepMap's mutations, copy number, lineage and the Cellosaurus text are in
 the [gene-in-line card](gene-in-line-features.md).
 
 ## Sources
@@ -72,7 +72,7 @@ The cache steps fit nothing. The model fits on stage one's fit lines when it rea
 
 ## Coverage
 
-Held-out SL lines with the source (17 validation / 16 test lines; SL protocol §23): DNA signatures 15 / 14, RPPA
+Held-out SL lines with the source (17 validation / 16 test lines; SL protocol §5): DNA signatures 15 / 14, RPPA
 10 / 12, metabolites 11 / 13, miRNA 11 / 13, histone marks 9 / 13, protein abundance 11 / 12, promoter methylation
 9 / 12. This card does not record the number of lines and columns of each output or the training-side coverage:
 they are in the `.json` and `report.json` files on the H20.
@@ -80,5 +80,5 @@ they are in the `.json` and `report.json` files on the H20.
 ## Known limits
 
 - The files are older releases. The newest releases of two of them (26Q1 global signatures, DepMap's harmonized
-  protein table) need a browser download and were not used (SL protocol §23).
+  protein table) need a browser download and were not used (SL protocol §5).
 - The download dates and checksums of the files are not recorded in the repository.

@@ -28,10 +28,10 @@ held-out lines.
 ## What fits on what
 
 - Gene means, variable and selective genes, the residual SD, the context PCA, every trained model and every control
-  fit on the 377 labelled single-cell training lines ([GeneEffect protocol §3.3, §11](../03-geneeffect-protocol.md#11-rules)).
+  fit on the 377 labelled single-cell training lines ([GeneEffect protocol §3.2, §5](../03-geneeffect-protocol.md#5-rules)).
 - The linear model also fits on the `bulk_labelled` lines outside its config's dropped lineages (lymphoid and myeloid)
   and encodes the `bulk_unlabelled` ones; its bridge pairs the single-cell training lines that have bulk RNA
-  ([protocol §10](../03-geneeffect-protocol.md#10-linear-model)).
+  ([protocol §6](../03-geneeffect-protocol.md#6-linear-model)).
 - Validation selects; test is scored once per config.
 
 ## Table

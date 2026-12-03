@@ -1,4 +1,4 @@
-"""Stage-one architecture arms (PIE stage-one design §3.3; protocol §16): each maps a
+"""Stage-one architecture arms (PIE stage-one design §3.3; protocol §8): each maps a
 ``PairBatch`` to ``z`` (genes x lines; GeneEffect minus the base ``m_g`` in units of
 ``sigma_g``) and the viability embedding ``V`` (genes x lines x 32) through Cilantro's
 ``FiLMNet128`` tail. Except in the per-gene reader (``GeneReader``), no module holds a
@@ -18,7 +18,7 @@ from torch import Tensor, nn
 HIDDEN = 256
 VIABILITY_WIDTH = 32
 #: The tail's activation slope below zero; 0 is Cilantro's ReLU, whose units died
-#: within an epoch on the residual target on the H20 (protocol §16).
+#: within an epoch on the residual target on the H20 (GeneEffect protocol §8).
 TAIL_SLOPE = 0.01
 
 
@@ -410,7 +410,7 @@ class Hybrid(nn.Module):
 
 
 class GeneReader(nn.Module):
-    """The per-gene reader (protocol §18): ``z(g, c) = linear model(g, c) +
+    """The per-gene reader (GeneEffect protocol §8): ``z(g, c) = linear model(g, c) +
     u_g · h(c)``, with ``h`` one shared MLP (Linear ``hidden`` -> GELU -> Linear
     ``VIABILITY_WIDTH``) over the line's input and ``u_g`` a weight vector for each
     of the run's genes. The only module with a per-gene parameter: ``u_g`` starts at

@@ -345,7 +345,7 @@ def wide_accuracy(
 ) -> dict[str, float | int | None]:
     """The stage-one metrics of a wide prediction on its lines (PIE stage-one
     design §4.1): the per-line residual Spearman over the selective genes (the
-    selection criterion, protocol §6: the mean over lines of ``line_spearmans``);
+    selection criterion, protocol §4: the mean over lines of ``line_spearmans``);
     selective Spearman; within-gene R² pooled over the selective
     genes (``1 - SSE / sum truth^2``, the truth centred on the training gene mean,
     which scores 0); selective AUPR lift; residual Pearson; per-line absolute

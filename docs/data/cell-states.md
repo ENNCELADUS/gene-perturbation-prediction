@@ -2,7 +2,7 @@
 
 **Status:** code built 2026-10-17 (Wave 1B of the [stage-one plan](../specs/2026-10-17-pie-stage-one-plan.md), Task 8 of
 the [PIE stage-one design](../specs/2026-10-16-pie-geneeffect-ladder-design.md)); run on the H20 2026-10-21/22. Definitions
-are in [protocol §17](../03-geneeffect-protocol.md#17-cell-states); the run record is
+are in the archived GeneEffect protocol (`git show a2bdeca:docs/03-geneeffect-protocol.md` §17); the run record is
 [`results/state_telemetry_seed0/README.md`](../../results/state_telemetry_seed0/README.md). The code that built these
 tables is removed; read it with `git show c15f2c9:src/experiments/states/state_telemetry.py` (and the other files of
 `src/experiments/states/`, `src/data/cell_states.py`, `src/experiments/stage_one/pie_states.py`).

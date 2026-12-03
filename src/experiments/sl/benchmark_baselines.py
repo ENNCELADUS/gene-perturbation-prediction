@@ -29,7 +29,7 @@ model on the input of several other lines). Each scorer of ``cross_line_ordering
 gets the share of (SL line, not-SL line) examples of one study and gene pair that it
 orders correctly, on each side (``cross_line_ordering``). With
 ``bulk_training_lines``, the split file's bulk-only lines with a labelled row are
-training lines here too, as in the SL model (SL protocol §22): a held-out pair is seen
+training lines here too, as in the SL model (SL protocol §5): a held-out pair is seen
 when one of them holds it."""
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ LIST_KEYS = ["split", "design", "condition", "study_id", "list_id", "model_id"]
 HEADLINE = "genetic"
 #: In the order of the reports' columns.
 METRICS = ["auprc_corrected", "auroc", "recall_top10", "ndcg_top10"]
-#: A line's plain mean of METRICS: on validation it compares arms (SL protocol §8).
+#: A line's plain mean of METRICS: on validation it compares arms (SL protocol §3).
 MEAN_OF_FOUR = "four_metric_mean"
 #: The metrics with a paired difference, with their column titles in Table 5.
 PAIRED = {
@@ -97,7 +97,7 @@ NAMES = {
     "code, one model over the training lines)",
     "promptcasl": "PromptCASL (BiomedBERT prompt of the line's omics and pathway "
     "evidence, official code, one model over the fit lines)",
-    # the gene-knowledge, cell-set model (SL protocol §18, hpc/run.sh sl-embedding)
+    # the gene-knowledge, cell-set model (SL protocol §5, hpc/run.sh sl-embedding)
     "embedding": "Gene-knowledge, cell-set model, residual GeneEffect target (pair "
     "head on gene-in-line embeddings)",
     "embedding_cellnet": "Gene-knowledge, cell-set model, residual GeneEffect target, "
@@ -106,7 +106,7 @@ NAMES = {
     "target, without basal cell tokens (each line reads its basal mean token alone)",
     "embedding_mean_token_slow_stage_one": "Gene-knowledge, cell-set model, without "
     "basal cell tokens, stage one at a tenth of the learning rate",
-    # the direct GeneEffect target and the line term (SL protocol §19): each run's
+    # the direct GeneEffect target and the line term (SL protocol §5): each run's
     # model and the model with the line term
     **{
         f"{run}{suffix}": "Gene-knowledge, cell-set model, direct GeneEffect target"
@@ -119,7 +119,7 @@ NAMES = {
         )
         for suffix, control in (("", ""), ("_line_term", " with the line term"))
     },
-    # the cross-line loss and the local gene-in-line data (SL protocol §20), each run
+    # the cross-line loss and local gene-in-line data (SL protocol §5), each run
     # without basal cell tokens: the score with the line term and the pair head alone
     **{
         f"{run}{suffix}": f"Gene-knowledge model with the cross-line loss, {model}"
@@ -130,7 +130,7 @@ NAMES = {
             ("cross_genes_input", "line head on the frozen-source gene vectors"),
             ("cross_wide", "wide expression and buffers of the two genes"),
             ("cross_depmap_dna", "with DepMap mutations and copy number"),
-            # SL protocol §21: the wide row on the v2 caches (the silenced flag on
+            # SL protocol §5: the wide row on the v2 caches (the silenced flag on
             # every measured gene), then that row with one change each
             ("cross_wide_v2", "wide row on the v2 caches"),
             ("cross_80_lines", "v2 wide row with the bulk-RNA training lines"),
@@ -139,7 +139,7 @@ NAMES = {
         )
         for suffix, control in (("", ""), ("_model", ", the pair head alone"))
     },
-    # the head study and the context input study (SL protocol §23): each scorer
+    # the head study and the context input study (SL protocol §5-§6): each scorer
     # is one sl-embedding config, by its file name
     **{
         run: f"Gene-knowledge model, {model}"
@@ -176,7 +176,7 @@ NAMES = {
                     ("head_film", "FiLM on the pair head"),
                 )
             ),
-            # the text-encoder arm (SL protocol §24)
+            # the text-encoder arm (SL protocol §6)
             (
                 "text_qwen3",
                 "with the Cellosaurus text as an added token, gene text from "
@@ -211,7 +211,7 @@ NAMES = {
                 "promoter_methylation_add",
                 "with the promoter methylation of each gene, added to the basal state",
             ),
-            # the basal input gate (SL protocol §25): each scorer is one sl-embedding
+            # the basal input gate (SL protocol §7): each scorer is one sl-embedding
             # config, by its file name; *_no_cells is that run's score with the cells
             # of each line removed (a control, no refit)
             ("head_linear_no_cells", "linear head, scored without the cells (control)"),
@@ -247,7 +247,7 @@ NAMES = {
         )
     },  # fmt: skip
 }
-# the cell-embedding representation comparison (SL protocol §27), on the 44
+# the cell-embedding representation comparison (SL protocol §8), on the 44
 # single-cell training lines: *_pooled_cells is that run's score with the soft
 # subgroups of each line pooled to their weighted mean (a control, no refit)
 NAMES |= {
@@ -259,7 +259,7 @@ NAMES |= {
     "lines, soft subgroups of the cell embeddings alone, scored with the subgroups "
     "pooled (control)",
 }
-# the stored runs of the baselines that the fidelity fixes changed (SL protocol §26)
+# the stored runs of the baselines that the fidelity fixes changed (SL protocol §6)
 NAMES |= {
     f"{name}_before_fixes": f"{NAMES[name]}, before the fidelity fixes"
     for name in (
@@ -360,7 +360,7 @@ def benchmark_rows(
     """Labelled rows of split lines whose genes every scorer can read: both genes of a
     pair, gene B of an anchor list (its anchor may be a drug). ``extra_train``: lines
     outside the split's three sides whose rows are training rows (the bulk-RNA
-    training lines of SL protocol §22)."""
+    training lines of SL protocol §5)."""
     side = {m: "train" for m in extra_train}
     side |= {m: s for s in SIDES for m in getattr(split, s)}
     labelled = labels[labels["label"].notna()]
@@ -1136,7 +1136,7 @@ def paired_table(differences: Sequence[Mapping[str, Any]]) -> list[str]:
         "ranking metrics of Table 7 (each line's plain mean of them), in the "
         "normalized AUPRC and in recall in the top 10%; mean over lines, with a 95% "
         "bootstrap interval over lines and the line count. Higher is better. The "
-        "validation mean of the four metrics compares arms (SL protocol §8).",
+        "validation mean of the four metrics compares arms (SL protocol §3).",
         "",
         "| Model − control | Pairs | "
         + " | ".join(f"{title}, {side}" for title in PAIRED.values()
@@ -1234,7 +1234,7 @@ def validation_table(
     return [
         f"**Table 8.** The validation lines ({lines} lines), all pairs: the four "
         "ranking metrics of Table 7 and their plain mean, mean over lines. Higher is "
-        "better. The mean compares arms (SL protocol §8); the normalized AUPRC chooses "
+        "better. The mean compares arms (SL protocol §3); the normalized AUPRC chooses "
         "the epoch and the phase inside a run.",
         "",
         "| Model | Normalized AUPRC | AUROC | Recall @ top 10% | NDCG @ top 10% | "

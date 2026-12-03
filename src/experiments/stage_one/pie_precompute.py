@@ -1,5 +1,5 @@
 """The frozen PIE's deltas for every line x panel gene (PIE stage-one design §3.2;
-protocol §15), in ``.venv-pie``, with PIE's ``depmap_gene_effect`` token never
+GeneEffect protocol §7), in ``.venv-pie``, with PIE's ``depmap_gene_effect`` token never
 served."""
 
 from __future__ import annotations

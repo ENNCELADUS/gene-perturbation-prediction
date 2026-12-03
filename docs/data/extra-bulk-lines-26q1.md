@@ -2,7 +2,7 @@
 
 **Status:** Membership of the DepMap lines outside the 226-member
 [GeneEffect benchmark](cell-line-geneeffect-226.md) that may join the training side of the
-linear model ([protocol §10](../03-geneeffect-protocol.md#10-linear-model),
+linear model ([protocol §6](../03-geneeffect-protocol.md#6-linear-model),
 [design](../specs/2026-10-04-context-generalization-design.md)). Since 2026-10-12 it is an input of
 the [final split](cell-line-geneeffect-split.md): its lines without built single cells are the final
 split's bulk-only lines (708 labelled, 570 unlabelled), which is what fits read; the 205 labelled
@@ -14,7 +14,7 @@ The 226 benchmark gives 169 labelled single-cell training lines. Bulk RNA exists
 more DepMap lines, and 26Q1 CRISPRGeneEffect labels for most of them. These lines add
 contexts that the single-cell atlas does not cover. Their bulk RNA fits context encoders
 (expression components, predicted genotype); their GeneEffect labels fit the linear model only if
-the learning-curve rule of protocol §10 passes. They carry no single cells, so a query line
+the learning-curve rule of protocol §6 passes. They carry no single cells, so a query line
 never arrives as one of them.
 
 ## Membership
@@ -69,5 +69,5 @@ duplicate ModelIDs or any overlap between labelled, unlabelled, excluded and the
 ## Use
 
 Validation lines' bulk RNA is read only by the oracle diagnostic; test lines' bulk RNA is
-never read ([GeneEffect protocol rules](../03-geneeffect-protocol.md#11-rules)). Results that use the
+never read ([GeneEffect protocol rules](../03-geneeffect-protocol.md#5-rules)). Results that use the
 extra lines are a training-data change, scored on the unchanged validation and test lines.

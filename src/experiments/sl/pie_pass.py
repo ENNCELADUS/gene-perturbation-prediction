@@ -1,4 +1,4 @@
-"""PIE's side of the PIE editor (SL protocol §14), in ``.venv-pie``: the PIE root's
+"""PIE's side of the PIE editor (archived a2bdeca §14), in ``.venv-pie``: the PIE root's
 tables for the screened SL lines and the frozen cross-dataset PIE's predicted profile
 change after each lost gene in every screened line (DepMap source masked). The
 ``pie_change`` step of ``sl.gene_in_line`` reads the changes.

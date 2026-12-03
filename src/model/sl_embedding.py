@@ -1,4 +1,4 @@
-"""The gene-knowledge, cell-set model (SL protocol §18): a gene vector from frozen gene
+"""The gene-knowledge, cell-set model (SL protocol §5): a gene vector from frozen gene
 sources plus a free deviation, a line as its basal mean token plus a set of basal cell
 tokens (one from each cell's frozen embedding), a reading in which each gene weights the
 line's cells in its own way, and a pair head on the gene-in-line embeddings.
@@ -50,7 +50,7 @@ basal state the gene reads (``GENE_MERGES``): ``add``, ``h_g(c) + E(x)``; ``scal
 
 With ``cell_readout`` the cells of a line are its soft subgroups: centroids ``c_k`` with
 weights ``pi_k`` that sum to 1 (``Line.prior``). The readout keeps their spread, with
-the linear head only (SL protocol §27):
+the linear head only (SL protocol §8):
 
     t_k      = T(c_k)         T: RMSNorm, one hidden layer, a zero last layer
     a_g      = the cells' part by attention in ``heads`` parts of the width, each

@@ -21,7 +21,7 @@ reads only the line's lineage. The training lines are scored too, in sample (the
 data are among the fitted lines). Deviations from R are in
 ``third_party/slidr/PROVENANCE.md``.
 
-With ``own_line`` (not in R; SL protocol §22) a held-out line joins the fitted lines of
+With ``own_line`` (not in R; archived a2bdeca §22) a held-out line joins the lines of
 its lineage for its own tests, so its score reads the line. A line without measured
 GeneEffect reads stage one's predicted GeneEffect (``predicted_gene_effect``, lines x
 genes). A line without mutation calls reads the silenced flag of the wide-expression

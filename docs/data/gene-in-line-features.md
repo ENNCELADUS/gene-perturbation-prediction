@@ -15,7 +15,7 @@ source / genes with a value in at least one line: `wide_expression` 86 / 18,905;
 **Every line of the split file since 2026-12-01.** `depmap_mutation` and `depmap_copy_number` of `v2` hold every
 line of the SL split file, single-cell or bulk-only (1,724 lines; with the source 1,641 and 1,102; built on the
 H20 on 2026-12-01, code `31b0831`). The values of the 86 labelled lines did not change. The reason: as a gene-level context input
-of the model (`model.gene_context_inputs`, SL protocol §23) a cache is read for stage one's fit lines too, and the model
+of the model (`model.gene_context_inputs`, SL protocol §5) a cache is read for stage one's fit lines too, and the model
 centres and scales each column on those fit lines.
 
 **Context-input tables since 2026-12-01.** The `line_*` steps write one table for each context input of the model
@@ -44,7 +44,7 @@ silenced flag of `wide_expression` and the value of `partner_low` differ between
 the same. `tx1_gene` and `pie_change` of `v2` are links to `v1`.
 
 Since 2026-11-25 the CPU steps from `wide_expression` on also write the split file's bulk-only lines with a labelled
-row (37 lines; SL protocol §21). Such a line has no cell file. Its `wide_expression` is its DepMap bulk RNA
+row (37 lines; SL protocol §5). Such a line has no cell file. Its `wide_expression` is its DepMap bulk RNA
 (`bulk_expression` in the config, `log2(TPM + 1)`), mapped onto the pseudo-bulk gene by gene: a least-squares line
 for each source gene, fitted on the SL split's training lines that have a cell file and bulk RNA; a mapped value below
 0 is 0, and a gene without a fit (not in the bulk matrix, or one bulk value in every fit line) is absent. The buffer

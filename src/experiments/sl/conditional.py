@@ -1,4 +1,4 @@
-"""The modular SL backbone (SL protocol §11, §12). Four slots: the line encoder
+"""The legacy modular SL backbone (archived a2bdeca §11, §12). Four slots: the encoder
 (bridged pseudo-bulk), the dependency reader (the linear model config's reference
 row: the default linear expression model, or the buffer-aware reader with the
 partner block), the context editor (gene A's expression set to the training side's

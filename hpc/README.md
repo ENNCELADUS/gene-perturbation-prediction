@@ -150,7 +150,7 @@ source the checkpoints pin (all five cross-dataset training sets; `ncbi_text` al
 
 ## The stage-one inputs
 
-Task 2 of the stage-one design ([protocol §15](../docs/03-geneeffect-protocol.md#15-stage-one-inputs),
+Task 2 of the stage-one design ([GeneEffect protocol §7](../docs/03-geneeffect-protocol.md#7-stage-one-inputs),
 [data card](../docs/data/ladder-inputs.md)) writes under `data/geneeffect_joint/v2/ladder/` from
 `configs/stage_one/ladder_inputs.yaml`. Every step skips what exists, so a rerun resumes; shards on one host share the
 reference pass and `run.json` through a lock file (`pie/.lock`). Launch each with `setsid nohup … > outputs/launches/<name>.log 2>&1 < /dev/null &`.
@@ -183,7 +183,7 @@ SHA-256 check.
 
 ## The stage-one model
 
-Task 3 of the stage-one design ([protocol §16](../docs/03-geneeffect-protocol.md#16-stage-one-model)) trains the
+Task 3 of the stage-one design ([GeneEffect protocol §8](../docs/03-geneeffect-protocol.md#8-stage-one-model)) trains the
 architecture arms on the ladder inputs, one config per run under `configs/stage_one/architecture/`. Training, the
 queue and the report run in `.venv-pie` (re-sync it after a pull that changes `third_party/pie/uv.lock`:
 `hpc/pie/setup.sh` syncs the `geneeffect` group, scikit-learn, which the project scorer reads); the linear model reference runs
@@ -199,11 +199,11 @@ CUDA_VISIBLE_DEVICES=0 hpc/run.sh stage-one $A/film_dH.yaml [--fold K]          
 setsid nohup hpc/run.sh stage-one-queue --gpus 0,1,2,3,0,1,2,3 --folds main,0,1,2,3,4 $A/*.yaml \
   > outputs/launches/stage_one_3a.log 2>&1 < /dev/null &   # two runs per GPU; skips linear_model_reference and report_3a
 CUDA_VISIBLE_DEVICES=0 hpc/run.sh stage-one-report $A/report_3a.yaml                      # results.md; the dH ridge on 1 GPU
-P=configs/stage_one/linear_model_input   # protocol §16's linear model input
+P=configs/stage_one/linear_model_input   # GeneEffect protocol §8's linear model input
 setsid nohup hpc/run.sh stage-one-queue --gpus 0,1,2,3,0,1,2,3 --folds main,0,1,2,3,4 $P/*.yaml \
   > outputs/launches/stage_one_linear_model_input.log 2>&1 < /dev/null &
 CUDA_VISIBLE_DEVICES=0 hpc/run.sh stage-one-report $P/report_linear_model_input.yaml
-G=configs/stage_one/gene_reader   # protocol §18's per-gene reader
+G=configs/stage_one/gene_reader   # GeneEffect protocol §8's per-gene reader
 OMP_NUM_THREADS=32 hpc/run.sh stage-one-linear-model $G/linear_model_reference.yaml --run-id linear_model_reference_20261113
 setsid nohup hpc/run.sh stage-one-queue --gpus 0,1,2,3,0,1,2,3 --folds main,0,1,2,3,4 $G/*gene_reader*.yaml \
   > outputs/launches/stage_one_gene_reader.log 2>&1 < /dev/null &
@@ -221,20 +221,20 @@ full-panel predicted change (~311 GB under `pie/full/`) from its memory maps eve
 page cache (1.5 TB on the H20; the frame-mean pass at their start fills it), and each epoch's `epoch_seconds` in the
 log shows whether they read from memory (about 1–1.5 min) or from disk. The queue logs each run to `outputs/stage_one/<task>/logs/<run>.log`, where the
 epoch-0 line (before any update) shows validation within-gene R² equal to the base row's in the report, and the
-base's per-line residual Spearman, the selector (protocol §6).
+base's per-line residual Spearman, the selector (GeneEffect protocol §4).
 
 ## SL benchmark baselines
 
 Stage one and stage two are separate (decision 2026-11-04). The stage-one benchmark keeps the final split. Since
 2026-11-12, stage two reads the SL backbone's GeneEffect table, fitted without the SL held-out lines (below).
 `configs/sl/benchmark_auprc_selection.yaml` is the harness config of every run below under the selection
-rule of 2026-12-02; `configs/sl/benchmark_basal_input.yaml` is the one of the basal input gate (SL protocol §25);
-`configs/sl/benchmark_cell_embedding.yaml` is the one of the cell-embedding representation comparison (SL protocol §27).
+rule of 2026-12-02; `configs/sl/benchmark_basal_input.yaml` is the one of the basal input gate (SL protocol §7);
+`configs/sl/benchmark_cell_embedding.yaml` is the one of the cell-embedding representation comparison (SL protocol §8).
 The harness compares arms by the mean of the four validation metrics (Tables 5 and 8 of its report, SL protocol
-§8). The harness configs of the earlier studies are removed; read one with
+§3). The harness configs of the earlier studies are removed; read one with
 `git show c15f2c9:configs/sl/<name>.yaml`.
 
-`sl-conditional` (`src.experiments.sl.conditional`, SL protocol §11 and §12) is the modular SL backbone. It fits
+`sl-conditional` (`src.experiments.sl.conditional`, archived SL protocol `git show a2bdeca:docs/04-sl-ranking-protocol.md` §11 and §12) is the legacy modular SL backbone. It fits
 the reader of its linear model config on the SL split's training side (training lines out of fold) and writes
 `predictions.parquet` (GeneEffect of every SL line), `scores/{conditional,conditional_ablated,head,head_ablated}.parquet`
 (with the columns `covered` and `partner`), `metrics.json` and `results.md` (stage-one metrics beside the ceiling of
@@ -243,7 +243,7 @@ two DepMap screens of one line, the head's penalties) to `outputs/sl/conditional
 reads the buffer-aware reader (the partner block added). The terms come from each line's edited rows; a full run
 queries each line and each lost gene once.
 
-`sl-pie-pass` (`src.experiments.sl.pie_pass`, `.venv-pie`, SL protocol §14) writes PIE's predicted profile changes.
+`sl-pie-pass` (`src.experiments.sl.pie_pass`, `.venv-pie`, archived SL protocol `git show a2bdeca:docs/04-sl-ranking-protocol.md` §14) writes PIE's predicted profile changes.
 `configs/sl/pie_editor.yaml` names the PIE root (`data/sl_pie/v1`, not the ladder root). The pass's steps: `tables`
 writes `lines.parquet`, `genes.parquet` and `mean/pie_input.parquet` for the 86 screened SL lines from the ladder's cell
 files (the panel is the reader's 6,523 expression genes); `pass` writes PIE's predicted change of every screened line
@@ -281,12 +281,12 @@ control) pair in the config's `paired_differences`, with the same line bootstrap
 ```bash
 OMP_NUM_THREADS=32 MKL_NUM_THREADS=32 nohup hpc/run.sh sl-conditional configs/sl/conditional.yaml \
   --run-id conditional_seed0 > outputs/launches/conditional_seed0.log 2>&1 &
-# the buffer-aware reader (SL protocol §12)
+# the buffer-aware reader (archived SL protocol §12)
 OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 nohup hpc/run.sh sl-conditional configs/sl/conditional_buffer.yaml \
   --run-id conditional_buffer_seed0 > outputs/launches/conditional_buffer_seed0.log 2>&1 &
 ```
 
-The gene-knowledge, cell-set model (SL protocol §18) is one run on one GPU: `sl-embedding` pretrains the model on the
+The gene-knowledge, cell-set model (SL protocol §5) is one run on one GPU: `sl-embedding` pretrains the model on the
 GeneEffect of the lines without an SL label, trains the pair head on its gene-in-line embeddings, then the whole
 model, and writes `scores/embedding.parquet`, `predictions.parquet`, `metrics.json` and `results.md` under
 `outputs/sl/embedding/<run id>/`. It also writes the basal-input controls, the same weights with each line's input
@@ -345,7 +345,7 @@ done
 hpc/run.sh sl-gene-in-line configs/sl/gene_in_line.yaml --steps pie_change
 ```
 
-The study of the direct GeneEffect target and the line term (SL protocol §19) is four `sl-embedding` runs, one GPU
+The study of the direct GeneEffect target and the line term (SL protocol §5; full history at `git show a2bdeca:docs/04-sl-ranking-protocol.md` §19) is four `sl-embedding` runs, one GPU
 each, then the harness. A config with a `line_term` section also writes `scores/embedding_line_term.parquet` (the
 model's own score in the line plus the line term) and `scores/embedding_line_term_other_line.parquet` (the model and
 the line term read in another line). The run ids end in `_seed0_v2`: the `_seed0` runs of 2026-11-20 added the
@@ -361,7 +361,7 @@ for NAME in embedding_direct embedding_direct_mean_token embedding_direct_pie_ch
 done
 ```
 
-The study of the cross-line loss and the local gene-in-line data (SL protocol §20) is seven CPU cache steps, then five
+The study of the cross-line loss and the local gene-in-line data (SL protocol §5; history `a2bdeca` §20) is seven CPU cache steps, then five
 `sl-embedding` runs (one GPU each). With
 `eval.other_lines: N` a run writes one score table for each other line (`embedding_other_line.parquet`,
 `embedding_other_line_2.parquet`, ...; the same for `embedding_line_term_other_line`). `cross_line_wide` and
@@ -379,7 +379,7 @@ for NAME in cross_line_frozen cross_line_joint cross_line_genes_input cross_line
 done
 ```
 
-The rows of SL protocol §21 are the wide row on the v2 caches (`cross_line_wide_v2`), then that row with one change
+The rows of the 2026-11-25 context study (SL protocol §5; history `a2bdeca` §21) are the wide row on the v2 caches (`cross_line_wide_v2`), then that row with one change
 each: the bulk-RNA training lines (`cross_line_80_lines`), the wide basal mean token (`cross_line_wide_token`) and the
 pair-in-line features (`cross_line_pair_in_line`). The cache root is `data/sl_gene_in_line/v2` since 2026-11-25
 (each gene's 10th percentile is over the SL training lines that measure it); `v1` keeps the caches of the earlier
@@ -401,7 +401,7 @@ for NAME in cross_line_wide_v2 cross_line_80_lines cross_line_wide_token cross_l
 done
 ```
 
-Since 2026-12-01 the bulk-RNA training lines are default (SL protocol §22). The default model is the model of
+Since 2026-12-01 the bulk-RNA training lines are default (SL protocol §5). The default model is the model of
 §19 with these lines; its run needs the Tx1-3B cell cache and no gene-in-line cache:
 
 ```bash
@@ -409,7 +409,7 @@ CUDA_VISIBLE_DEVICES=0 setsid nohup hpc/run.sh sl-embedding configs/sl/embedding
   --run-id embedding_direct_bulk_lines_seed0 > outputs/launches/embedding_direct_bulk_lines_seed0.log 2>&1 < /dev/null &
 ```
 
-The head study and the context input study (SL protocol §23,
+The head study and the context input study (SL protocol §5–§6,
 [design](../docs/specs/2026-12-01-line-context-inputs-design.md) §8 to §10) run on a branch worktree of the H20
 (`/2023533015/VCC_Project_line_context`, with links to the shared `data`, `outputs` and environments) when the
 shared checkout must stay on `main`. First the CPU steps: the context-input tables, and the two DepMap caches for
@@ -457,7 +457,7 @@ Each run's log is `outputs/sl/embedding/logs/<run id>.log`. A training under one
 this host (the default trained two times on 2026-12-01: every metric equal), so the spread between trainings is read
 from a second seed: `hpc/run.sh sl-embedding-queue --gpus 0 --seed 1 CONFIG`.
 
-**One text encoder** (SL protocol §24): the two texts the model reads come from one open encoder,
+**One text encoder** (SL protocol §6): the two texts the model reads come from one open encoder,
 `Qwen/Qwen3-Embedding-8B` (Apache-2.0, 15 GB; through the mirror into `HF_HOME=/2023533015/.cache/huggingface`; the
 mirror answers 429 at times, so try again). The context text of the five text arms is its table; the arm
 `configs/sl/text_qwen3.yaml` reads the gene text from it also. One GPU for the two encodings (16 GB), then the gene
@@ -478,7 +478,7 @@ hpc/run.sh gene-sources align --genes data/geneeffect_joint/v2/ladder/genes.parq
 hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag auprc configs/sl/context_text_*.yaml configs/sl/text_qwen3.yaml
 ```
 
-**Every variant under the selection rule of 2026-12-02** (the validation normalized AUPRC, SL protocol §8): each
+**Every variant under the selection rule of 2026-12-02** (the validation normalized AUPRC, SL protocol §3): each
 `sl_embedding` config trained again as `<config>_seed0_auprc`, one half of the list in each container, then the
 earlier logistic-regression model, then one harness run for every variant and every published baseline. Put each
 launch in its own `ssh` command with all three streams of the whole command redirected, or the `ssh` does not
@@ -493,7 +493,7 @@ OMP_NUM_THREADS=16 MKL_NUM_THREADS=16 hpc/run.sh sl-conditional configs/sl/condi
 hpc/run.sh sl-baselines configs/sl/benchmark_auprc_selection.yaml --run-id benchmark_auprc_selection_seed0
 ```
 
-The basal input gate (SL protocol §25): the default trained again, the arm that drops the basal mean token at a
+The basal input gate (SL protocol §7): the default trained again, the arm that drops the basal mean token at a
 rate of 0.5 (`cells.mean_token_dropout`) and three arms on the 44 single-cell training lines, each with the
 control `scores/embedding_no_cells.parquet` (the run scored without its cells), then their harness:
 
@@ -503,7 +503,7 @@ control `scores/embedding_no_cells.parquet` (the run scored without its cells), 
 hpc/run.sh sl-baselines configs/sl/benchmark_basal_input.yaml --run-id benchmark_basal_input_seed0
 ```
 
-The cell-embedding representation comparison (SL protocol §27), on the 44 single-cell training lines: the basal mean
+The cell-embedding representation comparison (SL protocol §8), on the 44 single-cell training lines: the basal mean
 token alone, the mean cell embedding alone, soft subgroups of the cell embeddings alone (`cells.subgroups`; it also
 writes the control `scores/embedding_pooled_cells.parquet`) and the raw cells through the narrow readout, then their
 harness. The soft subgroups read `hvg.npy` beside each line's `embeddings.npy` in the cell cache:
@@ -518,7 +518,7 @@ hpc/run.sh sl-baselines configs/sl/benchmark_cell_embedding.yaml --run-id benchm
 
 The runs of 2026-11-26 chose the phase of stage two by the rule of that date (line specificity within one
 standard error of the best validation recall; since 2026-12-01 the phase has the highest validation recall, SL
-protocol §8). The eleven runs of SL protocol §20 and §21 were
+protocol §3). The eleven runs of the 2026-11-24/25 cross-line studies (archived `a2bdeca` §20–§21) were
 trained again under it, as `<config>_seed0_select`, three or two runs on each GPU:
 
 ```bash
@@ -532,8 +532,8 @@ for NAME in embedding_direct_mean_token embedding_direct_pie_change cross_line_f
 done
 ```
 
-The two single-cell options of the backbone (SL protocol §13: each line in its own genes, the co-detection inputs of
-the head) and the head trained on the rank as a ramp (SL protocol §17) are removed, with the `sl-codetection` command;
+The two single-cell options of the backbone (archived `a2bdeca` §13: each line in its own genes, the co-detection inputs of
+the head) and the head trained on the rank as a ramp (archived `a2bdeca` §17) are removed, with the `sl-codetection` command;
 read them with `git show c15f2c9:src/experiments/sl/conditional.py`.
 
 The config's `extra_scores` adds scores from other harnesses, per (gene A, gene B), with the line and the design
@@ -570,7 +570,7 @@ when no orientation can be tested (`covered` false); the scores are per (line, p
 hpc/run.sh sl-slidr configs/sl/slidr.yaml --run-id seed0_fidelity   # outputs/sl/slidr/seed0_fidelity/scores.parquet
 ```
 
-SLIdR with the line in its lineage's test (`configs/sl/slidr_own_line.yaml`, SL protocol §22): a held-out line joins
+SLIdR with the line in its lineage's test (`configs/sl/slidr_own_line.yaml`, archived `a2bdeca` §22): a held-out line joins
 the fitted lines of its lineage for its own tests, with stage one's predicted GeneEffect where it has no measured one
 and the silenced flag of the wide-expression cache where it has no mutation calls:
 
@@ -643,7 +643,7 @@ Five more published models run on the benchmark with their official code, vendor
 model fits on the training lines and the labelled bulk-only lines (MuSL: the training lines; it needs single cells)
 and writes `scores.parquet` under `outputs/sl/<model>/seed0/`. `setup.sh` builds the model's own environment and
 fetches the released files that the H20 reaches (SHA-256 checked). The folders with `_fidelity` hold the runs after the
-fidelity fixes of 2026-12-02 (SL protocol §26); the folders without it hold the runs before them. PromptCASL also
+fidelity fixes of 2026-12-02 (SL protocol §6); the folders without it hold the runs before them. PromptCASL also
 reads the mutation records of DepMap 24Q4 (`data/sl_baselines/depmap24q4/OmicsSomaticMutations.csv`). On port 30757 start a long run with
 `setsid nohup ... > outputs/launches/<id>.log 2>&1 < /dev/null &`.
 
@@ -735,7 +735,7 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 hpc/run.sh sl-target-
 ## The `linear-model` command
 
 `hpc/run.sh linear-model CONFIG [--run-id <id>] [--experiments A,B]` runs the experiment runner of the linear model
-([protocol §10](../docs/03-geneeffect-protocol.md#10-linear-model); `configs/linear_model/default_linear_model.yaml`).
+([GeneEffect protocol §6](../docs/03-geneeffect-protocol.md#6-linear-model); `configs/linear_model/default_linear_model.yaml`).
 The run id defaults to a timestamp, and the route needs no GPU. The config lists experiments, each a bridge kind (only `affine` is left)
 with its settings and block sets; the runner first prepares pseudo-bulk into `prepared_root` (summing the raw UMI of
 each line's basal cells; the one step that reads raw data; the prepared root of `all` is reused), then for every
