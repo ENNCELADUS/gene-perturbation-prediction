@@ -247,6 +247,18 @@ NAMES = {
         )
     },  # fmt: skip
 }
+# the cell-embedding representation comparison (SL protocol §27), on the 44
+# single-cell training lines: *_pooled_cells is that run's score with the soft
+# subgroups of each line pooled to their weighted mean (a control, no refit)
+NAMES |= {
+    "cell_embedding_mean": "linear head, 44 single-cell training lines, mean cell "
+    "embedding alone (subgroup readout, one subgroup)",
+    "cell_embedding_subgroups": "linear head, 44 single-cell training lines, soft "
+    "subgroups of the cell embeddings alone (subgroup readout)",
+    "cell_embedding_subgroups_pooled_cells": "linear head, 44 single-cell training "
+    "lines, soft subgroups of the cell embeddings alone, scored with the subgroups "
+    "pooled (control)",
+}
 # the stored runs of the baselines that the fidelity fixes changed (SL protocol §26)
 NAMES |= {
     f"{name}_before_fixes": f"{NAMES[name]}, before the fidelity fixes"
@@ -258,7 +270,8 @@ NAMES |= {
 #: Scorers that check the code or give a reference; never the best row.
 NOT_MODELS = {
     "measured_geneeffect", "kebabci_paralog", "labels", "random",
-    *(name for name in NAMES if name.endswith(("_no_cells", "_before_fixes"))),
+    *(name for name in NAMES
+      if name.endswith(("_no_cells", "_before_fixes", "_pooled_cells"))),
 }  # fmt: skip
 #: Scorers ranked beside each partial scorer on the rows it covers (Table 4).
 COVERED_WITH = ("pair_identity", "labels", "random")

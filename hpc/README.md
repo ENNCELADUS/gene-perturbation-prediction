@@ -228,7 +228,8 @@ base's per-line residual Spearman, the selector (protocol §6).
 Stage one and stage two are separate (decision 2026-11-04). The stage-one benchmark keeps the final split. Since
 2026-11-12, stage two reads the SL backbone's GeneEffect table, fitted without the SL held-out lines (below).
 `configs/sl/benchmark_auprc_selection.yaml` is the harness config of every run below under the selection
-rule of 2026-12-02; `configs/sl/benchmark_basal_input.yaml` is the one of the basal input gate (SL protocol §25).
+rule of 2026-12-02; `configs/sl/benchmark_basal_input.yaml` is the one of the basal input gate (SL protocol §25);
+`configs/sl/benchmark_cell_embedding.yaml` is the one of the cell-embedding representation comparison (SL protocol §27).
 The harness compares arms by the mean of the four validation metrics (Tables 5 and 8 of its report, SL protocol
 §8). The harness configs of the earlier studies are removed; read one with
 `git show c15f2c9:configs/sl/<name>.yaml`.
@@ -500,6 +501,19 @@ control `scores/embedding_no_cells.parquet` (the run scored without its cells), 
 (setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag basal \
   configs/sl/head_linear.yaml configs/sl/basal_*.yaml) > outputs/launches/sl_embedding_basal.log 2>&1 < /dev/null &
 hpc/run.sh sl-baselines configs/sl/benchmark_basal_input.yaml --run-id benchmark_basal_input_seed0
+```
+
+The cell-embedding representation comparison (SL protocol §27), on the 44 single-cell training lines: the basal mean
+token alone, the mean cell embedding alone, soft subgroups of the cell embeddings alone (`cells.subgroups`; it also
+writes the control `scores/embedding_pooled_cells.parquet`) and the raw cells through the narrow readout, then their
+harness. The soft subgroups read `hvg.npy` beside each line's `embeddings.npy` in the cell cache:
+
+```bash
+(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag cellemb \
+  configs/sl/basal_sc_lines_mean_token.yaml configs/sl/cell_embedding_mean.yaml \
+  configs/sl/cell_embedding_subgroups.yaml configs/sl/basal_sc_lines_cells.yaml) \
+  > outputs/launches/sl_embedding_cellemb.log 2>&1 < /dev/null &
+hpc/run.sh sl-baselines configs/sl/benchmark_cell_embedding.yaml --run-id benchmark_cell_embedding_seed0
 ```
 
 The runs of 2026-11-26 chose the phase of stage two by the rule of that date (line specificity within one

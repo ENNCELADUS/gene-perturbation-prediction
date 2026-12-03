@@ -32,8 +32,9 @@ model:
   gene_context_inputs: {depmap_mutation: {cache: data/sl_gene_in_line/v2/depmap_mutation, merge: scale}}
   context_inputs: {}
 # basal cells of a line at one training step, the rate at which a line reads its basal mean token alone, and the
-# rate at which a line with cells reads its cells alone (mean_token_dropout; SL protocol §25)
-cells: {per_step: 256, dropout: 0.25, mean_token_dropout: 0.0}
+# rate at which a line with cells reads its cells alone (mean_token_dropout; SL protocol §25); subgroups: null, or the
+# soft subgroups that replace the cells of a line and their readout (count, hidden, heads; SL protocol §27)
+cells: {per_step: 256, dropout: 0.25, mean_token_dropout: 0.0, subgroups: null}
 stage_one:
   max_epochs: 30
   patience: 3

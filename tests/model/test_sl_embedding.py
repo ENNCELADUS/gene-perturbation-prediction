@@ -32,6 +32,7 @@ def model(
     head: str = "full",
     gene_context_inputs: dict | None = None,
     context_inputs: dict | None = None,
+    cell_readout: tuple[int, int] | None = None,
 ) -> GeneLineModel:
     torch.manual_seed(seed)
     present = torch.ones(GENES, dtype=torch.bool)
@@ -48,6 +49,7 @@ def model(
         gene_in_line={"own": 3},
         line_input=line_input,
         pair_in_line=pair_width,
+        cell_readout=cell_readout,
     )
     # a trained state: the zero layers and the deviation are no longer zero
     for parameter in (built.mean_token[-1].weight, built.cell_token[-1].weight,
@@ -334,7 +336,85 @@ def test_a_gene_context_input_enters_the_basal_state_of_its_gene(merge):
         )  # a model with a gene-level context input does not run without it
 
 
+def subgroup_world(subgroups: int = 5):
+    """A trained model with the subgroup readout, a block of 3 lines with
+    ``subgroups`` soft subgroups each, and the genes' vectors."""
+    built = model(head="linear", cell_readout=(16, 4))
+    expression, cells, mask = inputs(cells=subgroups)
+    prior = torch.rand(3, subgroups).softmax(dim=1)
+    return built, (expression, cells, mask, prior), built.gene_vectors()[:-1]
+
+
+def test_one_subgroup_is_the_mean_cell_embedding_and_has_no_spread_term():
+    """SL protocol §27: with one subgroup the basal state is the token of the mean
+    cell embedding and the two pair spread terms are 0."""
+    built, (expression, cells, mask, prior), u = subgroup_world(1)
+    line = built.tokens(expression, cells, mask, prior=prior)
+    with torch.no_grad():
+        state = (line.mean + line.cells[:, 0]).unsqueeze(1)
+        assert torch.allclose(built.embed(u, line), u * state, atol=1e-6)
+        v_a, _, cell = built.gene_pair(u[:4], u[4:8], line.one(0))
+        assert torch.allclose(v_a, u[:4] * state[0], atol=1e-6)
+        assert cell.shape == (4, 2 * WIDTH) and cell.abs().max() < 1e-6
+
+
+def test_the_subgroup_readout_reads_the_spread_and_not_the_order_or_the_padding():
+    built, (expression, cells, mask, prior), u = subgroup_world()
+    flag = torch.tensor([1.0, 0.0, 1.0, 0.0])
+
+    def score(cells, mask, prior, a=slice(0, 4), b=slice(4, 8)) -> torch.Tensor:
+        line = built.tokens(expression, cells, mask, prior=prior).one(0)
+        return built.pair(u[a], u[b], flag, line)
+
+    with torch.no_grad():
+        own = score(cells, mask, prior)
+        assert torch.allclose(own, score(cells, mask, prior, slice(4, 8), slice(0, 4)))
+        order = torch.randperm(cells.shape[1])
+        moved = score(cells[:, order], mask[:, order], prior[:, order])
+        assert torch.allclose(own, moved, atol=1e-5)
+        padded = score(
+            torch.cat([cells, torch.randn(3, 2, CELL)], dim=1),
+            torch.cat([mask, torch.zeros(3, 2, dtype=torch.bool)], dim=1),
+            torch.cat([prior, torch.zeros(3, 2)], dim=1),
+        )
+        assert torch.allclose(own, padded, atol=1e-5)
+        # the subgroups pooled to their weighted mean: another score, so the readout
+        # is not a function of the mean
+        pooled = (prior.unsqueeze(-1) * cells).sum(dim=1, keepdim=True)
+        one = score(pooled, mask[:, :1], torch.ones(3, 1))
+        assert not torch.allclose(own, one, atol=1e-3)
+        # a line of the block without cells reads its basal mean token alone
+        mask[1], prior[1] = False, 0.0
+        line = built.tokens(expression, cells, mask, prior=prior)
+        assert torch.allclose(built.embed(u, line)[1], u * line.mean[1], atol=1e-6)
+
+
+def test_the_untrained_subgroup_readout_predicts_the_gene_mean_and_trains():
+    torch.manual_seed(0)
+    fresh = GeneLineModel(
+        {"text": (torch.randn(GENES, 5), torch.ones(GENES, dtype=torch.bool))},
+        expression_dim=EXPRESSION, cell_dim=CELL, hidden=16, head_hidden=16,
+        head="linear", gene_context_inputs={}, context_inputs={},
+        gene_in_line={}, line_input="model", pair_in_line=0, cell_readout=(16, 4),
+    )  # fmt: skip
+    expression, cells, mask = inputs(cells=5)
+    mask[2] = False  # a line without cells in the block
+    prior = mask / mask.sum(dim=1, keepdim=True).clamp(min=1)
+    line = fresh.tokens(expression, cells, mask, prior=prior)
+    z = fresh.dependency(fresh.gene_vectors()[:-1], line)
+    assert torch.all(z == 0)
+    z.sum().backward()
+    assert all(
+        torch.isfinite(p.grad).all() for p in fresh.parameters() if p.grad is not None
+    )
+    assert fresh.cell_token[-1].weight.grad.abs().sum() > 0
+
+
 def test_unknown_forms_are_refused():
+    with pytest.raises(ValueError, match="cell_readout"):
+        model(head="full", cell_readout=(16, 4))
+    with pytest.raises(ValueError, match="cell_readout"):
+        model(head="linear", cell_readout=(16, 5))
     with pytest.raises(ValueError, match="head"):
         model(head="deep")
     with pytest.raises(ValueError, match="merge"):

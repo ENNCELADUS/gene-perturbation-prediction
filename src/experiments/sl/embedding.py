@@ -38,7 +38,11 @@ at a training step loses its basal mean token at that rate and reads its cells a
 embeddings (``<ModelID>/embeddings.npy``): Tx1-3B's, or another frozen model's
 (CellNet's, ``hpc/cellnet/embed_lines.py``). The run stops if a line with cells is not
 in it. With ``cell_embeddings: null`` no line reads a cell: the same model on the basal
-mean token alone.
+mean token alone. With ``cells.subgroups`` (``count``, ``hidden``, ``heads``) the cells
+of a line are replaced at load by its soft subgroups (``subgroup_tokens``: at most
+``count`` centroids with weights; one subgroup is the mean cell embedding) and the
+model reads them with the subgroup readout (``src/model/sl_embedding.py``; SL protocol
+§27).
 
 The line term (config section ``line_term``; ``null`` for none) trains last, on the
 chosen phase; with ``line_term.joint`` it trains with the whole model in each
@@ -81,7 +85,9 @@ the basal-input controls ``scores/embedding_mean_input.parquet`` (the fit lines'
 input), ``scores/embedding_other_line.parquet`` (another line's input; with
 ``eval.other_lines`` above 1 also ``embedding_other_line_2.parquet`` and on, one for
 each other line) and ``scores/embedding_no_cells.parquet`` (the line's own input
-without its cells); with a line term, ``scores/embedding_line_term.parquet`` (``s``) and
+without its cells); with ``cells.subgroups``,
+``scores/embedding_pooled_cells.parquet`` (the subgroups of each line pooled to their
+weighted mean); with a line term, ``scores/embedding_line_term.parquet`` (``s``) and
 ``scores/embedding_line_term_other_line.parquet`` (``s`` with ``f`` and ``D`` read in
 another line; also ``_2`` and on); ``predictions.parquet`` (the model's GeneEffect of
 the SL lines), ``best.pt``, ``metrics.json`` and ``results.md``."""
@@ -100,6 +106,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import torch
+from sklearn.decomposition import PCA
+from sklearn.mixture import GaussianMixture
 from torch import Tensor
 from torch.nn import functional as F
 
@@ -136,7 +144,7 @@ log = logging.getLogger(__name__)
 SCORER = "embedding"
 SECTIONS = {
     "model": {"hidden", "head_hidden", "head", "gene_context_inputs", "context_inputs"},
-    "cells": {"per_step", "dropout", "mean_token_dropout"},
+    "cells": {"per_step", "dropout", "mean_token_dropout", "subgroups"},
     "stage_one": {"max_epochs", "patience", "learning_rate", "weight_decay",
                   "lines_per_step", "genes_per_step"},
     "stage_two": {"max_epochs", "patience", "steps_per_epoch", "lines_per_step",
@@ -144,6 +152,8 @@ SECTIONS = {
                   "weight_decay", "geneeffect_weights"},
     "eval": {"rows_per_chunk", "genes_per_chunk", "other_lines"},
 }  # fmt: skip
+#: The cells of one soft subgroup, on average, at the least (``subgroup_tokens``).
+SUBGROUP_CELLS = 25
 LINE_TERM = {"reference_lines", "max_epochs", "patience", "learning_rate",
              "own_expression", "gene_in_line", "joint", "input",
              "cross_line", "pair_in_line"}  # fmt: skip
@@ -208,6 +218,19 @@ def load_config(path: Path) -> dict[str, Any]:
             "cells.mean_token_dropout above 0 needs cell_embeddings: only a line "
             "with cells loses its basal mean token"
         )
+    subgroups = config["cells"]["subgroups"]
+    if subgroups is not None:
+        require_keys(subgroups, {"count", "hidden", "heads"}, "cells.subgroups")
+        if (
+            config["cell_embeddings"] is None
+            or term is not None
+            or model["head"] != "linear"
+            or not 1 <= int(subgroups["count"]) <= int(config["cells"]["per_step"])
+        ):
+            raise ValueError(
+                "cells.subgroups needs cell_embeddings, the linear head, no line "
+                "term, and a count from 1 to cells.per_step"
+            )
     if not config["gene_sources"]:
         raise ValueError("gene_sources: one source or more")
     return config
@@ -230,7 +253,8 @@ class Data:
     the model (lines x genes + 1 x width, float16, as ``in_line`` but for every line);
     ``context_inputs`` each context input (lines x width; the last value is the presence
     flag). ``mean_token_dropout`` is the config's ``cells.mean_token_dropout``
-    (``mean_token_kept``)."""
+    (``mean_token_kept``). With ``cells.subgroups``, ``cells`` holds each line's
+    subgroup centroids and ``prior`` their weights (``subgroup_tokens``)."""
 
     genes: list[str]
     lines: list[str]
@@ -251,6 +275,7 @@ class Data:
     gene_context_inputs: dict[str, Tensor] = field(default_factory=dict)
     context_inputs: dict[str, Tensor] = field(default_factory=dict)
     mean_token_dropout: float = 0.0
+    prior: Tensor | None = None
 
     @property
     def device(self) -> torch.device:
@@ -277,7 +302,11 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
         gene_in_line={name: t.shape[2] for name, t in data.in_line.items()},
         line_input="model" if term is None else term["input"],
         pair_in_line=0 if data.pair_index is None else PAIR_WIDTH,
-    ).to(data.device)
+        cell_readout=None if data.prior is None else (
+            int(config["cells"]["subgroups"]["hidden"]),
+            int(config["cells"]["subgroups"]["heads"]),
+        ),
+    ).to(data.device)  # fmt: skip
 
 
 def cell_batch(
@@ -286,11 +315,12 @@ def cell_batch(
     per_line: int | None,
     generator: torch.Generator | None,
     dropout: float = 0.0,
-) -> tuple[Tensor | None, Tensor | None]:
-    """The padded cells of ``lines`` (lines, k, cell_dim) and their mask: all of a
-    line's cells, or ``per_line`` of them drawn without replacement; with
-    ``dropout``, a line loses all its cells at that rate. (None, None) when no line
-    of the block has a cell left."""
+) -> tuple[Tensor | None, Tensor | None, Tensor | None]:
+    """The padded cells of ``lines`` (lines, k, cell_dim), their mask and, when the
+    cells are soft subgroups, their weights (0 at a pad; else None): all of a line's
+    cells, or ``per_line`` of them drawn without replacement; with ``dropout``, a
+    line loses all its cells at that rate. (None, None, None) when no line of the
+    block has a cell left."""
     lines = lines.cpu()
     starts = data.offsets[lines].tolist()
     counts = (data.offsets[lines + 1] - data.offsets[lines]).tolist()
@@ -304,13 +334,15 @@ def cell_batch(
             picks.append(start + torch.randperm(count, generator=generator)[:per_line])
     width = max(len(pick) for pick in picks)
     if width == 0:
-        return None, None
+        return None, None, None
     index = torch.zeros(len(picks), width, dtype=torch.long)
     mask = torch.zeros(len(picks), width, dtype=torch.bool)
     for i, pick in enumerate(picks):
         index[i, : len(pick)] = pick
         mask[i, : len(pick)] = True
-    return data.cells[index.to(data.device)], mask.to(data.device)
+    index, mask = index.to(data.device), mask.to(data.device)
+    prior = None if data.prior is None else data.prior[index] * mask
+    return data.cells[index], mask, prior
 
 
 def mean_token_kept(
@@ -338,15 +370,23 @@ def line_tokens(
     per_line: int | None,
     generator: torch.Generator | None,
     dropout: float = 0.0,
+    pooled: bool = False,
 ) -> Line:
     """What the model reads of the block ``lines``: their tokens, with the line
-    inputs merged, and their gene-level context inputs."""
-    cells, mask = cell_batch(data, lines, per_line, generator, dropout)
+    inputs merged, and their gene-level context inputs. ``pooled``: the soft
+    subgroups of each line are replaced by their weighted mean, one subgroup (a
+    control)."""
+    cells, mask, prior = cell_batch(data, lines, per_line, generator, dropout)
+    if pooled and prior is not None:
+        cells = (prior.unsqueeze(-1) * cells.float()).sum(dim=1, keepdim=True)
+        mask = mask.any(dim=1, keepdim=True)
+        prior = mask.to(prior.dtype)
     at = lines.to(data.device)
     block = model.tokens(
         data.expression[at], cells, mask,
         {name: table[at] for name, table in data.context_inputs.items()},
         mean_token_kept(mask, data.mean_token_dropout, generator),
+        prior,
     )  # fmt: skip
     return block._replace(genes={n: t[at] for n, t in data.gene_context_inputs.items()})
 
@@ -358,10 +398,11 @@ def one_line(
     per_line: int | None,
     generator: torch.Generator | None,
     dropout: float = 0.0,
+    pooled: bool = False,
 ) -> Line:
     """What the model reads of one line."""
     return line_tokens(
-        model, data, torch.tensor([line]), per_line, generator, dropout
+        model, data, torch.tensor([line]), per_line, generator, dropout, pooled
     ).one(0)
 
 
@@ -635,7 +676,9 @@ def basal_input_controls(
     input, so the score reads the genes alone; ``other_line``, ``other_line_2``, ...:
     everything the model reads of another benchmark line, one for each map of
     ``other_lines``; ``no_cells``, the line's own input without its cells, so the
-    difference from the score is what the cells add."""
+    difference from the score is what the cells add; with soft subgroups,
+    ``pooled_cells``, the subgroups of each line pooled to their weighted mean, so
+    the difference from the score is what their spread adds."""
     every = np.arange(len(data.rows))
 
     def absent(tables: Mapping[str, Tensor]) -> dict[str, Tensor]:
@@ -658,6 +701,11 @@ def basal_input_controls(
         model, data, pairs, every, config,
         lambda line: one_line(model, data, line, None, None, 1.0),
     )  # fmt: skip
+    if data.prior is not None:
+        out["pooled_cells"] = pair_scores(
+            model, data, pairs, every, config,
+            lambda line: one_line(model, data, line, None, None, pooled=True),
+        )  # fmt: skip
     return out
 
 
@@ -1142,6 +1190,71 @@ def read_cells(
     return cells, np.array([len(part) for part in parts])
 
 
+def soft_subgroups(cells: np.ndarray, covariates: np.ndarray, count: int) -> np.ndarray:
+    """The responsibilities (cells, ``count``) of a line's cells in ``count`` soft
+    subgroups, by the rule of the stage-one probe (SL protocol §27): each cell
+    embedding at unit RMS, the line mean and the ``covariates`` (cells, n; depth)
+    removed, the line's first 32 principal components, a diagonal Gaussian mixture.
+    The mixture's seed is 0 in every run: the subgroups are an input and do not change
+    with the training seed."""
+    e = cells / np.sqrt((cells**2).mean(axis=1, keepdims=True))
+    e = e - e.mean(axis=0)
+    q, _ = np.linalg.qr(covariates - covariates.mean(axis=0))
+    e = e - q @ (q.T @ e)
+    p = PCA(min(32, len(e) - 1, e.shape[1]), random_state=0).fit_transform(e)
+    mixture = GaussianMixture(
+        count, covariance_type="diag", reg_covar=1e-3, random_state=0
+    )
+    return mixture.fit(p).predict_proba(p)
+
+
+def subgroup_tokens(
+    cache: Path,
+    lines: Sequence[str],
+    cells: np.ndarray,
+    counts: np.ndarray,
+    count: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Each line's cells (``read_cells``) replaced by its soft subgroups: the
+    centroids stacked (float16; the responsibility-weighted means of the cell
+    embeddings), their weights (the mean responsibilities; they sum to 1 in a line),
+    each line's number of subgroups, and each line's mean largest responsibility of a
+    cell (1: every cell is in one subgroup). A line has ``min(count, cells //
+    SUBGROUP_CELLS)`` subgroups and one at the least: its mean cell embedding. The
+    depth covariates are the log total count and the number of detected genes on the
+    cache's HVG counts (``<cache>/<ModelID>/hvg.npy``). A subgroup with less than one
+    cell of weight is dropped: the readout's largest-subgroup terms do not weight a
+    subgroup, so they must not read an empty one."""
+    centroids, weights, sizes, sharp = [], [], [], []
+    start = 0
+    for line, n in zip(lines, counts.tolist()):
+        x = cells[start : start + n].astype(np.float32)
+        start += n
+        k = min(count, n // SUBGROUP_CELLS)
+        resp = np.ones((n, 1), np.float32)
+        if k > 1:
+            hvg = np.load(Path(cache) / line / "hvg.npy", mmap_mode="r")
+            if len(hvg) != n:
+                raise ValueError(f"{line}: {len(hvg)} rows of HVG counts, {n} cells")
+            depth = np.stack(
+                [np.log1p(hvg.sum(axis=1)), (np.asarray(hvg) > 0).sum(axis=1)], axis=1
+            )
+            resp = soft_subgroups(x, depth.astype(np.float64), k)
+            resp = resp[:, resp.sum(axis=0) >= 1.0]
+            resp = (resp / resp.sum(axis=1, keepdims=True)).astype(np.float32)
+        mass = resp.sum(axis=0)
+        centroids.append(((resp.T @ x) / mass[:, None]).astype(np.float16))
+        weights.append(mass / n)
+        sizes.append(len(mass))
+        sharp.append(float(resp.max(axis=1).mean()))
+    return (
+        np.concatenate(centroids),
+        np.concatenate(weights).astype(np.float32),
+        np.array(sizes),
+        np.array(sharp),
+    )
+
+
 def read_in_line(
     cache: Path, lines: Sequence[str], genes: Sequence[str], fit: Sequence[str]
 ) -> np.ndarray:
@@ -1432,9 +1545,15 @@ def load_data(
         None if cache is None else Path(cache), cell_lines, set(fit)
     )
     total = int(counts.sum())
+    subgroups, prior, tokens = config["cells"]["subgroups"], None, counts
+    if subgroups is not None:
+        cells, prior, tokens, sharp = subgroup_tokens(
+            Path(cache), cell_lines, cells, counts, int(subgroups["count"])
+        )
     offsets = np.concatenate(
-        [[0], np.cumsum(counts), [total] * (len(bulk_lines) + len(bulk_sl))]
-    )
+        [[0], np.cumsum(tokens),
+         [int(tokens.sum())] * (len(bulk_lines) + len(bulk_sl))]
+    )  # fmt: skip
     with_rows = set(rows["model_id"])
     feature_lines = [m for m in lines if m in with_rows]
     in_line = {}
@@ -1486,6 +1605,7 @@ def load_data(
         centre=target_centre,
         scale=target_sd,
         mean_token_dropout=float(config["cells"]["mean_token_dropout"]),
+        prior=None if prior is None else torch.from_numpy(prior).to(device),
         in_line={n: torch.from_numpy(a).to(device) for n, a in in_line.items()},
         in_line_at=in_line_at.to(device),
         pair_index=pairs,
@@ -1511,6 +1631,27 @@ def load_data(
         "stop_lines": len(stop),
         **left_out,
         "cells": total,
+        # telemetry of the soft subgroups: the lines of each side at each number of
+        # subgroups, and the mean over lines of a cell's largest responsibility
+        "subgroups": None
+        if prior is None
+        else {
+            s: {
+                "lines_at_each_count": {
+                    int(k): int(n)
+                    for k, n in zip(
+                        *np.unique(
+                            [tokens[position[m]] for m in members if m in with_cells],
+                            return_counts=True,
+                        )
+                    )
+                },
+                "largest_responsibility": float(
+                    np.mean([sharp[position[m]] for m in members if m in with_cells])
+                ),
+            }
+            for s, members in sides.items()
+        },
         "genes": len(genes),
         "expression_genes": expression.shape[1],
         "gene_source_coverage": {n: int(p.sum()) for n, (_, p) in data.sources.items()},

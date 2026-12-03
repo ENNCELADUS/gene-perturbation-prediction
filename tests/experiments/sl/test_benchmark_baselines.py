@@ -566,6 +566,20 @@ def test_the_basal_input_config_names_only_scorers_the_harness_knows():
     assert len(controls) == 3 and controls <= benchmark_baselines.NOT_MODELS
 
 
+def test_the_cell_embedding_config_names_only_scorers_the_harness_knows():
+    """SL protocol §27: every table and pair of
+    configs/sl/benchmark_cell_embedding.yaml resolves, and the run scored with its
+    subgroups pooled is a control, never the best row."""
+    from src.experiments.run_dir import REPO_ROOT
+
+    config = load_config(REPO_ROOT / "configs/sl/benchmark_cell_embedding.yaml")
+    tables = set(config["extra_scores"])
+    assert tables <= set(benchmark_baselines.NAMES)
+    assert {n for pair in config["paired_differences"] for n in pair} <= tables
+    controls = {t for t in tables if t.endswith("_pooled_cells")}
+    assert len(controls) == 1 and controls <= benchmark_baselines.NOT_MODELS
+
+
 def test_the_baseline_fidelity_config_names_only_scorers_the_harness_knows():
     """SL protocol §26: each fixed baseline has its stored run beside it, and a stored
     run is a reference, never the best row."""

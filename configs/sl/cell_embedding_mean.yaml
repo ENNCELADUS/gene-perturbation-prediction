@@ -1,0 +1,64 @@
+# The cell-embedding representation comparison (SL protocol §27; architecture review, Gate 2, Track A1), on the 44
+# single-cell training lines: configs/sl/basal_sc_lines_cells.yaml (the cells alone, no basal mean token on a line
+# with cells) with the cells of a line replaced by soft subgroups of its Tx1-3B cell embeddings and the subgroup
+# readout (a wider cell token map, 4 attention heads, the spread across the subgroups).
+# This arm, first order: one subgroup, the mean cell embedding of the line. Every spread term is 0.
+# `hpc/run.sh sl-embedding configs/sl/cell_embedding_mean.yaml --run-id cell_embedding_mean_seed0_cellemb` (one GPU),
+# or the four runs of the comparison:
+# `hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag cellemb configs/sl/basal_sc_lines_mean_token.yaml
+#   configs/sl/cell_embedding_mean.yaml configs/sl/cell_embedding_subgroups.yaml configs/sl/basal_sc_lines_cells.yaml`.
+kind: sl_embedding
+seed: 0
+output_root: outputs/sl
+task: embedding
+# the SL backbone's basal input: bridged pseudo-bulk on the SL split's training side
+linear_model: configs/linear_model/default_linear_model.yaml
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+# the basal mean token's genes: null, the bulk genes that every held-out line measures; a share (0.5), the bulk genes that
+# at least that share of the labelled single-cell training lines measure (an unmeasured value takes the training mean)
+space_measured_share: null
+# true: the split file's bulk-only lines with a labelled row join stage two's training lines (bulk RNA, no cells)
+bulk_training_lines: false
+# frozen gene sources (hpc/run.sh gene-sources): function text, protein, network
+gene_sources:
+  gene_text: data/geneeffect_joint/v2/ladder/gene_sources/gene_text.npz
+  esmc_600m: data/geneeffect_joint/v2/ladder/gene_sources/esmc_600m.npz
+  string_space: data/geneeffect_joint/v2/ladder/gene_sources/string_space.npz
+# the cache of each cell's frozen embedding: Tx1-3B (hpc/run.sh ladder-inputs --steps tx1)
+cell_embeddings: data/tx1_basal_embeddings/v2_all/real
+top_k: 20
+# head: the pair head's form (src/model/sl_embedding.py, HEADS); gene_context_inputs: values of each gene in the line, which
+# enter the basal state the gene reads; context_inputs: vectors of the line with their merge layer (none here)
+model:
+  hidden: 256
+  head_hidden: 64
+  head: linear
+  gene_context_inputs: {}
+  context_inputs: {}
+# basal cells of a line at one training step, the rate at which a line reads its basal mean token alone, and the
+# rate at which a line with cells reads its cells alone (mean_token_dropout; SL protocol §25); subgroups: null, or the
+# soft subgroups that replace the cells of a line and their readout (count, hidden, heads; SL protocol §27)
+cells: {per_step: 256, dropout: 0.0, mean_token_dropout: 1.0, subgroups: {count: 1, hidden: 256, heads: 4}}
+stage_one:
+  max_epochs: 30
+  patience: 3
+  learning_rate: 1.0e-3
+  weight_decay: 0.01
+  lines_per_step: 32
+  genes_per_step: 512
+stage_two:
+  max_epochs: 30
+  patience: 5
+  steps_per_epoch: 200
+  lines_per_step: 4
+  rows_per_line: 1024
+  learning_rate: 1.0e-3
+  backbone_learning_rate: 1.0e-4
+  weight_decay: 0.01
+  # the GeneEffect loss's weight when the whole model trains; one phase for each
+  geneeffect_weights: [1.0]
+# other_lines: the number of other benchmark lines whose input each line's score is read on (a control)
+eval: {rows_per_chunk: 1024, genes_per_chunk: 2048, other_lines: 4}
+# no line term: the pair head alone gives the score
+line_term: null

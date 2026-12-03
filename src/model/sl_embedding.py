@@ -48,6 +48,23 @@ A gene-level context input ``x(c, g)`` (a value of the gene in the line) enters 
 basal state the gene reads (``GENE_MERGES``): ``add``, ``h_g(c) + E(x)``; ``scale``,
 ``h_g(c) * (1 + E(x))``.
 
+With ``cell_readout`` the cells of a line are its soft subgroups: centroids ``c_k`` with
+weights ``pi_k`` that sum to 1 (``Line.prior``). The readout keeps their spread, with
+the linear head only (SL protocol §27):
+
+    t_k      = T(c_k)         T: RMSNorm, one hidden layer, a zero last layer
+    a_g      = the cells' part by attention in ``heads`` parts of the width, each
+               with its own weights, softmax_k(q(u_g) . t_k + log pi_k)
+    mu       = sum_k pi_k t_k     v = sum_k pi_k (t_k - mu)^2     x = max_k t_k - mu
+    h_g(c)   = t_0 + a_g + S([v ; x])           S: linear, no bias
+    s(c, A, B) = w . [V_A + V_B ; V_A * V_B ; u_A * u_B * v ;
+                      max_k (u_A * t_k)(u_B * t_k) - (u_A * mu)(u_B * mu) ;
+                      combinatorial]
+
+``u_A * u_B * v`` is the covariance, across the subgroups, of the two genes' embeddings
+in a subgroup. With one subgroup ``a_g = t_1`` and every spread term is 0: the model
+reads the mean cell embedding.
+
 ``z`` is the scaled GeneEffect stage one trains on; the pair head reads ``V`` and the
 basal cell tokens, never ``z``. The cells' weights are normalised over the cells alone,
 so neither their order nor their number changes the output, and a line without cells
@@ -83,7 +100,9 @@ class Line(NamedTuple):
     tokens (k, width) and their ``mask`` (k,); ``scale`` (width,), the FiLM scale of the
     cells' part of the basal state (its shift is in ``mean``); ``head`` (2, n), the FiLM
     scale minus one and shift of the pair head; ``genes``, each gene-level context
-    input's table of the line (genes + 1, width; the last row is "no gene")."""
+    input's table of the line (genes + 1, width; the last row is "no gene");
+    ``prior`` (k,), the weights of the cells when they are soft subgroups (0 at a
+    pad)."""
 
     mean: Tensor
     cells: Tensor | None = None
@@ -91,6 +110,7 @@ class Line(NamedTuple):
     scale: Tensor | None = None
     head: Tensor | None = None
     genes: Mapping[str, Tensor] | None = None
+    prior: Tensor | None = None
 
     def of(self, index: Tensor) -> dict[str, Tensor]:
         """The gene-level context inputs of the genes at ``index``."""
@@ -101,6 +121,7 @@ class Line(NamedTuple):
         return Line(
             *(None if t is None else t[i] for t in self[:5]),
             None if self.genes is None else {n: t[i] for n, t in self.genes.items()},
+            None if self.prior is None else self.prior[i],
         )
 
     def block(self) -> Line:
@@ -108,6 +129,7 @@ class Line(NamedTuple):
         return Line(
             *(None if t is None else t[None] for t in self[:5]),
             None if self.genes is None else {n: t[None] for n, t in self.genes.items()},
+            None if self.prior is None else self.prior[None],
         )
 
 
@@ -183,10 +205,9 @@ def _mlp(inputs: int, hidden: int, outputs: int) -> nn.Sequential:
     )
 
 
-def _head(form: str, hidden: int) -> nn.Sequential:
+def _head(form: str, hidden: int, pair: int) -> nn.Sequential:
     """The layers of the pair head ``form``, in the order ``GeneLineModel.pair`` calls
-    them."""
-    pair = 2 * WIDTH + 1  # V_A + V_B, V_A * V_B, the combinatorial flag
+    them. ``pair``: the width of the ``linear`` and ``mlp`` heads' input."""
     if form == "full":
         return nn.Sequential(
             nn.Linear(4 * WIDTH + 1, hidden), nn.GELU(), nn.Linear(hidden, 1)
@@ -213,7 +234,9 @@ class GeneLineModel(nn.Module):
     buffers outside the checkpoint. ``head``: the form of the pair head (``HEADS``).
     ``gene_context_inputs`` and ``context_inputs`` map an input's name to its width and
     its merge layer (``GENE_MERGES``, ``CONTEXT_MERGES``). ``pair_in_line``: the width
-    of the pair-in-line features the line head reads (0 for none)."""
+    of the pair-in-line features the line head reads (0 for none). ``cell_readout``:
+    None, or the hidden width of the cell token map and the number of attention heads
+    of the subgroup readout (the module docstring)."""
 
     def __init__(
         self,
@@ -228,8 +251,20 @@ class GeneLineModel(nn.Module):
         gene_in_line: Mapping[str, int],
         line_input: str,
         pair_in_line: int,
+        cell_readout: tuple[int, int] | None = None,
     ) -> None:
         super().__init__()
+        self.subgroups = cell_readout is not None
+        cell_hidden, self.cell_heads = cell_readout or (None, 1)
+        if self.subgroups and (
+            head != "linear"
+            or WIDTH % self.cell_heads
+            or any(merge == "attention" for _, merge in context_inputs.values())
+        ):
+            raise ValueError(
+                "cell_readout: the linear head, a number of heads that divides "
+                f"{WIDTH}, and no context input with the attention merge"
+            )
         if line_input not in ("model", "genes"):
             raise ValueError(f"line_input: model or genes, not {line_input!r}")
         for name, (_, merge) in gene_context_inputs.items():
@@ -255,9 +290,21 @@ class GeneLineModel(nn.Module):
         self.mean_token = _mlp(expression_dim, hidden, WIDTH)
         self.cell_token = _zero_last(
             nn.Sequential(nn.RMSNorm(cell_dim), nn.Linear(cell_dim, WIDTH))
-        )
+            if cell_hidden is None
+            else nn.Sequential(
+                nn.RMSNorm(cell_dim), nn.Linear(cell_dim, cell_hidden), nn.GELU(),
+                nn.Linear(cell_hidden, WIDTH),
+            )
+        )  # fmt: skip
         self.query = nn.Linear(WIDTH, WIDTH, bias=False)
-        self.head = _head(head, head_hidden)
+        # S: no bias, so a line without spread (one subgroup, or no cell) reads 0
+        self.spread = (
+            nn.Linear(2 * WIDTH, WIDTH, bias=False) if self.subgroups else None
+        )
+        # V_A + V_B, V_A * V_B, the two pair spread terms of the subgroup readout, the
+        # combinatorial flag
+        pair = (4 if self.subgroups else 2) * WIDTH + 1
+        self.head = _head(head, head_hidden, pair)
         self.line_head = _zero_last(
             nn.Sequential(
                 nn.Linear(
@@ -284,7 +331,7 @@ class GeneLineModel(nn.Module):
             nn.init.zeros_(layer.weight)
             nn.init.zeros_(layer.bias)
         # what the head's FiLM scales: the first layer's output; the linear head's input
-        filmed = 2 * WIDTH + 1 if head == "linear" else head_hidden
+        filmed = pair if head == "linear" else head_hidden
         outputs = {"token": WIDTH, "attention": WIDTH, "gate": WIDTH,
                    "film": 2 * WIDTH, "head_film": 2 * filmed}  # fmt: skip
         # line_token, line_gate and gene_input keep their names: the checkpoints hold
@@ -349,11 +396,13 @@ class GeneLineModel(nn.Module):
         mask: Tensor | None = None,
         inputs: Mapping[str, Tensor] | None = None,
         keep_mean: Tensor | None = None,
+        prior: Tensor | None = None,
     ) -> Line:
         """A block of lines: ``expression`` (lines, genes), the padded ``cells``
         (lines, k, cell_dim) with their ``mask``, and each context input of ``inputs``
         (lines, width), merged by its layer. A line whose ``keep_mean`` (lines, bool)
-        is false has a zero basal mean token and reads its cells alone. ``genes`` of
+        is false has a zero basal mean token and reads its cells alone. ``prior``
+        (lines, k): the weights of the cells when they are soft subgroups. ``genes`` of
         the result is not set."""
         mean = self.mean_token(expression)
         if keep_mean is not None:
@@ -381,7 +430,7 @@ class GeneLineModel(nn.Module):
             else:
                 out = out.view(len(out), 2, -1)
                 head = out if head is None else head + out
-        return Line(mean, cells, mask, scale, head)
+        return Line(mean, cells, mask, scale, head, prior=prior)
 
     def weights(self, u: Tensor, cells: Tensor, mask: Tensor) -> Tensor:
         """Each gene's weights over each line's cells, (lines, genes, k); zero for a
@@ -391,6 +440,29 @@ class GeneLineModel(nn.Module):
         safe = mask | ~some[:, None]
         alpha = logits.masked_fill(~safe[:, None, :], -torch.inf).softmax(dim=-1)
         return alpha * some[:, None, None].to(alpha.dtype)
+
+    def subgroup_part(self, u: Tensor, line: Line) -> tuple[Tensor, Tensor, Tensor]:
+        """The subgroup readout of a block of lines (the module docstring): the cells'
+        part ``a_g + S([v ; x])`` of the basal state that each gene of ``u`` (genes,
+        width) reads (lines, genes, width), and ``mu`` and ``v`` of each line (lines,
+        width). All are zero for a line without cells."""
+        t, mask, heads = line.cells, line.mask, self.cell_heads
+        some = mask.any(dim=1)
+        pi = line.prior.unsqueeze(-1)
+        mu = (pi * t).sum(dim=1)
+        off = t - mu.unsqueeze(1)
+        v = (pi * off.square()).sum(dim=1)
+        x = off.masked_fill(~mask.unsqueeze(-1), -torch.inf).amax(dim=1)
+        x = torch.where(some.unsqueeze(-1), x, torch.zeros_like(x))
+        q = self.query(u).unflatten(-1, (heads, -1))  # (genes, heads, part)
+        parts = t.unflatten(-1, (heads, -1))  # (lines, k, heads, part)
+        logits = torch.einsum("ghd,lkhd->lghk", q, parts) / math.sqrt(WIDTH // heads)
+        logits = logits + line.prior.clamp_min(1e-12).log()[:, None, None, :]
+        safe = (mask | ~some[:, None])[:, None, None, :]
+        alpha = logits.masked_fill(~safe, -torch.inf).softmax(dim=-1)
+        a = torch.einsum("lghk,lkhd->lghd", alpha, parts).flatten(-2)
+        a = a * some[:, None, None].to(a.dtype)
+        return a + self.spread(torch.cat([v, x], dim=-1)).unsqueeze(1), mu, v
 
     def _read(self, h: Tensor, x: Mapping[str, Tensor] | None) -> Tensor:
         """The basal state ``h`` (..., width) with the gene-level context inputs ``x``
@@ -408,7 +480,10 @@ class GeneLineModel(nn.Module):
         of each)."""
         h = line.mean.unsqueeze(1)
         if line.cells is not None:
-            part = self.weights(u, line.cells, line.mask) @ line.cells
+            if self.subgroups:
+                part = self.subgroup_part(u, line)[0]
+            else:
+                part = self.weights(u, line.cells, line.mask) @ line.cells
             h = h + (part if line.scale is None else part * line.scale.unsqueeze(1))
         return u.unsqueeze(0) * self._read(h, x)
 
@@ -429,11 +504,21 @@ class GeneLineModel(nn.Module):
         """``V_A``, ``V_B`` and the cell term (each (rows, width)) of rows (A, B) of one
         ``line``: ``u_a``, ``u_b`` (rows, width) and the two genes' gene-level context
         inputs. A zero ``u_a`` gives a zero ``V_A``; without cells the cell term is
-        0."""
+        0. With the subgroup readout the cell term is the two pair spread terms (rows,
+        2 * width)."""
         h_a = h_b = line.mean.unsqueeze(0)
-        cell = torch.zeros_like(u_a)
+        cell = u_a.new_zeros(len(u_a), (2 if self.subgroups else 1) * WIDTH)
         cells, mask = line.cells, line.mask
-        if cells is not None and bool(mask.any()):
+        if cells is not None and bool(mask.any()) and self.subgroups:
+            scale = 1.0 if line.scale is None else line.scale
+            block = line.block()
+            part_a, mu, v = self.subgroup_part(u_a, block)
+            h_a = h_a + part_a[0] * scale
+            h_b = h_b + self.subgroup_part(u_b, block)[0][0] * scale
+            both = u_a * u_b
+            top = (both.unsqueeze(1) * cells[mask].square()).amax(dim=1)
+            cell = torch.cat([both * v[0], top - both * mu[0].square()], dim=-1)
+        elif cells is not None and bool(mask.any()):
             scale = 1.0 if line.scale is None else line.scale
             alpha_a = self.weights(u_a, cells[None], mask[None])[0]  # (rows, k)
             alpha_b = self.weights(u_b, cells[None], mask[None])[0]
@@ -490,6 +575,8 @@ class GeneLineModel(nn.Module):
             hidden = film(f[2](torch.cat([both, flag], dim=-1)))
             return f[4](f[3](hidden)).squeeze(-1)
         parts = [v_a + v_b, v_a * v_b, flag]
+        if self.subgroups:
+            parts[2:2] = [cell]
         if form == "full":
             parts[1:1] = [(v_a - v_b).abs()]
             parts[3:3] = [cell]

@@ -1284,3 +1284,61 @@ two test sets is the result, the 16 test lines decide.
   normalized AUPRC): the new key at 0 does not change the training.
 - **Not in this gate.** Tx1-3B on the bulk RNA of a bulk-only line: the bulk cache is log1p TPM and Tx1 reads raw
   UMI counts, so it needs a count file and a Tx1 pass; a second dropout rate.
+
+## 27. The cell-embedding representation comparison: first and second order on SL (2026-12-03)
+
+(§26 is the baseline fidelity record.)
+
+- **Question.** On SL in held-out lines, is a first-order read of the Tx1-3B cell embeddings above the bulk-like
+  basal mean token `t_0`, and is a second-order read (subgroups of the cells and their spread) above the first-order
+  read. §25 read the cells only through the narrow readout (`RMSNorm → Linear(2560, 32)`, one attention head). The
+  stage-one probes of 2026-12-02 made soft subgroups only to pool per-gene embeddings and scored them on GeneEffect.
+  A stage-one result does not stand in for SL (§23–§24: a context input raises the stage-one reading and lowers the
+  SL metrics), and no experiment read subgroups of the 2,560-D cell embeddings. Thus the comparison is on SL.
+- **Soft subgroups of a line** (`cells.subgroups`; `subgroup_tokens` in `src.experiments.sl.embedding`, at load).
+  The rule of the probe on the SL model's cache: each cell embedding at unit RMS; the line mean removed; two depth
+  covariates removed by regression (the log total count and the number of detected genes on the cache's 2,000 HVG
+  counts, `hvg.npy`); the line's first 32 principal components; a diagonal Gaussian mixture (`reg_covar` 1e-3, seed
+  0 in every run). A line has `min(count, cells // 25)` subgroups and one at the least. Subgroup `k` has the centroid
+  `c_k` (the responsibility-weighted mean of the cell embeddings) and the weight `π_k` (the mean responsibility); a
+  subgroup with less than one cell of weight is dropped. The mixture reads the line's own cells and no label. With
+  `count: 1` every line has one subgroup: its mean cell embedding.
+- **The subgroup readout** (`src/model/sl_embedding.py`, `cell_readout`; the linear head, no line term):
+
+  ```
+  t_k      = T(c_k)             T: RMSNorm → Linear(2560, hidden) → GELU → Linear(hidden, 32), zero last layer
+  a_g      = attention of q(u_g) over {t_k} in `heads` parts of the width, logits + log π_k
+  μ        = Σ_k π_k t_k        v = Σ_k π_k (t_k − μ)²        x = max_k t_k − μ
+  h_g(c)   = t_0 + a_g + S([v ; x])        S: linear, no bias
+  s(c,A,B) = w · [V_A + V_B ; V_A ⊙ V_B ; u_A ⊙ u_B ⊙ v ; max_k (u_A ⊙ t_k)(u_B ⊙ t_k) − (u_A ⊙ μ)(u_B ⊙ μ) ; flag]
+  ```
+
+  `v` and `x` are the spread of the basal state across the subgroups. `u_A ⊙ u_B ⊙ v` is the covariance, across the
+  subgroups, of the two genes' embeddings in a subgroup; the last pair term is the largest pair product in one
+  subgroup over the pair product at the mean. The fusion `V = u_g ⊙ h_g(c)` does not change. The untrained model
+  reads `μ` and predicts the gene mean. With one subgroup `a_g = t_1` and every spread term is exactly 0.
+- **Arms** (each trains stage two on the 44 single-cell training lines, as the three arms of §25; stage one keeps
+  the default's fit lines, and a bulk-only fit line reads `t_0`; run id `<config>_seed0_cellemb`):
+
+  | Config | A line with cells reads |
+  | --- | --- |
+  | `basal_sc_lines_mean_token` | `t_0` alone (bulk-like, first order) |
+  | `cell_embedding_mean` | no `t_0`; the subgroup readout with one subgroup: the mean cell embedding through `T` (first order) |
+  | `cell_embedding_subgroups` | no `t_0`; the subgroup readout with at most 8 subgroups (second order) |
+  | `basal_sc_lines_cells` | no `t_0`; raw cells through the narrow readout (the arm of §25, a reference) |
+
+  The two `cell_embedding_*` configs are `basal_sc_lines_cells` with `cells.subgroups: {count, hidden: 256, heads:
+  4}` and differ from each other only in `count` (1 and 8).
+- **A control in the run.** With soft subgroups, `basal_input_controls` also scores each row with the subgroups of
+  its line pooled to their weighted mean (`pooled_cells`, `scores/embedding_pooled_cells.parquet`; no refit). The
+  score minus this control is what the trained model reads from the spread. `metrics.json` records, for each side,
+  the lines at each number of subgroups and the mean largest responsibility of a cell (`counts.subgroups`,
+  telemetry).
+- **Comparisons** (`configs/sl/benchmark_cell_embedding.yaml`, by the arm rule of §8): the mean cell embedding minus
+  `t_0`; the subgroups minus the mean cell embedding; the subgroups minus `t_0`; the subgroups minus their pooled
+  control; the mean cell embedding minus the raw cells with the narrow readout.
+- **Limits.** The arms train on 44 lines, so none can replace the default. The centroids are fixed at load: a line
+  reads the same tokens at every step. The cached embeddings carry the noise of Tx1's random gene sample (a median
+  28% of the within-line variance); a centroid is a mean over 25 cells or more on average. The depth covariates come
+  from 2,000 HVG counts, not from the full count matrix that the probe used.
+- **Result.** Not run yet.

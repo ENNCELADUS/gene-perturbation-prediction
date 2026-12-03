@@ -594,13 +594,15 @@ def test_cell_batch_caps_drops_and_pads():
     generator = torch.Generator().manual_seed(0)
     lines = torch.tensor([0, 1, len(data.lines) - 1])  # two with cells, one bulk-only
     counts = (data.offsets[lines + 1] - data.offsets[lines]).tolist()
-    cells, mask = embedding.cell_batch(data, lines, None, None)
+    cells, mask, prior = embedding.cell_batch(data, lines, None, None)
+    assert prior is None  # raw cells have no weights
     assert mask.sum(dim=1).tolist() == counts and counts[2] == 0
     assert torch.equal(cells[0, : counts[0]], data.cells[: counts[0]])
-    capped, mask = embedding.cell_batch(data, lines, 3, generator)
+    capped, mask, _ = embedding.cell_batch(data, lines, 3, generator)
     assert capped.shape[1] == 3 and mask.sum(dim=1).tolist() == [3, 3, 0]
-    assert embedding.cell_batch(data, lines, 3, generator, dropout=1.0) == (None, None)
-    assert embedding.cell_batch(data, lines[2:], None, None) == (None, None)
+    nothing = (None, None, None)
+    assert embedding.cell_batch(data, lines, 3, generator, dropout=1.0) == nothing
+    assert embedding.cell_batch(data, lines[2:], None, None) == nothing
 
 
 def test_a_line_with_cells_loses_its_basal_mean_token_at_the_rate():
@@ -608,7 +610,7 @@ def test_a_line_with_cells_loses_its_basal_mean_token_at_the_rate():
     rate, never with its cells; scoring keeps it, but not at a rate of 1."""
     data, *_ = world()
     lines = torch.tensor([0, 1, len(data.lines) - 1])  # two with cells, one bulk-only
-    _, mask = embedding.cell_batch(data, lines, None, None)
+    _, mask, _ = embedding.cell_batch(data, lines, None, None)
     generator = torch.Generator().manual_seed(0)
     state = generator.get_state()
     kept = embedding.mean_token_kept
@@ -648,6 +650,96 @@ def test_the_no_cells_control_scores_each_line_without_its_cells():
     assert np.allclose(
         control, embedding.pair_scores(model, bare, pairs, every, CONFIG), atol=1e-6
     )
+
+
+SUBGROUP_CONFIG = CONFIG | {
+    "model": CONFIG["model"] | {"head": "linear"},
+    "cells": {"per_step": 12, "dropout": 0.0,
+              "subgroups": {"count": 12, "hidden": 16, "heads": 4}},
+}  # fmt: skip
+
+
+def subgroup_world() -> embedding.Data:
+    """``world`` with the cells of each line read as its soft subgroups, of equal
+    weight, and no basal mean token on a line with cells."""
+    data, *_ = world()
+    counts = (data.offsets[1:] - data.offsets[:-1]).clamp(min=1)
+    prior = torch.repeat_interleave(1.0 / counts, data.offsets[1:] - data.offsets[:-1])
+    return dataclasses.replace(data, prior=prior, mean_token_dropout=1.0)
+
+
+def test_soft_subgroups_replace_the_cells_of_a_line(tmp_path: Path):
+    """SL protocol §27: a line with two groups of cells has two subgroups whose
+    weighted mean is the line's mean cell; a line with few cells has one."""
+    rng = np.random.default_rng(0)
+    centres = np.array([[4.0] * 8, [-4.0] * 8])
+    two = np.repeat(centres, 30, axis=0) + rng.normal(size=(60, 8))
+    few = rng.normal(size=(10, 8))
+    cells = np.concatenate([two, few]).astype(np.float16)
+    for line, n in (("L1", 60), ("L2", 10)):
+        (tmp_path / line).mkdir()
+        hvg = rng.poisson(1.0, size=(n, 20)).astype(np.float32)
+        np.save(tmp_path / line / "hvg.npy", hvg)
+    lines, counts = ["L1", "L2"], np.array([60, 10])
+    centroids, weights, sizes, sharp = embedding.subgroup_tokens(
+        tmp_path, lines, cells, counts, 8
+    )
+    assert sizes.tolist() == [2, 1] and centroids.dtype == np.float16
+    assert np.allclose(weights, [0.5, 0.5, 1.0], atol=0.02) and sharp[0] > 0.99
+    assert sharp[1] == 1.0
+    found = centroids[:2].astype(np.float64)
+    assert np.allclose(found[np.argsort(-found[:, 0])], centres, atol=0.8)
+    assert np.allclose(weights[:2] @ found, two.mean(axis=0), atol=0.02)
+    assert np.allclose(centroids[2], few.mean(axis=0), atol=0.01)
+    # one subgroup: every line is its mean cell, and no HVG count is read
+    mean, weights, sizes, _ = embedding.subgroup_tokens(
+        tmp_path / "absent", lines, cells, counts, 1
+    )
+    assert sizes.tolist() == [1, 1] and weights.tolist() == [1.0, 1.0]
+    assert np.allclose(mean[0], two.mean(axis=0), atol=0.01)
+    np.save(tmp_path / "L1" / "hvg.npy", np.ones((59, 20), np.float32))
+    with pytest.raises(ValueError, match="HVG"):
+        embedding.subgroup_tokens(tmp_path, lines, cells, counts, 8)
+
+
+def test_the_pooled_control_scores_each_line_on_the_mean_of_its_subgroups():
+    data = subgroup_world()
+    lines = torch.tensor([0, 1, len(data.lines) - 1])  # two with cells, one bulk-only
+    cells, mask, prior = embedding.cell_batch(data, lines, None, None)
+    assert torch.allclose(prior.sum(dim=1), torch.tensor([1.0, 1.0, 0.0]))
+    assert not prior[~mask].any()
+    torch.manual_seed(0)
+    model = embedding.build_model(SUBGROUP_CONFIG, data)
+    for layer in (model.mean_token[-1], model.cell_token[-1]):
+        torch.nn.init.normal_(layer.weight, std=0.5)
+    block = embedding.line_tokens(model, data, lines, None, None, pooled=True)
+    assert block.cells.shape[1] == 1 and block.prior.tolist() == [[1.0], [1.0], [0.0]]
+    assert not block.mean[:2].any() and block.mean[2].any()  # the token: bulk-only
+    assert torch.allclose(
+        block.cells[0, 0],
+        model.cell_token(data.cells[: mask[0].sum()].float().mean(dim=0)),
+        atol=1e-5,
+    )
+    pairs = embedding.pair_rows(data, SUBGROUP_CONFIG)
+    every = np.arange(len(data.rows))
+    own = embedding.pair_scores(model, data, pairs, every, SUBGROUP_CONFIG)
+    controls = embedding.basal_input_controls(model, data, pairs, SUBGROUP_CONFIG)
+    assert np.isfinite(controls["pooled_cells"]).all()
+    assert not np.allclose(controls["pooled_cells"], own)
+
+
+def test_the_subgroup_readout_learns_geneeffect_and_ranks_held_out_pairs():
+    data = subgroup_world()
+    torch.manual_seed(0)
+    model = embedding.build_model(SUBGROUP_CONFIG, data)
+    result = embedding.train(model, data, SUBGROUP_CONFIG)
+    history = result["stage_one"]
+    assert min(r["stop_loss"] for r in history) < 0.5 * history[0]["stop_loss"]
+    assert set(result["controls"]) == {
+        "mean_input", "other_line", "no_cells", "pooled_cells"
+    }  # fmt: skip
+    metrics = sl_metrics(data.rows, result["scores"], 20)
+    assert metrics["val"]["recall_top10"] > 0.3 and metrics["test"]["auroc"] > 0.7
 
 
 def test_gene_sources_align_to_the_genes_and_cells_need_their_cache(tmp_path: Path):
@@ -1061,6 +1153,26 @@ def test_each_basal_input_arm_is_the_default_with_the_stated_change(tmp_path: Pa
             text.replace("mean_token_dropout: 0.0", f"mean_token_dropout: {rate}")
         )
         with pytest.raises(ValueError, match=message):
+            embedding.load_config(tmp_path / "bad.yaml")
+
+
+def test_each_cell_embedding_arm_is_the_cells_alone_arm_with_soft_subgroups(
+    tmp_path: Path,
+):
+    """SL protocol §27: the two arms differ from the cells-alone arm of the basal
+    input gate only in ``cells.subgroups``, and from each other only in the count."""
+    base = embedding.load_config(Path("configs/sl/basal_sc_lines_cells.yaml"))
+    assert base["cells"]["subgroups"] is None
+    for name, count in (("cell_embedding_mean", 1), ("cell_embedding_subgroups", 8)):
+        arm = embedding.load_config(Path(f"configs/sl/{name}.yaml"))
+        subgroups = {"count": count, "hidden": 256, "heads": 4}
+        assert arm == base | {"cells": base["cells"] | {"subgroups": subgroups}}
+    text = Path("configs/sl/cell_embedding_subgroups.yaml").read_text()
+    for old, new in (("head: linear", "head: full"), ("count: 8", "count: 0"),
+                     ("count: 8, ", "")):  # fmt: skip
+        assert old in text
+        (tmp_path / "bad.yaml").write_text(text.replace(old, new))
+        with pytest.raises(ValueError, match="subgroups"):
             embedding.load_config(tmp_path / "bad.yaml")
 
 
