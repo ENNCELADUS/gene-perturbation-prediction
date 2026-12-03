@@ -23,7 +23,7 @@ from src.experiments.sl.conditional import training_rows
 CONFIG = {
     "seed": 0,
     "top_k": 20,
-    "model": {"hidden": 16, "head_hidden": 16, "head": "full",
+    "model": {"hidden": 16, "head_hidden": 16, "head": "full", "fusion": "hadamard",
               "gene_context_inputs": {},
               "context_inputs": {}},
     "cells": {"per_step": 6, "dropout": 0.2},
@@ -1174,6 +1174,58 @@ def test_each_cell_embedding_arm_is_the_cells_alone_arm_with_soft_subgroups(
         (tmp_path / "bad.yaml").write_text(text.replace(old, new))
         with pytest.raises(ValueError, match="subgroups"):
             embedding.load_config(tmp_path / "bad.yaml")
+
+
+def test_each_fusion_arm_is_the_default_on_its_backbone_with_one_fusion(
+    tmp_path: Path,
+):
+    """SL protocol §28: an arm differs from the default (the linear head) only in the
+    keys of its backbone and in ``model.fusion``."""
+    from src.model.sl_embedding import FUSIONS
+
+    base = embedding.load_config(Path("configs/sl/head_linear.yaml"))
+    assert base["model"]["fusion"] == "hadamard"
+    assert base["bulk_cell_embeddings"] is None
+    one = {"count": 1, "hidden": 256, "heads": 4}
+    backbones = {
+        "token": {"cell_embeddings": None},
+        "cell_mean": {
+            "bulk_cell_embeddings": "data/tx1_basal_embeddings/v2_bulk/real",
+            "cells": base["cells"]
+            | {"dropout": 0.0, "mean_token_dropout": 1.0, "subgroups": one},
+        },
+    }
+    for backbone, change in backbones.items():
+        for fusion in FUSIONS:
+            arm = embedding.load_config(
+                Path(f"configs/sl/fusion_{backbone}_{fusion}.yaml")
+            )
+            model = {"model": base["model"] | {"fusion": fusion}}
+            assert arm == base | change | model
+    text = Path("configs/sl/fusion_cell_mean_film.yaml").read_text()
+    for old, new, message in (
+        ("fusion: film", "fusion: sum", "fusion"),
+        ("count: 1", "count: 8", "bulk_cell_embeddings"),
+        ("cell_embeddings: data/tx1_basal_embeddings/v2_all/real",
+         "cell_embeddings: null", "cell_embeddings"),
+    ):  # fmt: skip
+        assert old in text
+        (tmp_path / "bad.yaml").write_text(text.replace(old, new))
+        with pytest.raises(ValueError, match=message):
+            embedding.load_config(tmp_path / "bad.yaml")
+
+
+def test_a_fusion_learns_geneeffect_and_ranks_held_out_pairs():
+    data, *_ = world()
+    config = CONFIG | {"model": CONFIG["model"] | {"head": "linear", "fusion": "film"}}
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    assert model.fusion_form == "film"
+    result = embedding.train(model, data, config)
+    history = result["stage_one"]
+    assert min(r["stop_loss"] for r in history) < 0.5 * history[0]["stop_loss"]
+    metrics = sl_metrics(data.rows, result["scores"], 20)
+    assert metrics["val"]["recall_top10"] > 0.3 and metrics["test"]["auroc"] > 0.7
 
 
 def test_each_input_arm_is_the_base_with_one_more_input():

@@ -42,7 +42,12 @@ mean token alone. With ``cells.subgroups`` (``count``, ``hidden``, ``heads``) th
 of a line are replaced at load by its soft subgroups (``subgroup_tokens``: at most
 ``count`` centroids with weights; one subgroup is the mean cell embedding) and the
 model reads them with the subgroup readout (``src/model/sl_embedding.py``; SL protocol
-§8).
+§27). ``bulk_cell_embeddings`` names a second cache, of the bulk-only lines (Tx1-3B on
+pseudo-cells drawn from the line's bulk RNA; ``hpc/run.sh sl-gene-in-line --steps
+bulk_tx1``): with it every bulk-only line of the model reads cells too, each cache
+centred on its own mean over the fit lines (SL protocol §28). ``model.fusion`` is the
+form of the fusion of a gene vector with the basal state
+(``src.model.sl_embedding.FUSIONS``).
 
 The line term (config section ``line_term``; ``null`` for none) trains last, on the
 chosen phase; with ``line_term.joint`` it trains with the whole model in each
@@ -127,6 +132,7 @@ from src.experiments.sl.conditional import (
 )
 from src.linear_model.targets import Definitions, residual_frame
 from src.model.sl_embedding import (
+    FUSIONS,
     GENE_MERGES,
     HEADS,
     CONTEXT_MERGES,
@@ -143,7 +149,8 @@ log = logging.getLogger(__name__)
 
 SCORER = "embedding"
 SECTIONS = {
-    "model": {"hidden", "head_hidden", "head", "gene_context_inputs", "context_inputs"},
+    "model": {"hidden", "head_hidden", "head", "fusion", "gene_context_inputs",
+              "context_inputs"},
     "cells": {"per_step", "dropout", "mean_token_dropout", "subgroups"},
     "stage_one": {"max_epochs", "patience", "learning_rate", "weight_decay",
                   "lines_per_step", "genes_per_step"},
@@ -164,7 +171,8 @@ def load_config(path: Path) -> dict[str, Any]:
     require_keys(
         config,
         {"kind", "seed", "output_root", "task", "linear_model", "labels", "split",
-         "gene_sources", "cell_embeddings", "top_k", "line_term",
+         "gene_sources", "cell_embeddings", "bulk_cell_embeddings", "top_k",
+         "line_term",
          "space_measured_share", "bulk_training_lines", *SECTIONS},
         "config",
     )  # fmt: skip
@@ -189,6 +197,8 @@ def load_config(path: Path) -> dict[str, Any]:
     model = config["model"]
     if model["head"] not in HEADS:
         raise ValueError(f"model.head: one of {HEADS}, not {model['head']!r}")
+    if model["fusion"] not in FUSIONS:
+        raise ValueError(f"model.fusion: one of {FUSIONS}, not {model['fusion']!r}")
     for name, spec in model["gene_context_inputs"].items():
         require_keys(spec, {"cache", "merge"}, f"model.gene_context_inputs.{name}")
         if spec["merge"] not in GENE_MERGES:
@@ -231,6 +241,14 @@ def load_config(path: Path) -> dict[str, Any]:
                 "cells.subgroups needs cell_embeddings, the linear head, no line "
                 "term, and a count from 1 to cells.per_step"
             )
+    if config["bulk_cell_embeddings"] is not None and (
+        config["cell_embeddings"] is None
+        or (subgroups is not None and int(subgroups["count"]) != 1)
+    ):
+        raise ValueError(
+            "bulk_cell_embeddings needs cell_embeddings, and raw cells or one "
+            "subgroup: the soft subgroups read the HVG counts of real cells"
+        )
     if not config["gene_sources"]:
         raise ValueError("gene_sources: one source or more")
     return config
@@ -302,6 +320,7 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
         gene_in_line={name: t.shape[2] for name, t in data.in_line.items()},
         line_input="model" if term is None else term["input"],
         pair_in_line=0 if data.pair_index is None else PAIR_WIDTH,
+        fusion=config["model"]["fusion"],
         cell_readout=None if data.prior is None else (
             int(config["cells"]["subgroups"]["hidden"]),
             int(config["cells"]["subgroups"]["heads"]),
@@ -1544,15 +1563,29 @@ def load_data(
     cells, counts = read_cells(
         None if cache is None else Path(cache), cell_lines, set(fit)
     )
+    bulk_cache = config["bulk_cell_embeddings"]
+    token_lines = cell_lines
+    if bulk_cache is not None:
+        # the bulk-only lines' pseudo-cells, centred on their own mean over the fit
+        # lines: a constant offset between the two inputs is removed
+        token_lines = [*cell_lines, *bulk_lines, *bulk_sl]
+        more, more_counts = read_cells(
+            Path(bulk_cache), token_lines[len(cell_lines) :], set(fit)
+        )
+        cells, counts = (
+            np.concatenate([cells, more]),
+            np.concatenate([counts, more_counts]),
+        )
     total = int(counts.sum())
     subgroups, prior, tokens = config["cells"]["subgroups"], None, counts
     if subgroups is not None:
         cells, prior, tokens, sharp = subgroup_tokens(
-            Path(cache), cell_lines, cells, counts, int(subgroups["count"])
+            Path(cache), token_lines, cells, counts, int(subgroups["count"])
         )
+    # a line after the lines with cells has none
     offsets = np.concatenate(
         [[0], np.cumsum(tokens),
-         [int(tokens.sum())] * (len(bulk_lines) + len(bulk_sl))]
+         [int(tokens.sum())] * (len(lines) - len(token_lines))]
     )  # fmt: skip
     with_rows = set(rows["model_id"])
     feature_lines = [m for m in lines if m in with_rows]
@@ -1631,6 +1664,7 @@ def load_data(
         "stop_lines": len(stop),
         **left_out,
         "cells": total,
+        "lines_with_bulk_cells": len(token_lines) - len(cell_lines),
         # telemetry of the soft subgroups: the lines of each side at each number of
         # subgroups, and the mean over lines of a cell's largest responsibility
         "subgroups": None

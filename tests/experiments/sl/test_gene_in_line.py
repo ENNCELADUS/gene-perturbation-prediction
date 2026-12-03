@@ -584,3 +584,31 @@ def test_protein_and_methylation_caches_hold_one_value_for_each_gene(tmp_path):
     assert np.isnan(methylation[tp53, 0])
     other = cache_of(config, "promoter_methylation", val)
     assert np.isnan(other[atm, 0]) and other[tp53, 0] == 0.5
+
+
+def test_pseudo_cells_are_integer_draws_in_proportion_to_tpm():
+    """SL protocol §28: a pseudo-cell of a bulk profile has ``depth`` counts, drawn
+    with the gene probabilities of the profile's TPM."""
+    tpm = np.array([0.0, 10.0, 30.0, 60.0])
+    cells = gene_in_line.bulk_pseudo_cells(tpm, 200, 1000, np.random.default_rng(0))
+    assert cells.shape == (200, 4) and np.issubdtype(cells.dtype, np.integer)
+    assert (cells.sum(axis=1) == 1000).all() and not cells[:, 0].any()
+    assert np.allclose(cells.mean(axis=0) / 1000, tpm / 100, atol=0.01)
+    again = gene_in_line.bulk_pseudo_cells(tpm, 200, 1000, np.random.default_rng(0))
+    assert (cells == again).all()
+    for bad in (np.zeros(4), np.array([1.0, np.nan]), np.array([1.0, -1.0])):
+        with pytest.raises(ValueError, match="TPM"):
+            gene_in_line.bulk_pseudo_cells(bad, 2, 10, np.random.default_rng(0))
+
+
+def test_the_check_of_the_two_inputs_finds_the_own_line():
+    rng = np.random.default_rng(0)
+    single_cell = rng.normal(size=(20, 64))
+    # the same lines through another input: an offset, a scale and some noise
+    bulk = 3.0 + 0.5 * single_cell + 0.1 * rng.normal(size=(20, 64))
+    near = gene_in_line.bulk_tx1_check(bulk, single_cell)
+    assert near["lines"] == 20 and near["own_line_is_nearest"] == 1.0
+    assert near["own_line_correlation"] > 0.9
+    assert abs(near["other_line_correlation"]) < 0.2
+    far = gene_in_line.bulk_tx1_check(rng.normal(size=(20, 64)), single_cell)
+    assert abs(far["own_line_correlation"]) < 0.2 and far["own_line_is_nearest"] < 0.5

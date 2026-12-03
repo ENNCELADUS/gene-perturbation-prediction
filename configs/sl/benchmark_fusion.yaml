@@ -1,0 +1,60 @@
+# The fusion study (SL protocol §28; architecture review, Gate 2, Track B): five fusions of a gene vector with the basal
+# state against the Hadamard product, on two backbones that train on all 80 SL training lines: the basal mean token
+# alone (`fusion_token_*`) and the mean cell embedding alone (`fusion_cell_mean_*`; the bulk-only lines read Tx1-3B on
+# pseudo-cells of their bulk RNA). `head_linear` is the default (the token and raw cells, Hadamard), trained again.
+# Arms are compared by the validation mean of the four ranking metrics with a paired line bootstrap (SL protocol §8;
+# Tables 5 and 8 of the report). Our runs, each trained at one commit as `<config>_seed0_fusion`:
+#   hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag fusion configs/sl/head_linear.yaml configs/sl/fusion_*.yaml
+#   hpc/run.sh sl-baselines configs/sl/benchmark_fusion.yaml --run-id benchmark_fusion_seed0  (CPU)
+kind: sl_benchmark_baselines
+seed: 0
+output_root: outputs/sl
+task: benchmark_baselines
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
+model: data/sl_dependency_v0/raw/depmap/Model.csv
+# the linear expression model's GeneEffect (configs/sl/conditional_buffer.yaml): it also sets the genes of the
+# scored rows
+stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
+extra_scores:
+  head_linear: outputs/sl/embedding/head_linear_seed0_fusion/scores/embedding.parquet
+  fusion_token_hadamard: outputs/sl/embedding/fusion_token_hadamard_seed0_fusion/scores/embedding.parquet
+  fusion_token_concat_mlp: outputs/sl/embedding/fusion_token_concat_mlp_seed0_fusion/scores/embedding.parquet
+  fusion_token_film: outputs/sl/embedding/fusion_token_film_seed0_fusion/scores/embedding.parquet
+  fusion_token_adaln_zero: outputs/sl/embedding/fusion_token_adaln_zero_seed0_fusion/scores/embedding.parquet
+  fusion_token_bilinear: outputs/sl/embedding/fusion_token_bilinear_seed0_fusion/scores/embedding.parquet
+  fusion_token_adapter: outputs/sl/embedding/fusion_token_adapter_seed0_fusion/scores/embedding.parquet
+  fusion_cell_mean_hadamard: outputs/sl/embedding/fusion_cell_mean_hadamard_seed0_fusion/scores/embedding.parquet
+  fusion_cell_mean_concat_mlp: outputs/sl/embedding/fusion_cell_mean_concat_mlp_seed0_fusion/scores/embedding.parquet
+  fusion_cell_mean_film: outputs/sl/embedding/fusion_cell_mean_film_seed0_fusion/scores/embedding.parquet
+  fusion_cell_mean_adaln_zero: outputs/sl/embedding/fusion_cell_mean_adaln_zero_seed0_fusion/scores/embedding.parquet
+  fusion_cell_mean_bilinear: outputs/sl/embedding/fusion_cell_mean_bilinear_seed0_fusion/scores/embedding.parquet
+  fusion_cell_mean_adapter: outputs/sl/embedding/fusion_cell_mean_adapter_seed0_fusion/scores/embedding.parquet
+top_k: 20
+bootstrap: 1000
+paired_differences:
+  # the two backbones with the Hadamard product, against each other and against the default
+  - [fusion_cell_mean_hadamard, fusion_token_hadamard]
+  - [fusion_token_hadamard, head_linear]
+  - [fusion_cell_mean_hadamard, head_linear]
+  # each fusion minus the Hadamard product of its backbone
+  - [fusion_token_concat_mlp, fusion_token_hadamard]
+  - [fusion_token_film, fusion_token_hadamard]
+  - [fusion_token_adaln_zero, fusion_token_hadamard]
+  - [fusion_token_bilinear, fusion_token_hadamard]
+  - [fusion_token_adapter, fusion_token_hadamard]
+  - [fusion_cell_mean_concat_mlp, fusion_cell_mean_hadamard]
+  - [fusion_cell_mean_film, fusion_cell_mean_hadamard]
+  - [fusion_cell_mean_adaln_zero, fusion_cell_mean_hadamard]
+  - [fusion_cell_mean_bilinear, fusion_cell_mean_hadamard]
+  - [fusion_cell_mean_adapter, fusion_cell_mean_hadamard]
+  # does a fusion make the Tx1 read better than the bulk-like read: the same fusion on the two backbones
+  - [fusion_cell_mean_concat_mlp, fusion_token_concat_mlp]
+  - [fusion_cell_mean_film, fusion_token_film]
+  - [fusion_cell_mean_adaln_zero, fusion_token_adaln_zero]
+  - [fusion_cell_mean_bilinear, fusion_token_bilinear]
+  - [fusion_cell_mean_adapter, fusion_token_adapter]
+scorer_means: {}
+cross_line_ordering: []
+bulk_training_lines: true

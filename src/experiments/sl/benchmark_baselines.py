@@ -259,7 +259,24 @@ NAMES |= {
     "lines, soft subgroups of the cell embeddings alone, scored with the subgroups "
     "pooled (control)",
 }
-# the stored runs of the baselines that the fidelity fixes changed (SL protocol §6)
+# the fusion study (SL protocol §28), on the 80 training lines: one fusion of a gene
+# vector with the basal state, on one of two backbones
+NAMES |= {
+    f"fusion_{backbone}_{fusion}": f"linear head, {reads}, {layer}"
+    for backbone, reads in (
+        ("token", "basal mean token alone"),
+        ("cell_mean", "mean cell embedding alone"),
+    )
+    for fusion, layer in (
+        ("hadamard", "Hadamard fusion"),
+        ("concat_mlp", "concat and MLP fusion"),
+        ("film", "FiLM fusion"),
+        ("adaln_zero", "AdaLN-Zero fusion"),
+        ("bilinear", "low-rank bilinear fusion"),
+        ("adapter", "conditional adapter fusion"),
+    )
+}
+# the stored runs of the baselines that the fidelity fixes changed (SL protocol §26)
 NAMES |= {
     f"{name}_before_fixes": f"{NAMES[name]}, before the fidelity fixes"
     for name in (

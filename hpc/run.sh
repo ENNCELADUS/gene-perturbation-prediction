@@ -21,7 +21,7 @@ Usage: hpc/run.sh linear-model CONFIG [--run-id ID] [--experiments A,B]   (linea
        hpc/run.sh sl-line-specificity CONFIG --run-id ID [--workers N]   (line-specific signal in the SL labels, CPU, one process per study pair)
        hpc/run.sh sl-target-options CONFIG --run-id ID [--workers N]   (options for a less noisy SL target, by the repeat of the line-specific part, CPU)
        hpc/run.sh sl-pie-pass CONFIG --steps tables|pass [--shard I/N] [--device cuda]   (PIE's profile changes for the pie_change cache, GPU, .venv-pie)
-       hpc/run.sh sl-gene-in-line CONFIG --steps tx1_gene|pie_change|wide_expression|cell_spread|paralog_buffer|complex_buffer|partner_low|depmap_mutation|depmap_copy_number|line_cellosaurus_text|line_lineage|line_dna_signatures|line_rppa|line_metabolites|line_mirna|line_histone|protein_abundance|promoter_methylation [--shard I/N]   (the gene-in-line caches and the context-input tables of the SL model, one step for each call: Tx1-3B on a GPU, the other steps on CPU)
+       hpc/run.sh sl-gene-in-line CONFIG --steps tx1_gene|pie_change|wide_expression|cell_spread|paralog_buffer|complex_buffer|partner_low|depmap_mutation|depmap_copy_number|line_cellosaurus_text|line_lineage|line_dna_signatures|line_rppa|line_metabolites|line_mirna|line_histone|protein_abundance|promoter_methylation|bulk_tx1 [--shard I/N]   (the gene-in-line caches and the context-input tables of the SL model, one step for each call: Tx1-3B on a GPU, the other steps on CPU)
 PYTHON_BIN overrides the H20 .venv-tx1/bin/python environment; pie-reproduce,
 pie-precompute and the stage-one commands except stage-one-linear-model always run in
 .venv-pie.

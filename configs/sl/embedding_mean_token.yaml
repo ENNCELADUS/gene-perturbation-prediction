@@ -22,8 +22,11 @@ gene_sources:
   string_space: data/geneeffect_joint/v2/ladder/gene_sources/string_space.npz
 # no basal cell tokens
 cell_embeddings: null
+# bulk_cell_embeddings: the cache of the bulk-only lines' pseudo-cells, or null (such a line reads no cell); model.fusion:
+# how a gene vector and the basal state it reads are fused (SL protocol §28)
+bulk_cell_embeddings: null
 top_k: 20
-model: {hidden: 256, head_hidden: 64, head: full, gene_context_inputs: {}, context_inputs: {}}
+model: {hidden: 256, head_hidden: 64, head: full, fusion: hadamard, gene_context_inputs: {}, context_inputs: {}}
 # not read without cells
 cells: {per_step: 256, dropout: 0.25, mean_token_dropout: 0.0, subgroups: null}
 stage_one:

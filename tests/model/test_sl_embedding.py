@@ -9,6 +9,7 @@ import pytest
 import torch
 
 from src.model.sl_embedding import (
+    FUSIONS,
     GENE_MERGES,
     HEADS,
     CONTEXT_MERGES,
@@ -33,6 +34,7 @@ def model(
     gene_context_inputs: dict | None = None,
     context_inputs: dict | None = None,
     cell_readout: tuple[int, int] | None = None,
+    fusion: str = "hadamard",
 ) -> GeneLineModel:
     torch.manual_seed(seed)
     present = torch.ones(GENES, dtype=torch.bool)
@@ -50,6 +52,7 @@ def model(
         line_input=line_input,
         pair_in_line=pair_width,
         cell_readout=cell_readout,
+        fusion=fusion,
     )
     # a trained state: the zero layers and the deviation are no longer zero
     for parameter in (built.mean_token[-1].weight, built.cell_token[-1].weight,
@@ -410,7 +413,58 @@ def test_the_untrained_subgroup_readout_predicts_the_gene_mean_and_trains():
     assert fresh.cell_token[-1].weight.grad.abs().sum() > 0
 
 
+@pytest.mark.parametrize("fusion", FUSIONS)
+def test_every_fusion_is_the_same_for_both_orders_and_reads_a_zero_anchor(fusion):
+    """SL protocol §28: a gene without a vector has a zero embedding in every fusion,
+    and the embedding of a gene is the same in a block and in a pair."""
+    built = model(head="linear", fusion=fusion)
+    for layers in built.fusion.values():  # a trained state: no zero layer
+        for parameter in layers.parameters():
+            if not parameter.any():
+                torch.nn.init.normal_(parameter, std=0.5)
+    u = built.gene_vectors()
+    line = built.tokens(*inputs())
+    a, b = torch.tensor([0, 1, 2, -1]), torch.tensor([4, 5, 6, 7])
+    flag = torch.tensor([1.0, 0.0, 1.0, 0.0])
+    with torch.no_grad():
+        v_a, v_b, _ = built.gene_pair(u[a], u[b], line.one(0))
+        assert not v_a[3].any() and v_a[:3].any(dim=1).all() and v_b.any(dim=1).all()
+        assert torch.allclose(v_b, built.embed(u[b], line)[0], atol=1e-5)
+        one = built.pair(u[a], u[b], flag, line.one(0))
+        assert torch.allclose(one, built.pair(u[b], u[a], flag, line.one(0)), atol=1e-5)
+        # the fusion reads the line: another line gives another embedding
+        assert not torch.allclose(v_b, built.embed(u[b], line)[1], atol=1e-3)
+
+
+@pytest.mark.parametrize("fusion", FUSIONS)
+def test_every_fusion_trains_from_the_zero_token_maps(fusion):
+    """The untrained basal state is 0 (zero last layers of the token maps): each
+    fusion must still send a gradient to them, or the model never reads the line."""
+    torch.manual_seed(0)
+    fresh = GeneLineModel(
+        {"text": (torch.randn(GENES, 5), torch.ones(GENES, dtype=torch.bool))},
+        expression_dim=EXPRESSION, cell_dim=CELL, hidden=16, head_hidden=16,
+        head="linear", gene_context_inputs={}, context_inputs={},
+        gene_in_line={}, line_input="model", pair_in_line=0, fusion=fusion,
+    )  # fmt: skip
+    expression = torch.randn(16, EXPRESSION)
+    target = expression[:, :1] * torch.randn(1, GENES)  # it changes with the line
+    optimizer = torch.optim.Adam(fresh.parameters(), lr=1e-2)
+    losses = []
+    for _ in range(150):
+        z = fresh.dependency(fresh.gene_vectors()[:-1], fresh.tokens(expression))
+        loss = (z - target).square().mean()
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+        losses.append(loss.item())
+    assert fresh.mean_token[-1].weight.abs().sum() > 0
+    assert losses[-1] < 0.7 * losses[0]
+
+
 def test_unknown_forms_are_refused():
+    with pytest.raises(ValueError, match="fusion"):
+        model(fusion="sum")
     with pytest.raises(ValueError, match="cell_readout"):
         model(head="full", cell_readout=(16, 4))
     with pytest.raises(ValueError, match="cell_readout"):

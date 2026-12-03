@@ -65,6 +65,21 @@ the linear head only (SL protocol §8):
 in a subgroup. With one subgroup ``a_g = t_1`` and every spread term is 0: the model
 reads the mean cell embedding.
 
+``V(g, c)`` is ``fuse(u_g, h_g(c))``, in one of six forms (``FUSIONS``; SL protocol
+§28). ``z`` is the sum of ``V`` in each form, and a zero ``u`` (no gene) gives a zero
+``V``:
+
+    hadamard     u * h                                     (the form of the lines above)
+    concat_mlp   MLP([u ; h]), one hidden layer, a zero last layer
+    film         (1 + gamma(h)) * u + beta(h)
+    adaln_zero   u + alpha(h) * FFN((1 + gamma(h)) * LN(u) + beta(h))
+    bilinear     W_o((P_u u) * (P_h h))
+    adapter      u + W_up(GELU(W_down([u ; h]))), a zero W_up
+
+``gamma``, ``beta`` and ``alpha`` are linear without a bias, and not zero layers: the
+token maps end in a zero layer, so the untrained ``h`` is 0 and they give 0 (``film``
+and ``adaln_zero`` start at ``V = u``); a zero layer on a zero input would not train.
+
 ``z`` is the scaled GeneEffect stage one trains on; the pair head reads ``V`` and the
 basal cell tokens, never ``z``. The cells' weights are normalised over the cells alone,
 so neither their order nor their number changes the output, and a line without cells
@@ -92,6 +107,10 @@ HEADS = ("full", "linear", "factorization", "mlp", "set")
 #: How a context input and a gene-level context input enter (the module docstring).
 CONTEXT_MERGES = ("token", "film", "attention", "gate", "head_film")
 GENE_MERGES = ("add", "scale")
+#: How a gene vector and the basal state it reads are fused (the module docstring).
+FUSIONS = ("hadamard", "concat_mlp", "film", "adaln_zero", "bilinear", "adapter")
+#: The hidden width and the rank of the fusion layers; the adapter's bottleneck.
+FUSION_HIDDEN, ADAPTER_WIDTH = 2 * WIDTH, WIDTH // 2
 
 
 class Line(NamedTuple):
@@ -205,6 +224,38 @@ def _mlp(inputs: int, hidden: int, outputs: int) -> nn.Sequential:
     )
 
 
+def _fusion(form: str) -> nn.ModuleDict:
+    """The layers of the fusion ``form`` (none for ``hadamard``)."""
+
+    def plain(inputs: int, outputs: int) -> nn.Linear:
+        return nn.Linear(inputs, outputs, bias=False)
+
+    if form == "concat_mlp":
+        return nn.ModuleDict({"mlp": _mlp(2 * WIDTH, FUSION_HIDDEN, WIDTH)})
+    if form == "film":
+        return nn.ModuleDict(
+            {"scale": plain(WIDTH, WIDTH), "shift": plain(WIDTH, WIDTH)}
+        )
+    if form == "adaln_zero":
+        return nn.ModuleDict({
+            "scale": plain(WIDTH, WIDTH), "shift": plain(WIDTH, WIDTH),
+            "gate": plain(WIDTH, WIDTH),
+            "norm": nn.LayerNorm(WIDTH, elementwise_affine=False),
+            "ffn": nn.Sequential(nn.Linear(WIDTH, FUSION_HIDDEN), nn.GELU(),
+                                 nn.Linear(FUSION_HIDDEN, WIDTH)),
+        })  # fmt: skip
+    if form == "bilinear":
+        return nn.ModuleDict({
+            "gene": plain(WIDTH, FUSION_HIDDEN), "state": plain(WIDTH, FUSION_HIDDEN),
+            "out": plain(FUSION_HIDDEN, WIDTH),
+        })  # fmt: skip
+    if form == "adapter":
+        return nn.ModuleDict({"adapter": _mlp(2 * WIDTH, ADAPTER_WIDTH, WIDTH)})
+    if form == "hadamard":
+        return nn.ModuleDict()
+    raise ValueError(f"fusion: one of {FUSIONS}, not {form!r}")
+
+
 def _head(form: str, hidden: int, pair: int) -> nn.Sequential:
     """The layers of the pair head ``form``, in the order ``GeneLineModel.pair`` calls
     them. ``pair``: the width of the ``linear`` and ``mlp`` heads' input."""
@@ -236,7 +287,8 @@ class GeneLineModel(nn.Module):
     its merge layer (``GENE_MERGES``, ``CONTEXT_MERGES``). ``pair_in_line``: the width
     of the pair-in-line features the line head reads (0 for none). ``cell_readout``:
     None, or the hidden width of the cell token map and the number of attention heads
-    of the subgroup readout (the module docstring)."""
+    of the subgroup readout (the module docstring). ``fusion``: the form of the fusion
+    of a gene vector with the basal state (``FUSIONS``)."""
 
     def __init__(
         self,
@@ -252,8 +304,11 @@ class GeneLineModel(nn.Module):
         line_input: str,
         pair_in_line: int,
         cell_readout: tuple[int, int] | None = None,
+        fusion: str = "hadamard",
     ) -> None:
         super().__init__()
+        self.fusion_form = fusion
+        self.fusion = _fusion(fusion)
         self.subgroups = cell_readout is not None
         cell_hidden, self.cell_heads = cell_readout or (None, 1)
         if self.subgroups and (
@@ -464,6 +519,26 @@ class GeneLineModel(nn.Module):
         a = a * some[:, None, None].to(a.dtype)
         return a + self.spread(torch.cat([v, x], dim=-1)).unsqueeze(1), mu, v
 
+    def fuse(self, u: Tensor, h: Tensor) -> Tensor:
+        """``V`` of the gene vectors ``u`` and the basal states ``h`` they read, which
+        broadcast to one shape (..., width); zero where ``u`` is zero (no gene)."""
+        f, form = self.fusion, self.fusion_form
+        if form == "hadamard":
+            return u * h
+        u, h = torch.broadcast_tensors(u, h)
+        if form == "concat_mlp":
+            v = f["mlp"](torch.cat([u, h], dim=-1))
+        elif form == "film":
+            v = (1 + f["scale"](h)) * u + f["shift"](h)
+        elif form == "adaln_zero":
+            inner = (1 + f["scale"](h)) * f["norm"](u) + f["shift"](h)
+            v = u + f["gate"](h) * f["ffn"](inner)
+        elif form == "bilinear":
+            v = f["out"](f["gene"](u) * f["state"](h))
+        else:
+            v = u + f["adapter"](torch.cat([u, h], dim=-1))
+        return v * u.ne(0).any(dim=-1, keepdim=True).to(v.dtype)
+
     def _read(self, h: Tensor, x: Mapping[str, Tensor] | None) -> Tensor:
         """The basal state ``h`` (..., width) with the gene-level context inputs ``x``
         (each (..., its width)) of the genes that read it."""
@@ -485,7 +560,7 @@ class GeneLineModel(nn.Module):
             else:
                 part = self.weights(u, line.cells, line.mask) @ line.cells
             h = h + (part if line.scale is None else part * line.scale.unsqueeze(1))
-        return u.unsqueeze(0) * self._read(h, x)
+        return self.fuse(u.unsqueeze(0), self._read(h, x))
 
     def dependency(
         self, u: Tensor, line: Line, x: Mapping[str, Tensor] | None = None
@@ -528,7 +603,11 @@ class GeneLineModel(nn.Module):
             # to 0 / 0 when the two genes' weights sit on different cells)
             both = self.weights(u_a + u_b, cells[None], mask[None])[0]
             cell = u_a * u_b * (both @ cells.square())
-        return u_a * self._read(h_a, x_a), u_b * self._read(h_b, x_b), cell
+        return (
+            self.fuse(u_a, self._read(h_a, x_a)),
+            self.fuse(u_b, self._read(h_b, x_b)),
+            cell,
+        )
 
     def features(
         self,

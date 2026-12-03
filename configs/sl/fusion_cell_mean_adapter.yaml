@@ -1,0 +1,67 @@
+# The fusion study (SL protocol §28; architecture review, Gate 2, Track B): configs/sl/head_linear.yaml (the default,
+# 80 training lines) on one of two backbones, with one fusion of a gene vector `u` and the basal state `h` it reads.
+# Backbone: the mean cell embedding alone: one subgroup through the wider cell map, no basal mean token on any line
+# (`mean_token_dropout: 1.0`, no cell dropout), and the bulk-only lines read the pseudo-cell cache
+# (`bulk_cell_embeddings`; `hpc/run.sh sl-gene-in-line configs/sl/gene_in_line.yaml --steps bulk_tx1`).
+# Fusion (`model.fusion`): `u + W_up(GELU(W_down([u ; h])))`.
+# `hpc/run.sh sl-embedding configs/sl/fusion_cell_mean_adapter.yaml --run-id fusion_cell_mean_adapter_seed0_fusion` (one GPU), or the whole study:
+# `hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag fusion configs/sl/head_linear.yaml configs/sl/fusion_*.yaml`.
+kind: sl_embedding
+seed: 0
+output_root: outputs/sl
+task: embedding
+# the SL backbone's basal input: bridged pseudo-bulk on the SL split's training side
+linear_model: configs/linear_model/default_linear_model.yaml
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+# the basal mean token's genes: null, the bulk genes that every held-out line measures; a share (0.5), the bulk genes that
+# at least that share of the labelled single-cell training lines measure (an unmeasured value takes the training mean)
+space_measured_share: null
+# true: the split file's bulk-only lines with a labelled row join stage two's training lines (bulk RNA, no cells)
+bulk_training_lines: true
+# frozen gene sources (hpc/run.sh gene-sources): function text, protein, network
+gene_sources:
+  gene_text: data/geneeffect_joint/v2/ladder/gene_sources/gene_text.npz
+  esmc_600m: data/geneeffect_joint/v2/ladder/gene_sources/esmc_600m.npz
+  string_space: data/geneeffect_joint/v2/ladder/gene_sources/string_space.npz
+# the cache of each cell's frozen embedding: Tx1-3B (hpc/run.sh ladder-inputs --steps tx1)
+cell_embeddings: data/tx1_basal_embeddings/v2_all/real
+# bulk_cell_embeddings: the cache of the bulk-only lines' pseudo-cells, or null (such a line reads no cell); model.fusion:
+# how a gene vector and the basal state it reads are fused (SL protocol §28)
+bulk_cell_embeddings: data/tx1_basal_embeddings/v2_bulk/real
+top_k: 20
+# head: the pair head's form (src/model/sl_embedding.py, HEADS); gene_context_inputs: values of each gene in the line, which
+# enter the basal state the gene reads; context_inputs: vectors of the line with their merge layer (none here)
+model:
+  hidden: 256
+  head_hidden: 64
+  head: linear
+  fusion: adapter
+  gene_context_inputs: {}
+  context_inputs: {}
+# basal cells of a line at one training step, the rate at which a line reads its basal mean token alone, and the
+# rate at which a line with cells reads its cells alone (mean_token_dropout; SL protocol §25); subgroups: null, or the
+# soft subgroups that replace the cells of a line and their readout (count, hidden, heads; SL protocol §27)
+cells: {per_step: 256, dropout: 0.0, mean_token_dropout: 1.0, subgroups: {count: 1, hidden: 256, heads: 4}}
+stage_one:
+  max_epochs: 30
+  patience: 3
+  learning_rate: 1.0e-3
+  weight_decay: 0.01
+  lines_per_step: 32
+  genes_per_step: 512
+stage_two:
+  max_epochs: 30
+  patience: 5
+  steps_per_epoch: 200
+  lines_per_step: 4
+  rows_per_line: 1024
+  learning_rate: 1.0e-3
+  backbone_learning_rate: 1.0e-4
+  weight_decay: 0.01
+  # the GeneEffect loss's weight when the whole model trains; one phase for each
+  geneeffect_weights: [1.0]
+# other_lines: the number of other benchmark lines whose input each line's score is read on (a control)
+eval: {rows_per_chunk: 1024, genes_per_chunk: 2048, other_lines: 4}
+# no line term: the pair head alone gives the score
+line_term: null

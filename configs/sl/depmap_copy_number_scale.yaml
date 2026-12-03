@@ -22,6 +22,9 @@ gene_sources:
   string_space: data/geneeffect_joint/v2/ladder/gene_sources/string_space.npz
 # the cache of each cell's frozen embedding: Tx1-3B (hpc/run.sh ladder-inputs --steps tx1)
 cell_embeddings: data/tx1_basal_embeddings/v2_all/real
+# bulk_cell_embeddings: the cache of the bulk-only lines' pseudo-cells, or null (such a line reads no cell); model.fusion:
+# how a gene vector and the basal state it reads are fused (SL protocol §28)
+bulk_cell_embeddings: null
 top_k: 20
 # head: the pair head's form (src/model/sl_embedding.py, HEADS); gene_context_inputs: values of each gene in the line, which
 # enter the basal state the gene reads; context_inputs: vectors of the line with their merge layer (none here)
@@ -29,6 +32,7 @@ model:
   hidden: 256
   head_hidden: 64
   head: linear
+  fusion: hadamard
   gene_context_inputs: {depmap_copy_number: {cache: data/sl_gene_in_line/v2/depmap_copy_number, merge: scale}}
   context_inputs: {}
 # basal cells of a line at one training step, the rate at which a line reads its basal mean token alone, and the
