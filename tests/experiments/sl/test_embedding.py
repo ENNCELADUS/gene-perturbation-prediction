@@ -742,6 +742,31 @@ def test_the_subgroup_readout_learns_geneeffect_and_ranks_held_out_pairs():
     assert metrics["val"]["recall_top10"] > 0.3 and metrics["test"]["auroc"] > 0.7
 
 
+def test_pseudo_cells_move_to_the_space_of_the_real_cells(tmp_path: Path):
+    """SL protocol §28: the offset between the two cell inputs is fitted on the fit
+    lines that have both, and a bulk-only line's pseudo-cells are moved by it."""
+    rng = np.random.default_rng(0)
+    offset = np.full(8, 5.0)
+    state = {m: rng.normal(size=8) for m in ("C1", "C2", "V1", "B1")}
+    real, pseudo = tmp_path / "real", tmp_path / "pseudo"
+    for cache, lines, shift in ((real, ("C1", "C2", "V1"), 0.0),
+                                (pseudo, ("C1", "V1", "B1"), offset)):  # fmt: skip
+        for m in lines:
+            (cache / m).mkdir(parents=True)
+            cells = state[m] + shift + 0.01 * rng.normal(size=(40, 8))
+            np.save(cache / m / "embeddings.npy", cells.astype(np.float32))
+    cell_lines, fit = ["C1", "C2", "V1"], {"C1", "C2", "B1"}
+    cells, counts = embedding.read_cells(real, cell_lines, fit)
+    # C1 alone is a fit line with both inputs: V1 is held out, C2 has no pseudo-cell
+    centre, lines = embedding.bulk_cell_centre(pseudo, cell_lines, cells, counts, fit)
+    assert lines == 1
+    more, _ = embedding.read_cells(pseudo, ["B1"], fit, centre)
+    real_centre = (state["C1"] + state["C2"]) / 2
+    assert np.allclose(more.mean(axis=0), state["B1"] - real_centre, atol=0.05)
+    with pytest.raises(FileNotFoundError, match="both|offset"):
+        embedding.bulk_cell_centre(pseudo, cell_lines, cells, counts, {"C2"})
+
+
 def test_gene_sources_align_to_the_genes_and_cells_need_their_cache(tmp_path: Path):
     path = tmp_path / "source.npz"
     np.savez(

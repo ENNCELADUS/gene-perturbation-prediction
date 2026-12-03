@@ -25,6 +25,8 @@ tx1: {batch_size: 32, max_length: 2048, max_cells: 256, cells_per_pass: 64}
 # probabilities of the line's bulk profile; 12,500 is near the median of a line's median cell depth. single_cell_cache:
 # the cache of the real cells, for the check of each input (report.json). An input: its cache, its DepMap matrix and
 # log2p1 (true: the stored value is log2(TPM + 1); false: counts).
+# TPM is the input in use: a draw from DepMap's raw read counts gives embeddings with a larger offset from the
+# single-cell ones (H20 `outputs/probes/tpm_vs_rawcount_tx1.json`, 2026-12-03), so that input is not in this config.
 # `CUDA_VISIBLE_DEVICES=I hpc/run.sh sl-gene-in-line configs/sl/gene_in_line.yaml --steps bulk_tx1 --shard I/4`, I = 0..3
 bulk_tx1:
   cells: 32
@@ -35,10 +37,6 @@ bulk_tx1:
       cache: data/tx1_basal_embeddings/v2_bulk/real
       expression: data/sl_dependency_v0/raw/depmap/OmicsExpressionTPMLogp1HumanProteinCodingGenes.csv
       log2p1: true
-    read_counts:
-      cache: data/tx1_basal_embeddings/v2_bulk_counts/real
-      expression: data/sl_dependency_v0/raw/depmap_26q1/OmicsExpressionRawReadCountHumanAllGenes.csv
-      log2p1: false
 # the PIE root of hpc/run.sh sl-pie-pass; a seeded sample of training-line vectors fits the components
 pie: {root: data/sl_pie/v1, components: 64, sample: 200000}
 # the cell files of each line: cells/genes.json and cells/<ModelID>.npz (pseudo-bulk, detected share, SD)

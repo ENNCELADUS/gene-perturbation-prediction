@@ -44,8 +44,9 @@ of a line are replaced at load by its soft subgroups (``subgroup_tokens``: at mo
 model reads them with the subgroup readout (``src/model/sl_embedding.py``; SL protocol
 §27). ``bulk_cell_embeddings`` names a second cache, of the bulk-only lines (Tx1-3B on
 pseudo-cells drawn from the line's bulk RNA; ``hpc/run.sh sl-gene-in-line --steps
-bulk_tx1``): with it every bulk-only line of the model reads cells too, each cache
-centred on its own mean over the fit lines (SL protocol §28). ``model.fusion`` is the
+bulk_tx1``): with it every bulk-only line of the model reads cells too, moved by the
+constant offset between the two inputs on the fit lines that have both
+(``bulk_cell_centre``; SL protocol §28). ``model.fusion`` is the
 form of the fusion of a gene vector with the basal state
 (``src.model.sl_embedding.FUSIONS``).
 
@@ -1182,12 +1183,15 @@ def read_sources(
 
 
 def read_cells(
-    cache: Path | None, lines: Sequence[str], fit: set[str]
+    cache: Path | None,
+    lines: Sequence[str],
+    fit: set[str],
+    centre: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """The cell embeddings of ``lines`` (``<cache>/<ModelID>/embeddings.npy``) stacked
     (float16) and each line's count, centred on the mean over the fit lines of each
-    line's mean cell. Without a ``cache`` (the basal-mean-token variant), no line has a
-    cell."""
+    line's mean cell, or on ``centre`` when it is given. Without a ``cache`` (the
+    basal-mean-token variant), no line has a cell."""
     if cache is None:
         return np.zeros((0, 1), np.float16), np.zeros(len(lines), dtype=np.int64)
     missing = [m for m in lines if not (Path(cache) / m / "embeddings.npy").is_file()]
@@ -1197,11 +1201,12 @@ def read_cells(
             f"{missing[:10]}"
         )
     parts = [np.load(Path(cache) / m / "embeddings.npy", mmap_mode="r") for m in lines]
-    centre = np.mean(
-        [np.asarray(part, dtype=np.float32).mean(axis=0)
-         for m, part in zip(lines, parts) if m in fit],
-        axis=0,
-    )  # fmt: skip
+    if centre is None:
+        centre = np.mean(
+            [np.asarray(part, dtype=np.float32).mean(axis=0)
+             for m, part in zip(lines, parts) if m in fit],
+            axis=0,
+        )  # fmt: skip
     cells = np.concatenate(
         [(np.asarray(part, dtype=np.float32) - centre).astype(np.float16)
          for part in parts]
@@ -1271,6 +1276,39 @@ def subgroup_tokens(
         np.concatenate(weights).astype(np.float32),
         np.array(sizes),
         np.array(sharp),
+    )
+
+
+def bulk_cell_centre(
+    bulk_cache: Path,
+    cell_lines: Sequence[str],
+    cells: np.ndarray,
+    counts: np.ndarray,
+    fit: set[str],
+) -> tuple[np.ndarray, int]:
+    """The centre that puts the pseudo-cells of a bulk-only line (``bulk_cache``) in
+    the space of the centred real ``cells`` (``read_cells`` of ``cell_lines``), and
+    the number of lines it is fitted on: the fit lines with both inputs. It is their
+    mean pseudo-cell minus their mean centred real cell (each line equal), so a
+    pseudo-cell minus this centre is ``e_bulk - mean(e_bulk) + mean(e_cell)`` in the
+    centred space: the constant offset between the two inputs is removed (SL protocol
+    §28)."""
+    starts = np.concatenate([[0], np.cumsum(counts)])
+    pseudo, real = [], []
+    for i, m in enumerate(cell_lines):
+        path = Path(bulk_cache) / m / "embeddings.npy"
+        if m in fit and path.is_file():
+            pseudo.append(np.load(path, mmap_mode="r").mean(axis=0))
+            real.append(
+                cells[starts[i] : starts[i + 1]].astype(np.float32).mean(axis=0)
+            )
+    if not pseudo:
+        raise FileNotFoundError(
+            f"no fit line with cells has pseudo-cells in {bulk_cache}: the offset "
+            "between the two inputs cannot be fitted"
+        )
+    return (np.mean(pseudo, axis=0) - np.mean(real, axis=0)).astype(np.float32), len(
+        pseudo
     )
 
 
@@ -1564,13 +1602,16 @@ def load_data(
         None if cache is None else Path(cache), cell_lines, set(fit)
     )
     bulk_cache = config["bulk_cell_embeddings"]
-    token_lines = cell_lines
+    token_lines, both_inputs = cell_lines, 0
     if bulk_cache is not None:
-        # the bulk-only lines' pseudo-cells, centred on their own mean over the fit
-        # lines: a constant offset between the two inputs is removed
+        # the bulk-only lines' pseudo-cells, moved by the offset between the two
+        # inputs on the fit lines that have both
         token_lines = [*cell_lines, *bulk_lines, *bulk_sl]
+        centre, both_inputs = bulk_cell_centre(
+            Path(bulk_cache), cell_lines, cells, counts, set(fit)
+        )
         more, more_counts = read_cells(
-            Path(bulk_cache), token_lines[len(cell_lines) :], set(fit)
+            Path(bulk_cache), token_lines[len(cell_lines) :], set(fit), centre
         )
         cells, counts = (
             np.concatenate([cells, more]),
@@ -1665,6 +1706,7 @@ def load_data(
         **left_out,
         "cells": total,
         "lines_with_bulk_cells": len(token_lines) - len(cell_lines),
+        "fit_lines_with_both_cell_inputs": both_inputs,
         # telemetry of the soft subgroups: the lines of each side at each number of
         # subgroups, and the mean over lines of a cell's largest responsibility
         "subgroups": None
