@@ -22,7 +22,14 @@ Unavoidable deviations (R/ranger/Boruta vs the port; sklearn trees, numpy RNG):
   predictions come from a vectorised walk over sklearn's tree arrays. Only features a tree splits on can change it.
 - Corrected impurity: the permuted copies follow ranger (one row permutation for the forest, as ranger's `permuteSampleIDs` in the
   forest set-up, since 2026-12-02; `mtry` drawn from the 2p columns, SSE decrease of the real feature minus its copy's,
-  divided by the trees); the decrease comes from sklearn's node impurities.
+  divided by the trees); the decrease comes from sklearn's node impurities. Before that date the port drew a new
+  permutation for each tree, which made the null of the Janitza p-value narrower. A pilot on the first 200 dependency
+  genes (H20, 2026-12-02, runs `pilot200_fidelity_seed43` and `pilot200_fidelity_seed44`): the stored run selected
+  7,145 pairs for these genes, the fixed code 1,668 at seed 43 and 1,735 at seed 44. Share of the pairs in both runs
+  (Jaccard): 0.076 for the stored run against the fixed code, 0.129 for the two seeds of the fixed code; rank
+  correlation of the importance on the common pairs 0.92 and 0.86. The fix changes the selection more than a seed
+  does, so the full run was repeated (`seed0_fidelity`). The selection of one seed is not stable: 23% of the pairs
+  of seed 43 are selected at seed 44.
 - A gene with fewer than ten lines after `na.omit` gets no forest and no selected feature (`MIN_LINES`); R has no such
   limit. On the benchmark fit (2026-12-02) this is 96 of the 18,531 GeneEffect genes among the 1,119 training-side
   lines with GeneEffect (the fewest lines of a gene: 3).

@@ -10,6 +10,9 @@ description: Use before running a training, a harness or a cache step on the H20
 
 Containers on one host share `/2023533015` (one checkout, `data/`, `outputs/`) but each sees only its own GPUs, and all
 share 224 CPU cores: set `OMP_NUM_THREADS`/`MKL_NUM_THREADS` on torch processes you launch (`hpc/run.sh` does not).
+Each container has a limit of 64 cores (`/sys/fs/cgroup/cpu.max`; `nproc` shows 224). Above it every process of the
+container slows down (measured 2026-12-02: 120 PARIS processes made a GPU job's data loading about 100 times slower), so
+keep the CPU processes of one container below 64 and put the rest on the other port.
 
 | Available port | GPUs |
 |---|---|
