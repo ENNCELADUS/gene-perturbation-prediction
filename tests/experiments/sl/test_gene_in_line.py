@@ -612,3 +612,12 @@ def test_the_check_of_the_two_inputs_finds_the_own_line():
     assert abs(near["other_line_correlation"]) < 0.2
     far = gene_in_line.bulk_tx1_check(rng.normal(size=(20, 64)), single_cell)
     assert abs(far["own_line_correlation"]) < 0.2 and far["own_line_is_nearest"] < 0.5
+
+
+def test_a_depmap_gene_column_maps_to_a_source_row_by_symbol_or_ensembl_id():
+    symbols = pd.Series(["Tspan6", "DPM1", "LINC1", "TSPAN6"])
+    ensembl = pd.Series(["ENSG01", "ENSG02", "ENSG03", "ENSG04"])
+    columns = ["TSPAN6 (7105)", "ENSG03", "ENSG02_PAR_Y", "NOGENE (1)", "DPM1 (8813)"]
+    at = gene_in_line.source_rows(columns, symbols, ensembl)
+    # the first row of a symbol; an Ensembl column by its ID; a PAR copy has no row
+    assert at[[0, 1, 4]].tolist() == [0.0, 2.0, 1.0] and np.isnan(at[[2, 3]]).all()
