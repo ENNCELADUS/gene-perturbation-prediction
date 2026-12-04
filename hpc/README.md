@@ -560,6 +560,10 @@ for s in 0 1 2; do (setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1 --seed
   configs/sl/knowledge_pair_attention.yaml configs/sl/knowledge_attention.yaml \
   > outputs/launches/sl_embedding_review_block.log 2>&1 < /dev/null &)           # port 30838
 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_review.yaml --run-id late_fusion_review_seeds012
+# the limit in stage one alone, against the default trained again at the same code (seeds 0 to 2)
+(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1 --seed 0 --tag review2 configs/sl/head_linear.yaml \
+  configs/sl/review_clip_stage_one.yaml > outputs/launches/sl_embedding_review2_seed0.log 2>&1 < /dev/null &)
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_review_stage_one.yaml --run-id late_fusion_review_stage_one_seeds012
 ```
 
 The runs of 2026-11-26 chose the phase of stage two by the rule of that date (line specificity within one

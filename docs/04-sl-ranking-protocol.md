@@ -44,7 +44,8 @@ validation / 16 test) plus 36 bulk-RNA training lines (80 training lines with a 
 - **Line-specificity diagnostics** (harness tables, not selection metrics):
   - *Basal-input controls* (no refit): `mean_input` (fit lines' mean expression, no cells — one score per pair across
     all lines), `other_line` (mean over `eval.other_lines: 4` seeded other lines' inputs), `no_cells` (own line without
-    basal cell tokens), and `pooled_cells` (soft subgroups collapsed to their weighted mean).
+    basal cell tokens; a line that reads its cells alone keeps a zero basal mean token, §12), and `pooled_cells` (soft
+    subgroups collapsed to their weighted mean before the cell token map: a control of the pooled input).
   - *Cross-line ordering* (`cross_line_ordering`): over pairs $(c^+, c^-)$ of held-out lines in the same study where one
     called the pair SL and the other did not, the share with $s(c^+) > s(c^-)$ (0.5 for any line-invariant score).
 
@@ -370,37 +371,34 @@ own knowledge, with the basal state $h_g(c)$ unchanged? And why does the stage-o
   | --- | --- | --- |
   | `adapter` | $A([u_g ; e]) - A([u_g ; 0])$, $A$ the conditional adapter of §9 (bottleneck 16) | 928 lines, then 80 |
   | `bilinear` | $W_o((P_u u_g) \odot (P_e e))$, rank 64 | 928 lines, then 80 |
-  | `attention` | $O(\cdot)$ of the change of the context token in one pre-norm block (4 heads, PIE's block form) in which it reads $[e ; p_{g,\text{text}} ; p_{g,\text{protein}} ; p_{g,\text{network}}]$, a type embedding for each | 928 lines, then 80 |
-  | `pair_attention` | $s = w \cdot [V_A + V_B ; V_A \odot V_B ; \text{flag}] + w_k \cdot{}$ (the change of the context token in the same block on the tokens of A and of B; no role embedding, so (A, B) equals (B, A)); $T$ is linear | 80 lines (a part of the pair head) |
+  | `attention` | $O(\cdot)$ of the change of the context token that the gene's tokens cause (its change minus its change when it reads itself alone) in one pre-norm block (4 heads, PIE's block form) in which it reads $[e ; p_{g,\text{text}} ; p_{g,\text{protein}} ; p_{g,\text{network}}]$, a type embedding for each | 928 lines, then 80 |
+  | `pair_attention` | $s = w \cdot [V_A + V_B ; V_A \odot V_B ; \text{flag}] + w_k \cdot{}$ (the change of the context token that the tokens of A and of B cause in the same block; no role embedding, so (A, B) equals (B, A)); $T$ is linear | 80 lines (a part of the pair head) |
 
 - **Schedule.** *After the backbone* (`joint: false`, every per-gene form): stage one has two parts. Part one is the
   default's stage one (the form is frozen at zero). In part two the backbone is frozen and $T$ and the form train on
   the same GeneEffect loss with the same early stop and the weight decay `weight_decay`; its epoch 0 is the best epoch
-  of part one. Stage two is the default's (since §12 the knowledge context keeps its `weight_decay` there; the runs
-  below had the stage's). Thus the text cannot take the place of the basal read in stage one, and the
+  of part one. Stage two is the default's, but the knowledge context keeps its `weight_decay` when the whole model
+  trains. Thus the text cannot take the place of the basal read in stage one, and the
   fall of the loss in part two is the part of the text that the basal read does not hold. *Joint* (`joint: true`): the
   form trains from the first step of stage one, as every context-input run of §5 did.
-- **Code after the runs** (§12): the block now gives only the change of the context token that the knowledge tokens
-  cause (its change minus its change when it reads itself alone). The runs below (code `961e48f`) had the whole
-  change, which also holds a function of the text alone: the same added vector for every gene (`attention`), one
-  constant in a line (`pair_attention`).
 - **Controls** (each run, no refit): `scores/embedding_no_context.parquet`, the score with the context token removed
   ($\Delta = 0$, no pair term); the stage-one table with and without the token (`stage_one_no_context`); the loss of
   part two by epoch (`knowledge_history`, Table 6 of `results.md`). One trained control: the pair-level form with a
   constant token in place of the text (`table: null`).
-- **Runs** (seed 0, `--tag knowledge`, run ids `<config>_seed0_knowledge`; harness
-  `configs/sl/benchmark_knowledge.yaml`, reference `head_linear_seed0_fusion`): `knowledge_adapter`,
-  `knowledge_bilinear`, `knowledge_attention`, `knowledge_attention_joint` (the contrast for the schedule),
-  `knowledge_attention_full_text` (the 4,096 scaled values, weight decay 0.1), `knowledge_pair_attention`,
-  `knowledge_pair_attention_no_text`. Then seeds 1 and 2 of `knowledge_attention` and `knowledge_adapter`, and the
-  three seeds against the default's (`configs/sl/late_fusion_knowledge.yaml`, run `late_fusion_knowledge_seeds012`).
-  Code `961e48f` (runs, harness) and `9feb5ba`; H20 ports 30757 and 30838, 2026-12-04.
+- **Runs** (seed 0; harness `configs/sl/benchmark_knowledge.yaml`, reference `head_linear_seed0_fusion`):
+  `knowledge_adapter` and `knowledge_bilinear` (run ids `<config>_seed0_knowledge`, code `961e48f`); the five arms that
+  read the block, `knowledge_attention`, `knowledge_attention_joint` (the contrast for the schedule),
+  `knowledge_attention_full_text` (the 4,096 scaled values, weight decay 0.1), `knowledge_pair_attention` and
+  `knowledge_pair_attention_no_text` (run ids `<config>_seed0_review`, code `e52450e` and `f0f684f`, the block and the
+  weight decay of §12). Then seeds 1 and 2 of `knowledge_attention` and `knowledge_adapter`, and the three seeds
+  against the default's (`configs/sl/late_fusion_knowledge.yaml`, run `late_fusion_knowledge_seeds012_review`). H20
+  ports 30757 and 30838, 2026-12-04.
 - **How the result is read.** No arm above the default and each score equal to its control without the token: the
   text holds no SL information that the basal expression lacks. After the backbone above joint: the text displaced
   the basal read in the earlier runs. The pair-level form above its trained control and no per-gene form above the
   default: the text acts on the pair. An arm above the default on validation runs at seeds 1 and 2, and with the
   lineage one-hot in place of the text, before the base changes (§3).
-- **Result, seed 0** (harness run `benchmark_knowledge_seed0`, [record](../results/sl_knowledge_seed0/summary.html);
+- **Result, seed 0** (harness run `benchmark_knowledge_seed0_review`, [record](../results/sl_knowledge_seed0/summary.html);
   mean of the four metrics; differences with a 95% line bootstrap interval; "no token" is the score of the same
   weights with the context token removed, no training):
 
@@ -409,35 +407,36 @@ own knowledge, with the basal state $h_g(c)$ unchanged? And why does the stage-o
   | Default | 0.533 | **0.543** | **0.517** | | | |
   | Text, conditional adapter | 0.538 | 0.538 | 0.504 | +0.006 [−0.006, +0.017] | −0.004 [−0.019, +0.011] | +0.014 [+0.001, +0.026] |
   | Text, low-rank bilinear | 0.535 | 0.529 | 0.494 | +0.003 [−0.006, +0.013] | −0.014 [−0.030, +0.004] | +0.014 [+0.003, +0.026] |
-  | Text, attention over the gene's knowledge tokens | **0.540** | 0.528 | 0.496 | +0.008 [−0.001, +0.019] | −0.014 [−0.026, −0.002] | +0.037 [+0.014, +0.055] |
-  | The same, trained jointly | 0.534 | 0.520 | 0.500 | +0.001 [−0.017, +0.019] | −0.023 [−0.046, −0.000] | +0.076 [+0.040, +0.106] |
-  | The same, text as 4,096 values | 0.536 | 0.518 | 0.488 | +0.004 [−0.008, +0.014] | −0.024 [−0.042, −0.006] | +0.027 [+0.013, +0.041] |
-  | Text, attention over the tokens of the pair | 0.447 | 0.399 | 0.367 | −0.085 [−0.116, −0.057] | −0.144 [−0.218, −0.073] | +0.057 [−0.016, +0.123] |
-  | Constant token, attention over the tokens of the pair | 0.527 | 0.527 | 0.477 | −0.005 [−0.024, +0.014] | −0.015 [−0.032, +0.004] | +0.173 [+0.089, +0.263] |
+  | Text, attention over the gene's knowledge tokens | 0.524 | 0.529 | 0.489 | −0.009 [−0.023, +0.007] | −0.013 [−0.027, −0.002] | +0.044 [+0.024, +0.064] |
+  | The same, trained jointly | 0.527 | 0.539 | 0.503 | −0.006 [−0.025, +0.013] | −0.004 [−0.021, +0.015] | +0.173 [+0.113, +0.231] |
+  | The same, text as 4,096 values | **0.539** | 0.540 | 0.502 | +0.006 [−0.005, +0.019] | −0.002 [−0.016, +0.015] | +0.036 [+0.019, +0.054] |
+  | Text, attention over the tokens of the pair | 0.494 | 0.465 | 0.470 | −0.039 [−0.064, −0.015] | −0.078 [−0.124, −0.033] | +0.172 [+0.080, +0.262] |
+  | Constant token, attention over the tokens of the pair | 0.519 | 0.524 | 0.492 | −0.014 [−0.036, +0.007] | −0.019 [−0.036, −0.002] | +0.133 [+0.054, +0.212] |
 
-  Between arms (val / test): attention after the backbone minus joint +0.006 [−0.010, +0.023] / +0.009 [−0.011, +0.029];
-  4,096 values minus 64 components −0.004 [−0.015, +0.008] / −0.010 [−0.021, +0.001]; pair-level attention with the
-  text minus its control with a constant token −0.080 [−0.113, −0.049] / −0.129 [−0.206, −0.059]. The same weights
-  without the token minus the default, test: −0.019 (adapter) to −0.099 (joint attention).
+  Between arms (val / test): attention after the backbone minus joint −0.003 [−0.020, +0.014] / −0.010 [−0.024, +0.006];
+  4,096 values minus 64 components +0.015 [+0.002, +0.027] / +0.011 [−0.006, +0.030]; pair-level attention with the
+  text minus its control with a constant token −0.025 [−0.048, −0.003] / −0.059 [−0.110, −0.012]. The same weights
+  without the token minus the default, test: −0.019 (adapter) to −0.177 (joint attention).
 - **Result, three seeds** (arm minus the default, paired by line; val / test / test-5): conditional adapter
-  +0.004 [−0.002, +0.012] / +0.001 [−0.005, +0.007] / −0.007 [−0.019, +0.002]; attention +0.004 [−0.005, +0.014] /
-  −0.004 [−0.011, +0.003] / −0.015 [−0.027, −0.004]. With the mean of two seeds' scores on each side: adapter
-  +0.009 [+0.003, +0.016] / +0.002 [−0.005, +0.009] / −0.001 [−0.013, +0.012]; attention +0.005 [−0.003, +0.015] /
-  −0.005 [−0.012, +0.003] / −0.011 [−0.021, +0.000]. One-run means of the four: default 0.533 / 0.532 / 0.511,
-  adapter 0.537 / 0.533 / 0.503, attention 0.537 / 0.528 / 0.496.
+  +0.004 [−0.002, +0.012] / +0.001 [−0.005, +0.007] / −0.007 [−0.019, +0.002]; attention −0.003 [−0.011, +0.005] /
+  −0.001 [−0.005, +0.004] / −0.004 [−0.013, +0.004]. With the mean of two seeds' scores on each side: adapter
+  +0.009 [+0.003, +0.016] / +0.002 [−0.005, +0.009] / −0.001 [−0.013, +0.012]; attention +0.002 [−0.005, +0.008] /
+  −0.002 [−0.008, +0.003] / −0.003 [−0.008, +0.004]. One-run means of the four: default 0.533 / 0.532 / 0.511,
+  adapter 0.537 / 0.533 / 0.503, attention 0.530 / 0.531 / 0.507.
 - **Stage one behind the SL models** (GeneEffect loss on the SL training lines, lower is better): part one ends at
-  0.2073 for every arm trained after the backbone (the default's stage one); in part two the text lowers it to 0.1970
-  (4,096 values) to 0.1994 (adapter); the joint arm reaches 0.1926.
-- **Reading.** (1) No text arm is above the default: on the 16 test lines every difference is zero or below, at one
-  seed and at three. The adapter's validation gain at the mean of two seeds does not reach test. (2) The trained
-  model uses the text: each arm is above its own weights without the token, and those weights are below the default.
-  In stage two the model moves a part of its ranking to the text and the sum is the default's score. (3) The text
-  holds GeneEffect information that the trained backbone lacks (part two), and it does not reach SL. (4) The schedule
-  is not the cause: training after the backbone is equal to joint training. (5) The text in the pair head lowers the held-out ranking far below the default, and
-  the same term with a constant token is equal to the default on validation and the 16 test lines. The cause is not
-  shown: the training loss falls faster than the control's, but that loss also held one constant for each line, and
-  the training recall (0.862) is not above the control's (0.921) or the default's (0.873); §12 has the test. (6) 4,096 values are
-  not above 64 components, and no form is above the conditional adapter.
+  0.2073 for every arm trained after the backbone (the default's stage one); in part two the text lowers it to 0.1967
+  (4,096 values) to 0.1994 (adapter); the joint arm reaches 0.1874.
+- **Reading.** (1) No text arm is above the default: on the 16 test lines every difference is zero or below at seed
+  0, and over three seeds the adapter and the attention arm are equal to the default. The adapter's validation gain
+  at the mean of two seeds does not reach test. (2) The trained model uses the text: each arm is above its own
+  weights without the token, and those weights are below the default. In stage two the model moves a part of its
+  ranking to the text and the sum is the default's score. (3) The text holds GeneEffect information that the trained
+  backbone lacks (part two), and it does not reach SL. (4) The schedule is not the cause: training after the backbone
+  is equal to joint training. (5) The text in the pair head lowers the held-out ranking: the term is below the
+  default and below its trained control with a constant token on validation and on the 16 test lines; the control
+  is near the default (below it on test by 0.019). The cause is not shown: the training recall with the text (0.791)
+  is below the control's (0.928). (6) The 4,096 values are above the 64 components on validation (+0.015) and not
+  on test (one seed, inside the seed effect), and no form is above the conditional adapter.
 - **Not run:** the lineage one-hot in place of the text (it has a use only for an arm with a gain). **Open:** the
   base of the next gate is the user's decision; by these results it is the default.
 
@@ -451,10 +450,10 @@ two stages, the (A, B) symmetry, the anchor rows and the `no_cells` and `no_cont
 | Finding | Verdict | What the runs show | Change |
 | --- | --- | --- | --- |
 | 1. The pair-level text term (§11) falls because its parameters train on the 80 lines alone and its block passes the text through the feed-forward | True in part | The schedule is §11's design. The block's change did hold a function of the text alone, but one constant in a line cannot change a ranking in the line. The trained control has the same block, schedule and learning rate, and its pair head depends on the term as much (validation mean of the four without the term: 0.403; with the text: 0.361), and it is equal to the default. The training recall with the text (0.862) is not above the control's (0.921). Thus the schedule is not the cause; the runs below test the function of the text alone and the number of components | `ContextRead` gives only what the tokens cause (it raises the term, below); one arm with 8 components of the text |
-| 2. Four fusions of §9 start wrong | The facts are true; it is the design of §9 | `film`, `adaln_zero` and `adapter` start at $V = u$: the stage-one loss at epoch 0 is 3.85 to 4.05 against 1.02, and the frozen phase has a validation normalized AUPRC of 0.108 to 0.131 against 0.147 (basal mean token alone). After stage two: 0.295 to 0.301 against 0.312; on Tx1 alone the adapter (0.299) is above the product (0.266). `concat_mlp` loses one step, not the gradient | The model's docstring said $z = 0$ for every fusion: corrected. No code change |
+| 2. Four fusions of §9 start wrong | The facts are true; it is the design of §9 | `film`, `adaln_zero` and `adapter` start at $V = u$: the stage-one loss at epoch 0 is 3.85 to 4.05 against 1.02, and the frozen phase has a validation normalized AUPRC of 0.108 to 0.131 against 0.147 (basal mean token alone). After stage two: 0.295 to 0.301 against 0.312; on Tx1 alone the adapter (0.299) is above the product (0.266). `concat_mlp` and `adapter` give the basal map no gradient at the first step (the adapter's gene path has one); each learns from the second step | The model's docstring said $z = 0$ for every fusion: corrected. No code change |
 | 3. Stage one has loss spikes and stops at epoch 1, for the lack of an RMSNorm on the basal mean token's input and of a gradient limit | The spikes are true; the cause is not shown | Default, seeds 0, 1, 2: training loss in epoch 2 of 2.01, 1.97, 1.43; best epoch 1, 1, 5. A run that reads no basal mean token has a spike also (Tx1 alone, seed 1: 0.58 in epoch 4, best epoch 1). The seed with the longest stage one has the lowest validation normalized AUPRC (0.278; 0.298 and 0.305), so a longer stage one is not shown to raise SL | `stage_one.clip_norm`, `stage_two.clip_norm`, `model.input_norm`; off in every finished config; two arms |
 | 4a. Stage two drops the weight decay of the knowledge context | True; §11 gave it to part two of stage one only | It changes one arm (the 4,096 values: 0.1 against the stage's 0.01) | The knowledge context keeps its weight decay when the whole model trains |
-| 4b. One subgroup gives the linear head 64 columns that are always 0 | True, without effect | A weight on a zero input changes no output | None: a narrower head would refuse the finished checkpoints |
+| 4b. One subgroup gives the linear head 64 columns that are always 0 | True; no effect on an output at fixed weights | A weight on a zero input changes no output. The fan-in of the head is 129 in place of 65, so the active weights start smaller; the two arms of §8 share it, a comparison with the default's head holds it | None: a narrower head would refuse the finished checkpoints |
 | 5a. The `mean_input` control keeps the constant token of the control without a text | Not a defect | The token is the same in every line: it is not an input of the line, and the control replaces the inputs of the line | None |
 | 5b. The scoring functions do not set the evaluation mode | True, without effect today (the model has no dropout layer) | | `scoring`: no gradient and evaluation mode in each scoring function |
 
@@ -480,29 +479,67 @@ two stages, the (A, B) symmetry, the anchor rows and the `no_cells` and `no_cont
   norm minus the default: −0.004 [−0.015, +0.005] / −0.011 [−0.020, −0.003] / −0.007 [−0.021, +0.007]. With the mean
   of two seeds' scores on each side: −0.006 [−0.018, +0.006] / −0.018 [−0.033, −0.004] / −0.025 [−0.036, −0.013] and
   −0.008 [−0.019, +0.004] / −0.016 [−0.025, −0.007] / −0.017 [−0.035, −0.002].
-- **Result, the changed block** (seed 0; mean of the four metrics):
+- **Result, the pair-level term with the changed block** (seed 0; mean of the four metrics; the rows of §11 and one
+  more arm):
 
   | Model | Val (17) | Test (16) | Test-5 |
   | --- | ---: | ---: | ---: |
   | Default | 0.533 | 0.543 | 0.517 |
-  | Constant token, pair-level term (the trained control of §11; the earlier block) | 0.527 | 0.527 | 0.477 |
-  | Text, pair-level term, the earlier block (§11) | 0.447 | 0.399 | 0.367 |
-  | Text, pair-level term, the changed block | 0.494 | 0.465 | 0.470 |
-  | Text as 8 components, pair-level term, the changed block | 0.493 | 0.458 | 0.438 |
-  | Text, attention over the gene's knowledge tokens, the earlier block (§11) | 0.540 | 0.528 | 0.496 |
-  | Text, attention over the gene's knowledge tokens, the changed block | 0.524 | 0.529 | 0.489 |
+  | Constant token, pair-level term (the trained control) | 0.519 | 0.524 | 0.492 |
+  | Text, pair-level term | 0.494 | 0.465 | 0.470 |
+  | Text as 8 components, pair-level term | 0.493 | 0.458 | 0.438 |
 
+  With the block before this review (code `961e48f`, runs `knowledge_pair_attention*_seed0_knowledge`) the text arm
+  had 0.447 / 0.399 / 0.367 and its control 0.527 / 0.527 / 0.477.
 - **Reading.** (1) The gradient norm limit removes the spikes: stage one trains 11 to 18 epochs and its loss is lower.
-  The SL score is not higher on validation and is lower on the 16 test lines, for the two arms. A better stage one
-  did not give a better SL model (stage one is a means, §3); the two options stay off and the default does not
-  change. (2) The function of the text alone was a part of the fall of the pair-level term: without it the term is
-  higher by 0.05 on validation and 0.07 on test, more than the seed effect. A constant of each line cannot change
-  a ranking when the model scores, but it changed the training: the review was right on this point. (3) The pair-level text term stays below its control and below the default, and 8 components give the
-  same score as 64: the number of components is not the cause. (4) The per-gene attention arm with the changed block
-  is not above the default (one seed; its test score is equal to the earlier block's). The reading of §11 holds.
-  (5) The new code leaves the default as it was: the stage one of the runs with the default's training is equal to
-  the default's, epoch for epoch. *Limits:* the control with a constant token was not run again with the changed
-  block; the pair-level rows are one seed.
+  The SL score is not higher on validation and is lower on the 16 test lines, for the two arms. The two arms limit
+  the two stages together; the arm with the limit in stage one alone (below) has the same stage one and a lower
+  score too. A longer stage one with a lower loss does not give a better SL model. The options stay off and the
+  default does not change. (2) The changed block raises the
+  pair-level text term by 0.05 on validation and 0.07 on test, and it does not raise its control. A constant of each
+  line cannot change a ranking when the model scores, but it changes the gradients of the training: the review was
+  right on this point. The change of the block also changes the trained function, so the gain is evidence for the
+  block, not for one cause. (3) The pair-level text term stays below its matched control (§11: −0.025 [−0.048,
+  −0.003] validation, −0.059 [−0.110, −0.012] test). 8 components give the same score as 64, but 8 continuous
+  values can still name 80 lines, so this does not reject the text as a name of each training line. (4) The new
+  code leaves the default as it was: the stage one of the runs with the default's training is equal to the
+  default's, epoch for epoch. *Limit:* the pair-level rows are one seed.
 - **Not done:** a fusion of the form $u \odot h$ plus a residual that starts at zero (finding 2). It is a new arm of
   §9, whose gate is closed by the user's decision; the final scores of the three fusions that start at $V = u$ are
   not below the product's by more than the seed noise.
+
+### Second review (2026-12-04)
+
+A second review of the same code and of the verdicts above. Each finding was checked against the code; the first was
+also checked on the H20 (175 finished runs of the SL model: no score table and no training history holds a value
+that is not finite, so no finished result changes).
+
+| Finding | Verdict | Change |
+| --- | --- | --- |
+| A score that is not finite is left out by the metrics (their rule for a baseline that does not cover a row), so a NaN in one validation line selects the epoch on the other lines | True | The model's scoring refuses such a score and names the line (`finite_scores`); a training loss that is not finite stops before the optimizer step (`finite_loss`). The harness keeps its rule for the baselines |
+| `clip_norm` accepts `true`, a string and infinity; a clipped gradient with an infinite entry, or with a norm that overflows, is 0 or NaN | True | A finite number above 0 only; a gradient norm that is not finite is an error |
+| The `no_cells` control gives a line that reads its cells alone (`mean_token_dropout: 1`) its basal mean token | True; the default is not such a line, so `head_linear` minus `no_cells` (§7) holds | The control keeps the line's mean-token decision and draws no random number. `pooled_cells` pools before the cell token map: named a control of the pooled input |
+| One generator feeds every part of the training, so the draws of stage two change with the number of epochs of stage one | True; it is a part of the seed effect of §10 in every comparison of arms with a different stage one | One generator for each part (stage one keeps the seed's own generator). The reference of a study is the default trained again at the code of the study |
+| The covariates of the soft subgroups are regressed out with a QR that removes two directions also when they have no rank; the context components are scaled to an SD of 1 also when a direction has no variance | True in the code; the effect on the lines of §8 was not measured | `without_covariates` uses the numerical rank; components without variance are refused |
+| The default's expression genes are those that every held-out line measures, and late fusion scales the scores in each held-out line | True, and declared in the config: the panel reads which genes a held-out line measures, no value and no label; `space_measured_share` gives a panel from the training lines. The scaling of §10 uses a held-out line's own scores without a label: an analysis of finished runs, an exception to the scaling rule of §3 | A line with one score for every row scales to 0, not NaN. No change of the panel |
+| The configs of earlier commits lack the three new keys; the weights of an attention arm from before this review load into the changed block and score in another way | True | Recorded here: use an earlier attention run by its stored scores or at its commit (`961e48f`); §11 holds only runs with the changed block |
+| `scoring` sets the mode of the whole model again, not of each module | True, without effect today | The mode of each module is set again |
+
+- **Runs after the second review** (`--tag review2`, code `4193a30`, one generator for each part of the training; six
+  runs, none failed): `head_linear` and `review_clip_stage_one` (the limit of 1 in stage one alone) at seeds 0 to 2;
+  `configs/sl/late_fusion_review_stage_one.yaml`, run `late_fusion_review_stage_one_seeds012`.
+
+  | Model (three seeds, mean of the four metrics) | Val (17) | Test (16) | Test-5 | Stage one: best epoch, by seed | Agreement of two seeds, val / test |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | Default, trained again at this code | **0.536** | **0.533** | **0.512** | 1, 1, 5 | 0.704 / 0.742 |
+  | Gradient norm limit in stage one alone | 0.530 | 0.522 | 0.494 | 15, 8, 10 | 0.798 / 0.809 |
+
+  Limit in stage one minus the default: −0.006 [−0.017, +0.004] / −0.011 [−0.030, +0.005] / −0.018 [−0.021, −0.016];
+  with the mean of two seeds' scores on each side: −0.009 [−0.021, +0.002] / −0.015 [−0.036, +0.002] / −0.017
+  [−0.021, −0.012].
+- **Reading.** (1) The default at the new code is equal to the default of §9 to §11 (0.533 / 0.532 / 0.511): the
+  generator of each part does not move the reference. (2) The limit in stage one alone gives the stage one of the
+  two-stage arm (the same epochs and losses) and a score that is not above the default: lower by 0.011 on the 16
+  test lines with an interval that holds zero, and lower on the 5 test lines without measured GeneEffect. Thus the
+  lower SL of the arms above is not an effect of the limit in stage two alone. (3) Two seeds of the arm with the
+  limit agree more (0.80 against 0.70) and score lower: the spikes are not the cause of the seed effect on the score.
