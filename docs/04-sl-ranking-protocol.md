@@ -39,6 +39,7 @@ validation / 16 test) plus 36 bulk-RNA training lines (80 training lines with a 
 - **Two test sets** (reported in `model-status.html` Table 1 and harness Table 7):
   1. **All test lines** (16 lines).
   2. **Test lines without measured GeneEffect** (5 lines: SK-MEL-5, MeWo, HEK-293, MP41, 293T — a subset of the 16).
+     Reported, and it decides nothing (§3).
 - **Row sets (`training_calls`):** pairs seen in the same study in training lines split by whether no training line
   called the pair SL, training lines differ, or every training line called it SL; plus unseen (new) pairs.
 - **Line-specificity diagnostics** (harness tables, not selection metrics):
@@ -69,6 +70,10 @@ Follows the [GeneEffect protocol rules](03-geneeffect-protocol.md#5-rules) plus 
   test lines and on the 5 test lines. A table of seed 0 alone is for arms in development only (the seed-0 screen of
   a study, named so in its caption). The two-seed ensemble of §10 is an analysis, not a part of the default report.
   The studies up to §12 gave their seed-0 screens and three-seed contrasts before this rule.
+- **The 5 test lines decide nothing (the user's rule of 2026-12-04).** The 5 test lines without measured GeneEffect
+  keep their columns in every report. No choice reads them: not the final model, not the default, not an arm, and
+  not a statement that one model is above or below another. Five lines are too few for a stable difference. A
+  choice reads validation (the rules above); the 16 test lines are the result.
 - **Identity and split authority.** Join lines by DepMap ModelID or the reviewed ID in
   `configs/benchmarks/sl_line_identities.csv` (Cellosaurus accession or `SL-<study>-<line>`), never by informal name
   (`K-562` ≠ `K562`). A line needs basal scRNA and study labels to enter the single-cell SL split; measured GeneEffect
@@ -657,8 +662,8 @@ lines with cells?
   | Native routing with the alignment loss, with the norm | 0.528 | 0.526 | 0.478 | 0 | 0.28 | 0.991 | 0.764 / 0.000 | 0.074 / −0.000 |
   | The same with the text | 0.529 | 0.529 | 0.479 | 0 | 0.28 | 0.958 | 0.768 / 0.000 | 0.072 / −0.003 |
 
-- **Reading.** (1) Over three seeds no routing arm is above the default; on the 5 test lines without measured
-  GeneEffect each is lower (−0.024 to −0.030, the intervals do not hold zero), as Tx1 alone is (−0.023). (2) The
+- **Reading.** (1) Over three seeds no routing arm is above the default on validation or on the 16 test lines. The 5
+  test lines without measured GeneEffect are in the tables and decide nothing (§3). (2) The
   first run is not a test of the alignment: the adapter gave most lines a constant (above). (3) With the norm no
   line loses its part, stage one has no loss spike (0.27 to 0.28 against 1.9 to 5.1 in the arms with FiLM) and
   trains 8 to 14 epochs. (4) With the norm the alignment loss does its work on the lines in the loss (cosine 0.764

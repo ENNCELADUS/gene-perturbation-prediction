@@ -25,6 +25,9 @@ whole-line Pearson, MSE). Stage-one accuracy is not a goal: never present it as 
 2. Every metric (normalized AUPRC, AUROC, recall and NDCG in the top 10%) on the 16 test lines, and every metric on
    the 5 test lines.
 
+The 5 test lines keep their columns and decide nothing (the user's rule of 2026-12-04, SL protocol §3): a **Reading**
+never names a model above or below another by them.
+
 Contrasts with bootstrap intervals follow, paired by line with the three seeds held fixed.
 `src.experiments.sl.late_fusion` gives the three-seed rows and the contrasts (its rows without `+`; a config like
 `configs/sl/late_fusion_knowledge.yaml` with the default as `reference`). The two-seed ensemble (its rows with `+`)
