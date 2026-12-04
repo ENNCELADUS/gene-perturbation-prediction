@@ -819,3 +819,19 @@ of the queue runs):
 - **nnsight** (16 test lines): another line's activation on the Tx1 path moves the score by 0.17 to 0.26 of its SD and
   leaves the ranking (Spearman 0.996 to 0.999); the adapter's output has a norm of 0.15 to 0.19 for a gene, the gene
   vector 2 to 3.
+- **Which fusion reads the line on the Tx1-alone backbone** (the six finished runs of §9 at seed 0, no new training;
+  record `host/inspect/cell_mean_fusions_seed0_line_use.json`; mean of the four metrics, val / 16 test lines):
+
+  | Fusion | Own input | Another line's input minus own | Score against the score on another line's input | Stage one, per-line residual Spearman |
+  | --- | ---: | ---: | ---: | ---: |
+  | Conditional adapter, `u + A([u ; h])` | **0.537** / **0.524** | +0.000 / −0.002 | 0.998 / 0.998 | −0.029 / 0.058 |
+  | AdaLN-Zero, `u + α(h) ⊙ FFN(...)` | 0.508 / 0.513 | +0.000 / +0.002 | 0.994 / 0.995 | −0.028 / 0.002 |
+  | FiLM, `(1 + γ(h)) ⊙ u + β(h)` | 0.524 / 0.522 | −0.007 / −0.006 | 0.860 / 0.830 | −0.020 / 0.015 |
+  | Low-rank bilinear, `W_o((P_u u) ⊙ (P_h h))` | 0.524 / 0.521 | −0.010 / −0.010 | 0.964 / 0.954 | 0.104 / 0.114 |
+  | Hadamard, `u ⊙ h` | 0.513 / 0.513 | −0.013 / −0.013 | 0.866 / 0.823 | 0.098 / 0.071 |
+  | Concat and MLP | 0.524 / 0.515 | −0.050 / −0.024 | 0.818 / 0.841 | 0.003 / 0.074 |
+
+  The two fusions that add a term to `u` with a zero start give a score that does not read the line. The four without
+  that shortcut read the line, and the line helps their SL (their score on another line's input is lower); the two
+  products also learn more of the line part in stage one. No fusion that reads the line is above the adapter (one
+  seed; over three seeds the Hadamard product has 0.527 / 0.521 against 0.532 / 0.531).
