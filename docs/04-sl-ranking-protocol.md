@@ -462,11 +462,48 @@ two stages, the (A, B) symmetry, the anchor rows and the `no_cells` and `no_cont
   `stage_one.clip_norm` and `stage_two.clip_norm`, the largest gradient norm of a step (the line term reads stage
   two's); `model.input_norm`, an RMSNorm before the basal mean token map and before the context token map (on the
   values, not the presence flag).
-- **Runs (not run yet; `--tag review`):** `review_clip` (limit 1 in the two stages) and `review_clip_input_norm`
-  (the limit and the input norm) at seeds 0 to 2, against the default's three seeds
-  (`configs/sl/late_fusion_review.yaml`): does a stage one without spikes change SL? `knowledge_pair_attention` and
-  `knowledge_attention` again at seed 0 with the changed block, and `review_pair_attention_8pc`: does the fall of the
-  pair-level term stay without the constant of each line, and with a text that cannot name 80 lines?
+- **Runs** (`--tag review`, code `e52450e`, H20 ports 30757 and 30838, 2026-12-04; nine runs, none failed): `review_clip`
+  (limit 1 in the two stages) and `review_clip_input_norm` (the limit and the input norm) at seeds 0 to 2, against the
+  default's three seeds (`configs/sl/late_fusion_review.yaml`, run `late_fusion_review_seeds012`, H20
+  `outputs/sl/late_fusion/`); `knowledge_pair_attention`, `knowledge_attention` and `review_pair_attention_8pc` at
+  seed 0 with the changed block.
+- **Result, the two training options** (three seeds; mean of the four metrics, val / test / test-5; arm minus the
+  default paired by line, 95% line bootstrap interval):
+
+  | Model | Val (17) | Test (16) | Test-5 | Stage one: best epoch, by seed | Stage-one loss | Largest training loss of an epoch |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Default | **0.533** | **0.532** | **0.511** | 1, 1, 5 | 0.200 to 0.207 | 1.43 to 2.01 |
+  | Gradient norm limit | 0.531 | 0.519 | 0.490 | 15, 8, 10 | 0.179 to 0.183 | 0.30 |
+  | Gradient norm limit and input norm | 0.529 | 0.521 | 0.504 | 13, 10, 9 | 0.175 to 0.177 | 0.30 |
+
+  Limit minus the default: −0.002 [−0.013, +0.009] / −0.014 [−0.028, −0.001] / −0.020 [−0.035, −0.008]. Limit and input
+  norm minus the default: −0.004 [−0.015, +0.005] / −0.011 [−0.020, −0.003] / −0.007 [−0.021, +0.007]. With the mean
+  of two seeds' scores on each side: −0.006 [−0.018, +0.006] / −0.018 [−0.033, −0.004] / −0.025 [−0.036, −0.013] and
+  −0.008 [−0.019, +0.004] / −0.016 [−0.025, −0.007] / −0.017 [−0.035, −0.002].
+- **Result, the changed block** (seed 0; mean of the four metrics):
+
+  | Model | Val (17) | Test (16) | Test-5 |
+  | --- | ---: | ---: | ---: |
+  | Default | 0.533 | 0.543 | 0.517 |
+  | Constant token, pair-level term (the trained control of §11; the earlier block) | 0.527 | 0.527 | 0.477 |
+  | Text, pair-level term, the earlier block (§11) | 0.447 | 0.399 | 0.367 |
+  | Text, pair-level term, the changed block | 0.494 | 0.465 | 0.470 |
+  | Text as 8 components, pair-level term, the changed block | 0.493 | 0.458 | 0.438 |
+  | Text, attention over the gene's knowledge tokens, the earlier block (§11) | 0.540 | 0.528 | 0.496 |
+  | Text, attention over the gene's knowledge tokens, the changed block | 0.524 | 0.529 | 0.489 |
+
+- **Reading.** (1) The gradient norm limit removes the spikes: stage one trains 11 to 18 epochs and its loss is lower.
+  The SL score is not higher on validation and is lower on the 16 test lines, for the two arms. A better stage one
+  did not give a better SL model (stage one is a means, §3); the two options stay off and the default does not
+  change. (2) The function of the text alone was a part of the fall of the pair-level term: without it the term is
+  higher by 0.05 on validation and 0.07 on test, more than the seed effect. The verdict of finding 1 above
+  understated this: a constant of each line cannot change a ranking when the model scores, but it changed the
+  training. (3) The pair-level text term stays below its control and below the default, and 8 components give the
+  same score as 64: the number of components is not the cause. (4) The per-gene attention arm with the changed block
+  is not above the default (one seed; its test score is equal to the earlier block's). The reading of §11 holds.
+  (5) The new code leaves the default as it was: the stage one of the runs with the default's training is equal to
+  the default's, epoch for epoch. *Limits:* the control with a constant token was not run again with the changed
+  block; the pair-level rows are one seed.
 - **Not done:** a fusion of the form $u \odot h$ plus a residual that starts at zero (finding 2). It is a new arm of
   §9, whose gate is closed by the user's decision; the final scores of the three fusions that start at $V = u$ are
   not below the product's by more than the seed noise.
