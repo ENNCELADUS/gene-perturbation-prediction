@@ -376,9 +376,14 @@ own knowledge, with the basal state $h_g(c)$ unchanged? And why does the stage-o
 - **Schedule.** *After the backbone* (`joint: false`, every per-gene form): stage one has two parts. Part one is the
   default's stage one (the form is frozen at zero). In part two the backbone is frozen and $T$ and the form train on
   the same GeneEffect loss with the same early stop and the weight decay `weight_decay`; its epoch 0 is the best epoch
-  of part one. Stage two is the default's. Thus the text cannot take the place of the basal read in stage one, and the
+  of part one. Stage two is the default's (since §12 the knowledge context keeps its `weight_decay` there; the runs
+  below had the stage's). Thus the text cannot take the place of the basal read in stage one, and the
   fall of the loss in part two is the part of the text that the basal read does not hold. *Joint* (`joint: true`): the
   form trains from the first step of stage one, as every context-input run of §5 did.
+- **Code after the runs** (§12): the block now gives only the change of the context token that the knowledge tokens
+  cause (its change minus its change when it reads itself alone). The runs below (code `961e48f`) had the whole
+  change, which also holds a function of the text alone: the same added vector for every gene (`attention`), one
+  constant in a line (`pair_attention`).
 - **Controls** (each run, no refit): `scores/embedding_no_context.parquet`, the score with the context token removed
   ($\Delta = 0$, no pair term); the stage-one table with and without the token (`stage_one_no_context`); the loss of
   part two by epoch (`knowledge_history`, Table 6 of `results.md`). One trained control: the pair-level form with a
@@ -428,9 +433,40 @@ own knowledge, with the basal state $h_g(c)$ unchanged? And why does the stage-o
   model uses the text: each arm is above its own weights without the token, and those weights are below the default.
   In stage two the model moves a part of its ranking to the text and the sum is the default's score. (3) The text
   holds GeneEffect information that the trained backbone lacks (part two), and it does not reach SL. (4) The schedule
-  is not the cause: training after the backbone is equal to joint training. (5) The text in the pair head memorises
-  the 80 training lines: the training loss falls faster than the control's and the held-out ranking is far lower; the
-  same term with a constant token is equal to the default on validation and the 16 test lines. (6) 4,096 values are
+  is not the cause: training after the backbone is equal to joint training. (5) The text in the pair head lowers the held-out ranking far below the default, and
+  the same term with a constant token is equal to the default on validation and the 16 test lines. The cause is not
+  shown: the training loss falls faster than the control's, but that loss also held one constant for each line, and
+  the training recall (0.862) is not above the control's (0.921) or the default's (0.873); §12 has the test. (6) 4,096 values are
   not above 64 components, and no form is above the conditional adapter.
 - **Not run:** the lineage one-hot in place of the text (it has a use only for an arm with a gain). **Open:** the
   base of the next gate is the user's decision; by these results it is the default.
+
+## 12. Training and evaluation review (2026-12-04)
+
+A code review of the model and the trainer (`src/model/sl_embedding.py`, `src/experiments/sl/embedding.py`, the code
+of §9 to §11) gave five findings. Each was checked against the code and against the histories of the finished runs
+(H20 `outputs/sl/embedding/<run>/metrics.json`). The review found the preparation, the split, the handoff between the
+two stages, the (A, B) symmetry, the anchor rows and the `no_cells` and `no_context` controls correct.
+
+| Finding | Verdict | What the runs show | Change |
+| --- | --- | --- | --- |
+| 1. The pair-level text term (§11) falls because its parameters train on the 80 lines alone and its block passes the text through the feed-forward | True in part | The schedule is §11's design. The block's change did hold a function of the text alone, but one constant in a line cannot change a ranking in the line. The trained control has the same block, schedule and learning rate, and its pair head depends on the term as much (validation mean of the four without the term: 0.403; with the text: 0.361), and it is equal to the default. The training recall with the text (0.862) is not above the control's (0.921). Thus the cause is the text as a name of each training line, not the schedule; which part of the term carries it is not shown | `ContextRead` gives only what the tokens cause; one arm with 8 components of the text |
+| 2. Four fusions of §9 start wrong | The facts are true; it is the design of §9 | `film`, `adaln_zero` and `adapter` start at $V = u$: the stage-one loss at epoch 0 is 3.85 to 4.05 against 1.02, and the frozen phase has a validation normalized AUPRC of 0.108 to 0.131 against 0.147 (basal mean token alone). After stage two: 0.295 to 0.301 against 0.312; on Tx1 alone the adapter (0.299) is above the product (0.266). `concat_mlp` loses one step, not the gradient | The model's docstring said $z = 0$ for every fusion: corrected. No code change |
+| 3. Stage one has loss spikes and stops at epoch 1, for the lack of an RMSNorm on the basal mean token's input and of a gradient limit | The spikes are true; the cause is not shown | Default, seeds 0, 1, 2: training loss in epoch 2 of 2.01, 1.97, 1.43; best epoch 1, 1, 5. A run that reads no basal mean token has a spike also (Tx1 alone, seed 1: 0.58 in epoch 4, best epoch 1). The seed with the longest stage one has the lowest validation normalized AUPRC (0.278; 0.298 and 0.305), so a longer stage one is not shown to raise SL | `stage_one.clip_norm`, `stage_two.clip_norm`, `model.input_norm`; off in every finished config; two arms |
+| 4a. Stage two drops the weight decay of the knowledge context | True; §11 gave it to part two of stage one only | It changes one arm (the 4,096 values: 0.1 against the stage's 0.01) | The knowledge context keeps its weight decay when the whole model trains |
+| 4b. One subgroup gives the linear head 64 columns that are always 0 | True, without effect | A weight on a zero input changes no output | None: a narrower head would refuse the finished checkpoints |
+| 5a. The `mean_input` control keeps the constant token of the control without a text | Not a defect | The token is the same in every line: it is not an input of the line, and the control replaces the inputs of the line | None |
+| 5b. The scoring functions do not set the evaluation mode | True, without effect today (the model has no dropout layer) | | `scoring`: no gradient and evaluation mode in each scoring function |
+
+- **Options** (`configs/sl/head_linear.yaml` has each off; the default model and its checkpoints do not change):
+  `stage_one.clip_norm` and `stage_two.clip_norm`, the largest gradient norm of a step (the line term reads stage
+  two's); `model.input_norm`, an RMSNorm before the basal mean token map and before the context token map (on the
+  values, not the presence flag).
+- **Runs (not run yet; `--tag review`):** `review_clip` (limit 1 in the two stages) and `review_clip_input_norm`
+  (the limit and the input norm) at seeds 0 to 2, against the default's three seeds
+  (`configs/sl/late_fusion_review.yaml`): does a stage one without spikes change SL? `knowledge_pair_attention` and
+  `knowledge_attention` again at seed 0 with the changed block, and `review_pair_attention_8pc`: does the fall of the
+  pair-level term stay without the constant of each line, and with a text that cannot name 80 lines?
+- **Not done:** a fusion of the form $u \odot h$ plus a residual that starts at zero (finding 2). It is a new arm of
+  §9, whose gate is closed by the user's decision; the final scores of the three fusions that start at $V = u$ are
+  not below the product's by more than the seed noise.

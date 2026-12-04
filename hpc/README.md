@@ -544,6 +544,20 @@ hpc/run.sh sl-baselines configs/sl/benchmark_knowledge.yaml --run-id benchmark_k
 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_knowledge.yaml --run-id late_fusion_knowledge_seeds012
 ```
 
+The training review (SL protocol §12): the default with a gradient norm limit, and with the limit and the input norm,
+at seeds 0 to 2 (one seed on each GPU set); the pair-level arm with 8 components and the two attention arms again with
+the changed block; then the three seeds against the default's (CPU):
+
+```bash
+for s in 0 1 2; do (setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1 --seed $s --tag review \
+  configs/sl/review_clip.yaml configs/sl/review_clip_input_norm.yaml \
+  > outputs/launches/sl_embedding_review_seed$s.log 2>&1 < /dev/null &); done   # seeds 0 and 1 on port 30757 (--gpus 0,1 and 2,3), seed 2 on port 30838
+(setsid nohup hpc/run.sh sl-embedding-queue --gpus 2,3 --tag review configs/sl/review_pair_attention_8pc.yaml \
+  configs/sl/knowledge_pair_attention.yaml configs/sl/knowledge_attention.yaml \
+  > outputs/launches/sl_embedding_review_block.log 2>&1 < /dev/null &)           # port 30838
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_review.yaml --run-id late_fusion_review_seeds012
+```
+
 The runs of 2026-11-26 chose the phase of stage two by the rule of that date (line specificity within one
 standard error of the best validation recall; since 2026-12-01 the phase has the highest validation recall, SL
 protocol §3). The eleven runs of the 2026-11-24/25 cross-line studies (archived `a2bdeca` §20–§21) were
