@@ -606,7 +606,9 @@ def test_the_knowledge_config_names_only_scorers_the_harness_knows():
     assert len(controls) == 7 and controls <= benchmark_baselines.NOT_MODELS
     for name, path in config["extra_scores"].items():
         run = name.removesuffix("_no_context")
-        tag = "fusion" if name == "head_linear" else "knowledge"
+        # the arms that read the block were trained again with the block of §12
+        tag = ("fusion" if name == "head_linear"
+               else "review" if "attention" in name else "knowledge")  # fmt: skip
         assert f"/{run}_seed0_{tag}/" in path
         assert path.endswith("_no_context.parquet") == (name in controls)
 
