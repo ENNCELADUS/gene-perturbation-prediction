@@ -83,7 +83,8 @@ epoch).
 
 ``model.input_norm`` puts an RMSNorm before the basal mean token map and the context
 token map. ``model.state_norm``: the fusion reads the basal state through an RMSNorm
-with ``eps = 1`` (``src.model.sl_embedding``). ``stage_one.clip_norm`` and ``stage_two.clip_norm`` (``null`` for none)
+with ``eps = 1`` (``src.model.sl_embedding``). ``stage_one.clip_norm`` and
+``stage_two.clip_norm`` (``null`` for none)
 limit the gradient norm of each step of the stage (the line term reads stage two's).
 ``stage_two.ema_decay`` (``null`` for none; SL protocol §14): each phase of stage two
 keeps an exponential moving average of the weights it trains, over its steps; the
