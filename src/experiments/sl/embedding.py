@@ -224,9 +224,13 @@ def load_config(path: Path) -> dict[str, Any]:
     if not isinstance(model["input_norm"], bool):
         raise ValueError("model.input_norm: true or false")
     for stage in ("stage_one", "stage_two"):
-        clip = config[stage]["clip_norm"]
-        if clip is not None and not float(clip) > 0:
-            raise ValueError(f"{stage}.clip_norm: null or a norm above 0")
+        limit = config[stage]["clip_norm"]
+        if limit is not None and not (
+            isinstance(limit, (int, float))
+            and not isinstance(limit, bool)
+            and 0 < limit < float("inf")
+        ):
+            raise ValueError(f"{stage}.clip_norm: null or a finite number above 0")
     for name, spec in model["gene_context_inputs"].items():
         require_keys(spec, {"cache", "merge"}, f"model.gene_context_inputs.{name}")
         if spec["merge"] not in GENE_MERGES:
@@ -428,26 +432,53 @@ def cell_batch(
 
 def scoring(function: Callable[..., Any]) -> Callable[..., Any]:
     """A function that scores with a model, its first argument: no gradient, and the
-    model in evaluation mode for the call (a dropout layer is off); the model's mode
-    before the call is set again."""
+    model in evaluation mode for the call (a dropout layer is off); the mode of each
+    of its modules before the call is set again."""
 
     @functools.wraps(function)
     def scored(model: GeneLineModel, *args: Any, **kwargs: Any) -> Any:
-        training = model.training
+        modes = [(module, module.training) for module in model.modules()]
         model.eval()
         try:
             with torch.no_grad():
                 return function(model, *args, **kwargs)
         finally:
-            model.train(training)
+            for module, training in modes:
+                module.training = training
 
     return scored
 
 
 def clip(parameters: Sequence[torch.nn.Parameter], norm: float | None) -> None:
-    """Limits the gradient norm of one step to ``norm`` (None: no limit)."""
+    """Limits the gradient norm of one step to ``norm`` (None: no limit). A gradient
+    norm that is not finite (a NaN or infinite entry, or a norm that overflows) is
+    an error: a clipped step from it would be 0 or NaN."""
     if norm is not None:
-        torch.nn.utils.clip_grad_norm_(parameters, float(norm))
+        torch.nn.utils.clip_grad_norm_(
+            parameters, float(norm), error_if_nonfinite=True
+        )
+
+
+def finite_loss(loss: Tensor, where: str) -> Tensor:
+    """``loss``, or an error that names the part of the training when it is not
+    finite: no optimizer step is made from it."""
+    if not bool(torch.isfinite(loss)):
+        raise FloatingPointError(f"{where}: the training loss is {float(loss)}")
+    return loss
+
+
+def finite_scores(scores: np.ndarray, lines: np.ndarray, what: str) -> np.ndarray:
+    """``scores``, or an error that names the lines (``lines``: the line of each
+    score) with a score that is not finite. The benchmark's metrics leave such a row
+    out (a baseline that does not cover it), so a model with a NaN in one line would
+    be scored, and its epoch selected, on the other lines."""
+    bad = ~np.isfinite(scores)
+    if bad.any():
+        raise FloatingPointError(
+            f"{what}: {int(bad.sum())} of {len(scores)} scores are not finite, in "
+            f"the lines {sorted(set(np.asarray(lines)[bad].tolist()))[:10]}"
+        )
+    return scores
 
 
 def mean_token_kept(
@@ -476,12 +507,19 @@ def line_tokens(
     generator: torch.Generator | None,
     dropout: float = 0.0,
     pooled: bool = False,
+    with_cells: bool = True,
 ) -> Line:
     """What the model reads of the block ``lines``: their tokens, with the line
     inputs merged, and their gene-level context inputs. ``pooled``: the soft
-    subgroups of each line are replaced by their weighted mean, one subgroup (a
-    control)."""
+    subgroups of each line are replaced by their weighted mean before the cell
+    token map, one subgroup (a control of the pooled input: with a cell token map
+    that is not linear, the mapped mean changes with the spread). ``with_cells``
+    false: the lines read no cell, and each keeps or loses its basal mean token as
+    it does with its cells (a control)."""
     cells, mask, prior = cell_batch(data, lines, per_line, generator, dropout)
+    kept = mean_token_kept(mask, data.mean_token_dropout, generator)
+    if not with_cells:
+        cells = mask = prior = None
     if pooled and prior is not None:
         cells = (prior.unsqueeze(-1) * cells.float()).sum(dim=1, keepdim=True)
         mask = mask.any(dim=1, keepdim=True)
@@ -490,7 +528,7 @@ def line_tokens(
     block = model.tokens(
         data.expression[at], cells, mask,
         {name: table[at] for name, table in data.context_inputs.items()},
-        mean_token_kept(mask, data.mean_token_dropout, generator),
+        kept,
         prior,
         None if data.knowledge is None else data.knowledge[at],
     )  # fmt: skip
@@ -505,11 +543,13 @@ def one_line(
     generator: torch.Generator | None,
     dropout: float = 0.0,
     pooled: bool = False,
+    with_cells: bool = True,
 ) -> Line:
     """What the model reads of one line."""
     return line_tokens(
-        model, data, torch.tensor([line]), per_line, generator, dropout, pooled
-    ).one(0)
+        model, data, torch.tensor([line]), per_line, generator, dropout, pooled,
+        with_cells,
+    ).one(0)  # fmt: skip
 
 
 def dependency_loss(
@@ -598,6 +638,7 @@ def fit_dependency(
             if not torch.isfinite(data.targets[fit_lines][:, block]).any():
                 continue
             loss = dependency_loss(model, data, block, fit_lines, config, generator)
+            finite_loss(loss, f"stage one, epoch {epoch}")
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             clip(parameters, train["clip_norm"])
@@ -766,6 +807,8 @@ def pair_scores(
                 u[a], u[b], pairs.combinatorial[part], tokens, tokens.of(a),
                 tokens.of(b),
             ).cpu()  # fmt: skip
+    lines = np.asarray(data.lines)[line_of.cpu().numpy()]
+    return finite_scores(out.numpy().astype(np.float64), lines, "the SL score")
     return out.numpy().astype(np.float64)
 
 
@@ -800,10 +843,13 @@ def basal_input_controls(
     ``mean_input``, the fit lines' mean expression, no cells and no line or gene
     input, so the score reads the genes alone; ``other_line``, ``other_line_2``, ...:
     everything the model reads of another benchmark line, one for each map of
-    ``other_lines``; ``no_cells``, the line's own input without its cells, so the
-    difference from the score is what the cells add; with soft subgroups,
-    ``pooled_cells``, the subgroups of each line pooled to their weighted mean, so
-    the difference from the score is what their spread adds; with a knowledge
+    ``other_lines``; ``no_cells``, the line's own input without its cells (a line that
+    reads its cells alone keeps a zero basal mean token), so the difference from the
+    score is what the cells add; with soft subgroups,
+    ``pooled_cells``, the subgroups of each line pooled to their weighted mean
+    before the cell token map, so the difference from the score is what the model
+    reads beyond the pooled input (the spread terms, and the change of the mapped
+    mean when the map is not linear); with a knowledge
     context, ``no_context``, the line's own input without its context token, so the
     difference from the score is what the knowledge context adds."""
     every = np.arange(len(data.rows))
@@ -823,10 +869,9 @@ def basal_input_controls(
             model, data, pairs, every, config,
             lambda line: one_line(model, data, other[line], None, None),
         )  # fmt: skip
-    # a cell dropout of 1: every line loses its cells
     out["no_cells"] = pair_scores(
         model, data, pairs, every, config,
-        lambda line: one_line(model, data, line, None, None, 1.0),
+        lambda line: one_line(model, data, line, None, None, with_cells=False),
     )  # fmt: skip
     if data.prior is not None:
         out["pooled_cells"] = pair_scores(
@@ -866,7 +911,7 @@ def fit_epochs(
         for epoch in range(1, epochs + 1):
             losses = []
             for _ in range(int(config["stage_two"]["steps_per_epoch"])):
-                loss = step()
+                loss = finite_loss(step(), f"{name}, epoch {epoch}")
                 optimizer.zero_grad(set_to_none=True)
                 loss.backward()
                 clip(trained, config["stage_two"]["clip_norm"])
@@ -1080,7 +1125,10 @@ def line_term_scores(
                 model, data, u, line_u, pairs.a[row], pairs.b[row],
                 pairs.combinatorial[row], source, tokens,
             )  # fmt: skip
-    return out.cpu().numpy().astype(np.float64)
+    lines = np.asarray(data.lines)[line_of.cpu().numpy()]
+    return finite_scores(
+        out.cpu().numpy().astype(np.float64), lines, "the score with the line term"
+    )
 
 
 def line_term_loss(
@@ -1213,7 +1261,13 @@ def train(
     left at its best epoch. With ``line_term.joint``, the line term trains in each
     whole-model phase instead (the frozen phase is as without it: the untrained line
     term is 0), and no line-term phase follows."""
-    generator = torch.Generator().manual_seed(int(config["seed"]))
+    seed = int(config["seed"])
+
+    def generator(part: int) -> torch.Generator:
+        # a generator of its own for each part: the draws of a part do not change
+        # with the number of epochs of the parts before it
+        return torch.Generator().manual_seed(seed + 1_000_003 * part)
+
     term = config["line_term"]
     joint = term is not None and term["joint"]
     pairs = pair_rows(data, config)
@@ -1225,24 +1279,28 @@ def train(
     ]  # fmt: skip
     later = {id(p) for p in second}
     stage_one = fit_dependency(
-        model, data, config, generator,
+        model, data, config, generator(0),
         [p for p in model.backbone() if id(p) not in later],
     )  # fmt: skip
     knowledge_history = None
     if second:
         knowledge_history = fit_dependency(
-            model, data, config, generator, second, float(knowledge["weight_decay"])
-        )
+            model, data, config, generator(1), second,
+            float(knowledge["weight_decay"]),
+        )  # fmt: skip
     phases = []
-    frozen, score, history = fit_pairs(model, data, pairs, config, generator, None)
+    frozen, score, history = fit_pairs(
+        model, data, pairs, config, generator(2), None
+    )
     model.load_state_dict(frozen)
     phases.append({"phase": "frozen", "geneeffect_weight": None,
                    f"val_{SELECT}": score, "history": history})  # fmt: skip
     states = [frozen]
-    for weight in config["stage_two"]["geneeffect_weights"]:
+    weights = config["stage_two"]["geneeffect_weights"]
+    for phase, weight in enumerate(weights):
         model.load_state_dict(frozen)
         state, score, history = fit_pairs(
-            model, data, pairs, config, generator, float(weight), joint
+            model, data, pairs, config, generator(3 + phase), float(weight), joint
         )
         phases.append({"phase": "trained further", "geneeffect_weight": float(weight),
                        f"val_{SELECT}": score, "history": history})  # fmt: skip
@@ -1264,7 +1322,9 @@ def train(
     if joint:
         score, history = phases[chosen][f"val_{SELECT}"], phases[chosen]["history"]
     else:
-        state, score, history = fit_line_term(model, data, pairs, config, generator)
+        state, score, history = fit_line_term(
+            model, data, pairs, config, generator(3 + len(weights))
+        )
         model.load_state_dict(state)
     result["line_term"] = {
         f"val_{SELECT}": score,
@@ -1370,6 +1430,19 @@ def read_cells(
     return cells, np.array([len(part) for part in parts])
 
 
+def without_covariates(values: np.ndarray, covariates: np.ndarray) -> np.ndarray:
+    """``values`` (cells, width) with the centred ``covariates`` (cells, n) regressed
+    out: only the directions the covariates span (their numerical rank), so a
+    constant or a repeated covariate removes nothing more."""
+    centred = covariates - covariates.mean(axis=0)
+    u, size, _ = np.linalg.svd(centred, full_matrices=False)
+    floor = max(centred.shape) * np.finfo(size.dtype).eps * max(
+        float(np.abs(covariates).max(initial=0.0)), 1.0
+    )
+    q = u[:, size > floor]
+    return values - q @ (q.T @ values)
+
+
 def soft_subgroups(cells: np.ndarray, covariates: np.ndarray, count: int) -> np.ndarray:
     """The responsibilities (cells, ``count``) of a line's cells in ``count`` soft
     subgroups, by the rule of the stage-one probe (SL protocol §8): each cell
@@ -1378,9 +1451,7 @@ def soft_subgroups(cells: np.ndarray, covariates: np.ndarray, count: int) -> np.
     The mixture's seed is 0 in every run: the subgroups are an input and do not change
     with the training seed."""
     e = cells / np.sqrt((cells**2).mean(axis=1, keepdims=True))
-    e = e - e.mean(axis=0)
-    q, _ = np.linalg.qr(covariates - covariates.mean(axis=0))
-    e = e - q @ (q.T @ e)
+    e = without_covariates(e - e.mean(axis=0), covariates)
     p = PCA(min(32, len(e) - 1, e.shape[1]), random_state=0).fit_transform(e)
     mixture = GaussianMixture(
         count, covariance_type="diag", reg_covar=1e-3, random_state=0
@@ -1557,7 +1628,13 @@ def read_context_input(
             )
         _, _, directions = np.linalg.svd(scaled(fitted), full_matrices=False)
         project = directions[:components].T
-        project = project / (scaled(fitted) @ project).std(axis=0)
+        spread = (scaled(fitted) @ project).std(axis=0)
+        if not (spread > 1e-8 * spread.max()).all():
+            raise ValueError(
+                f"{table}: only {int((spread > 1e-8 * spread.max()).sum())} of "
+                f"{components} components have a variance on the fit lines"
+            )
+        project = project / spread
     present = np.array([m in frame.index for m in lines])
     out = np.zeros((len(lines), project.shape[1] + 1), np.float32)
     held = frame.loc[[m for m in lines if m in frame.index]].to_numpy(np.float64)

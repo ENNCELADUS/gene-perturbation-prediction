@@ -66,3 +66,12 @@ def test_the_report_has_each_run_each_mean_of_two_and_their_difference(tmp_path)
     assert ("right + other", "right") in rows
     assert {("other", "right"), ("other + other", "right + right")} <= rows
     assert "Table 5" in (out / "results.md").read_text()
+
+
+def test_a_line_with_one_score_for_every_row_keeps_its_rows():
+    """SL protocol §12: a constant line has no SD; its scaled score is 0, not NaN."""
+    score = np.array([1.0, 3.0, 5.0, 2.0, 2.0, 2.0])
+    line = np.array(["a", "a", "a", "b", "b", "b"])
+    out = late_fusion.scaled(score, line)
+    assert np.isfinite(out).all() and (out[3:] == 0).all()
+    assert out[:3].std(ddof=1) == pytest.approx(1.0)

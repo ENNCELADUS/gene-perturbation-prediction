@@ -308,10 +308,11 @@ def test_the_config_names_a_known_head_and_known_merge_layers(tmp_path: Path):
     with pytest.raises(ValueError, match="input_norm"):
         load(input_norm=None)
     path = tmp_path / "clip.yaml"
-    path.write_text(json.dumps(base | {"stage_two": base["stage_two"]
-                                       | {"clip_norm": 0.0}}))  # fmt: skip
-    with pytest.raises(ValueError, match="stage_two.clip_norm"):
-        embedding.load_config(path)
+    for limit in (0.0, True, "1.0", float("inf"), float("nan")):
+        path.write_text(json.dumps(base | {"stage_two": base["stage_two"]
+                                           | {"clip_norm": limit}}))  # fmt: skip
+        with pytest.raises(ValueError, match="stage_two.clip_norm"):
+            embedding.load_config(path)
     with pytest.raises(ValueError, match="expression"):
         load(gene_context_inputs={"expression": {"cache": "c", "merge": "add"}})
     with pytest.raises(ValueError, match="missing"):
@@ -1462,7 +1463,8 @@ def test_a_clip_norm_limits_the_gradient_of_each_step(monkeypatch):
     clip = torch.nn.utils.clip_grad_norm_
     monkeypatch.setattr(
         torch.nn.utils, "clip_grad_norm_",
-        lambda parameters, norm: seen.append(norm) or clip(parameters, norm),
+        lambda parameters, norm, **options: seen.append(norm)
+        or clip(parameters, norm, **options),
     )  # fmt: skip
     short = {"max_epochs": 1}
     plain = LINE_CONFIG | {"stage_one": CONFIG["stage_one"] | short,
@@ -1517,3 +1519,121 @@ def test_stage_two_keeps_the_weight_decay_of_the_knowledge_context():
         config = knowledge_config(form, joint)
         model = embedding.build_model(config, data)
         assert len(embedding.pair_groups(model, config, True, False)) == 2
+
+
+def test_a_gradient_over_the_limit_is_finite_and_bounded_or_an_error():
+    """SL protocol §12: the optimizer gets a finite gradient at the limit; an
+    infinite entry, or a norm that overflows, stops the step."""
+    weight = torch.nn.Parameter(torch.zeros(2))
+    weight.grad = torch.tensor([300.0, 400.0])
+    embedding.clip([weight], 1.0)
+    assert torch.isfinite(weight.grad).all()
+    assert float(weight.grad.norm()) == pytest.approx(1.0, rel=1e-4)
+    for gradient in ([1.0, float("inf")], [3e30, 4e30], [float("nan"), 0.0]):
+        weight.grad = torch.tensor(gradient)
+        with pytest.raises(RuntimeError, match="non-finite"):
+            embedding.clip([weight], 1.0)
+    with pytest.raises(FloatingPointError, match="stage one, epoch 2"):
+        embedding.finite_loss(torch.tensor(float("nan")), "stage one, epoch 2")
+
+
+def test_a_score_that_is_not_finite_stops_the_selection(monkeypatch):
+    """SL protocol §12: the metrics leave a row without a finite score out, so a
+    NaN in one validation line would select an epoch on the other lines. The model's
+    scoring refuses it and names the line."""
+    data, *_ = world()
+    torch.manual_seed(0)
+    model = embedding.build_model(CONFIG, data)
+    pairs = embedding.pair_rows(data, CONFIG)
+    every = np.arange(len(data.rows))
+    assert np.isfinite(embedding.pair_scores(model, data, pairs, every, CONFIG)).all()
+    line = int(pairs.line[0])
+    real = model.pair
+
+    def broken(u_a, u_b, combinatorial, tokens, *rest):
+        out = real(u_a, u_b, combinatorial, tokens, *rest)
+        return out + float("nan") if tokens is bad else out
+
+    bad = embedding.one_line(model, data, line, None, None)
+    monkeypatch.setattr(model, "pair", broken)
+    with pytest.raises(FloatingPointError, match=data.lines[line]):
+        embedding.pair_scores(
+            model, data, pairs, every, CONFIG,
+            lambda at: bad if at == line else embedding.one_line(
+                model, data, at, None, None
+            ),
+        )  # fmt: skip
+
+
+def test_the_no_cells_control_keeps_the_mean_token_decision_of_the_line():
+    """SL protocol §12: a line that reads its cells alone (a mean token dropout of
+    1) has no basal mean token; without its cells it still has none, and the
+    control draws no random number."""
+    data, *_ = world()
+    alone = dataclasses.replace(data, mean_token_dropout=1.0)
+    torch.manual_seed(0)
+    model = embedding.build_model(CONFIG, alone)
+    torch.nn.init.normal_(model.mean_token[-1].weight, std=0.5)
+    counts = (alone.offsets[1:] - alone.offsets[:-1]).tolist()
+    line = next(i for i, count in enumerate(counts) if count)
+    state = torch.random.get_rng_state()
+    control = embedding.one_line(model, alone, line, None, None, with_cells=False)
+    assert torch.equal(state, torch.random.get_rng_state())
+    assert control.cells is None and control.mean.abs().sum() == 0
+    own = embedding.one_line(model, alone, line, None, None)
+    assert own.cells is not None and own.mean.abs().sum() == 0
+    # the default keeps the token with and without the cells
+    kept = embedding.one_line(model, data, line, None, None, with_cells=False)
+    assert kept.cells is None and kept.mean.abs().sum() > 0
+
+
+def test_each_part_of_the_training_has_its_own_generator(monkeypatch):
+    """SL protocol §12: the draws of stage two do not change with the number of
+    epochs of stage one."""
+    data, *_ = world()
+    firsts = []
+    fit = embedding.fit_pairs
+
+    def recorded(model, data, pairs, config, generator, *rest):
+        firsts.append(int(torch.randint(1 << 30, (), generator=generator)))
+        return fit(model, data, pairs, config, generator, *rest)
+
+    monkeypatch.setattr(embedding, "fit_pairs", recorded)
+    for epochs in (1, 3):
+        one = CONFIG["stage_one"] | {"max_epochs": epochs}
+        two = CONFIG["stage_two"] | {"max_epochs": 1}
+        config = CONFIG | {"stage_one": one, "stage_two": two}
+        torch.manual_seed(0)
+        embedding.train(embedding.build_model(config, data), data, config)
+    assert firsts[:2] == firsts[2:] and firsts[0] != firsts[1]
+
+
+def test_a_covariate_without_rank_removes_no_direction():
+    """SL protocol §12: a constant depth removes nothing from the cells, and a
+    repeated covariate removes what one copy removes."""
+    values = np.random.default_rng(0).normal(size=(40, 6))
+    values = values - values.mean(axis=0)
+    constant = np.ones((40, 2))
+    assert np.allclose(embedding.without_covariates(values, constant), values)
+    depth = np.random.default_rng(1).normal(size=(40, 1))
+    once = embedding.without_covariates(values, depth)
+    twice = embedding.without_covariates(values, np.hstack([depth, 2 * depth]))
+    assert np.allclose(once, twice)
+    assert np.abs((depth - depth.mean()).T @ once).max() < 1e-9
+    assert not np.allclose(once, values)
+
+
+def test_context_components_without_variance_are_refused(tmp_path: Path):
+    """SL protocol §12: as many components as fit lines leaves one direction
+    without variance; scaling it to an SD of 1 would give values that are not
+    finite."""
+    lines = [f"L{i}" for i in range(4)]
+    frame = pd.DataFrame(
+        np.random.default_rng(0).normal(size=(4, 6)), index=lines,
+        columns=[f"c{i}" for i in range(6)],
+    )  # fmt: skip
+    path = tmp_path / "input.parquet"
+    frame.to_parquet(path)
+    assert np.isfinite(embedding.read_context_input(path, lines, lines, 3)).all()
+    with pytest.raises(ValueError, match="have a variance"):
+        embedding.read_context_input(path, lines, lines, 4)

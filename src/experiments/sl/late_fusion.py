@@ -68,11 +68,16 @@ def load_config(path: Path) -> dict[str, Any]:
 
 
 def scaled(score: np.ndarray, line: np.ndarray) -> np.ndarray:
-    """``score`` with zero mean and unit SD in each line."""
+    """``score`` with zero mean and unit SD in each line; a line with one score
+    for every row is 0 (it ranks nothing). The scale is that of the line's own
+    scores, without a label: an analysis of finished runs, not a model (SL protocol
+    §10)."""
     if not np.isfinite(score).all():
         raise ValueError("a score is not finite")
     grouped = pd.Series(score).groupby(line)
-    return ((score - grouped.transform("mean")) / grouped.transform("std")).to_numpy()
+    spread = grouped.transform("std").fillna(0.0)
+    centred = score - grouped.transform("mean")
+    return (centred / spread.where(spread > 0, 1.0)).to_numpy()
 
 
 def agreement(a: np.ndarray, b: np.ndarray, rows: pd.DataFrame) -> pd.Series:
