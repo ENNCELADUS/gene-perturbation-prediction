@@ -63,13 +63,12 @@ Follows the [GeneEffect protocol rules](03-geneeffect-protocol.md#5-rules) plus 
   with a paired line bootstrap: every arm runs at seed 0 first; an arm above the base then runs at seeds 1 and 2 with
   the base and replaces the base only if its three-seed mean exceeds the base's. (Studies up to §6 chose arms by
   validation normalized AUPRC.) Test metrics on the two test sets are logged for each arm and never used to choose.
-- **Reporting (2026-12-04).** A reported result has two rows for each model: the mean of three seeds (seeds 0, 1, 2;
-  each line's metrics, the mean over the runs) and the two-seed ensemble (the mean of two runs' scores, each scaled
-  in a line; the mean over the three pairs of seeds; `src.experiments.sl.late_fusion`). Two tables: the
-  `four_metric_mean` on validation, the 16 test lines and the 5 test lines without measured GeneEffect; then every
-  metric on the 16 test lines and on the 5 test lines. A table of seed 0 alone is for arms in development only (the
-  seed-0 screen of a study, named so in its caption). The studies up to §12 gave their seed-0 screens and
-  three-seed contrasts before this rule.
+- **Reporting (2026-12-04).** A reported result is the mean of three seeds (seeds 0, 1, 2; each line's metrics, the
+  mean over the runs; `src.experiments.sl.late_fusion`, the rows without `+`). Two tables: the `four_metric_mean`
+  on validation, the 16 test lines and the 5 test lines without measured GeneEffect; then every metric on the 16
+  test lines and on the 5 test lines. A table of seed 0 alone is for arms in development only (the seed-0 screen of
+  a study, named so in its caption). The two-seed ensemble of §10 is an analysis, not a part of the default report.
+  The studies up to §12 gave their seed-0 screens and three-seed contrasts before this rule.
 - **Identity and split authority.** Join lines by DepMap ModelID or the reviewed ID in
   `configs/benchmarks/sl_line_identities.csv` (Cellosaurus accession or `SL-<study>-<line>`), never by informal name
   (`K-562` ≠ `K562`). A line needs basal scRNA and study labels to enter the single-cell SL split; measured GeneEffect
