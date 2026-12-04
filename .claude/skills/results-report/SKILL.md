@@ -17,6 +17,25 @@ main presentation, and name every row by what it is, not by an internal label.
 table). After it, give the stage-one numbers of the reader behind the SL model (per-line residual Spearman,
 whole-line Pearson, MSE). Stage-one accuracy is not a goal: never present it as the headline or as a bar for SL work.
 
+**SL result tables (the user's rule of 2026-12-04).** A reported SL result has two rows for each model:
+
+1. **Mean of three seeds** (seeds 0, 1, 2): each line's metrics, the mean over the three runs.
+2. **Two-seed ensemble**: the mean of two runs' scores, each scaled in a line; the mean over the three pairs of seeds.
+
+And two tables, each with the two rows for every model:
+
+1. The mean of the four metrics on validation (17 lines), on the 16 test lines, and on the 5 test lines without
+   measured GeneEffect.
+2. Every metric (normalized AUPRC, AUROC, recall and NDCG in the top 10%) on the 16 test lines, and every metric on
+   the 5 test lines.
+
+Contrasts with bootstrap intervals follow, paired by line with the three seeds held fixed.
+`src.experiments.sl.late_fusion` gives the two kinds of rows and the contrasts (its Tables 1 to 4; a config like
+`configs/sl/late_fusion_knowledge.yaml` with the default as `reference`). **No table of seed 0 alone**, but for arms
+in development: the seed-0 screen of a study, with "seed 0, development" in its caption. A result of a study, a run
+page's headline, the status page, `model-status.html` and `CLAUDE.md` give the three-seed numbers. The default is
+trained again at the code of the study, at the three seeds.
+
 Report in chat by default: one line on what ran (config, host, code SHA, seed), the result tables, then a short
 **Reading** section of bold one-line findings, each backed by a table. Never write a new `README.md` (or any other
 Markdown record) for a run, an analysis or a results folder; a run's record is its `summary.html`. The `README.md`
