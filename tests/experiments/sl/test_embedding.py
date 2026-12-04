@@ -1447,6 +1447,8 @@ def test_each_review_arm_is_the_default_with_one_change():
     assert embedding.load_config(Path("configs/sl/review_clip.yaml")) == (
         base | clipped
     )
+    one = embedding.load_config(Path("configs/sl/review_clip_stage_one.yaml"))
+    assert one == base | {"stage_one": clipped["stage_one"]}
     both = embedding.load_config(Path("configs/sl/review_clip_input_norm.yaml"))
     assert both == base | clipped | {"model": base["model"] | {"input_norm": True}}
     pair = embedding.load_config(Path("configs/sl/knowledge_pair_attention.yaml"))
