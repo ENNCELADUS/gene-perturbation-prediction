@@ -1,0 +1,30 @@
+# Late fusion without training (architecture review, Gate 2, the two basal inputs together, first step): the mean of
+# the scores of two finished runs of the fusion study (SL protocol §28), each scaled in a line. The run with the basal
+# mean token alone (FiLM) and the run with the Tx1 mean cell embedding alone (conditional adapter), against the mean of
+# two seeds of one of them, and against the default. No model is trained and no file of a run is changed.
+# `.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion.yaml --run-id late_fusion_seeds012` (CPU)
+kind: sl_late_fusion
+seed: 0
+output_root: outputs/sl
+task: late_fusion
+# the held-out rows and their labels: the scores table of the fusion study's harness run
+rows: outputs/sl/benchmark_baselines/benchmark_fusion_seed0/scores.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+top_k: 20
+bootstrap: 1000
+# the arm whose single run and two-seed mean are the controls of each mean of two arms
+reference: default
+# each arm and the score file of its run at each seed
+runs:
+  basal mean token alone, FiLM:
+    - outputs/sl/embedding/fusion_token_film_seed0_fusion/scores/embedding.parquet
+    - outputs/sl/embedding/fusion_token_film_seed1_fusion/scores/embedding.parquet
+    - outputs/sl/embedding/fusion_token_film_seed2_fusion/scores/embedding.parquet
+  mean cell embedding alone, adapter:
+    - outputs/sl/embedding/fusion_cell_mean_adapter_seed0_fusion/scores/embedding.parquet
+    - outputs/sl/embedding/fusion_cell_mean_adapter_seed1_fusion/scores/embedding.parquet
+    - outputs/sl/embedding/fusion_cell_mean_adapter_seed2_fusion/scores/embedding.parquet
+  default:
+    - outputs/sl/embedding/head_linear_seed0_fusion/scores/embedding.parquet
+    - outputs/sl/embedding/head_linear_seed1_fusion/scores/embedding.parquet
+    - outputs/sl/embedding/head_linear_seed2_fusion/scores/embedding.parquet

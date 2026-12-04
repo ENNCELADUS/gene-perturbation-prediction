@@ -732,6 +732,17 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 hpc/run.sh sl-target-
     configs/sl/target_options.yaml --run-id target_options_seed0 --workers "$(nproc)"
 ```
 
+`src.experiments.sl.late_fusion` (no `hpc/run.sh` command) fuses finished SL runs without training: the mean of two
+runs' scores, each scaled in a line. It reports each arm's single runs, the mean of two seeds of an arm and the mean of
+two arms, with per-line differences and the agreement of two runs (architecture review, Gate 2, the two basal inputs
+together). It reads a harness run's `scores.parquet` for the held-out rows. Outputs:
+`outputs/sl/late_fusion/<run id>/results.md` and `metrics.json`.
+
+```bash
+OMP_NUM_THREADS=4 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion.yaml \
+    --run-id late_fusion_seeds012
+```
+
 ## The `linear-model` command
 
 `hpc/run.sh linear-model CONFIG [--run-id <id>] [--experiments A,B]` runs the experiment runner of the linear model
