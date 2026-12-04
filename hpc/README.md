@@ -532,16 +532,20 @@ hpc/run.sh sl-baselines configs/sl/benchmark_fusion.yaml --run-id benchmark_fusi
 ```
 
 The knowledge stream (SL protocol §11), seven arms on the default, one for each GPU of the two containers, then
-their harness (CPU, on one port):
+their harness (CPU, on one port). The adapter and the bilinear arm have the tag `knowledge`; the five arms that read
+the block `ContextRead` were trained again with the block of SL protocol §12 and have the tag `review`:
 
 ```bash
-(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag knowledge --shard 0/2 configs/sl/knowledge_*.yaml) \
-  > outputs/launches/sl_embedding_knowledge_shard0.log 2>&1 < /dev/null &   # port 30757; --shard 1/2 on port 30838
-hpc/run.sh sl-baselines configs/sl/benchmark_knowledge.yaml --run-id benchmark_knowledge_seed0
-# seeds 1 and 2 of two arms (one seed on each port), then the three seeds against the default's (CPU)
-(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1 --seed 1 --tag knowledge configs/sl/knowledge_attention.yaml \
-  configs/sl/knowledge_adapter.yaml > outputs/launches/sl_embedding_knowledge_seed1.log 2>&1 < /dev/null &)
-.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_knowledge.yaml --run-id late_fusion_knowledge_seeds012
+(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag knowledge configs/sl/knowledge_adapter.yaml \
+  configs/sl/knowledge_bilinear.yaml > outputs/launches/sl_embedding_knowledge.log 2>&1 < /dev/null &)
+(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag review configs/sl/knowledge_*attention*.yaml \
+  > outputs/launches/sl_embedding_review_block.log 2>&1 < /dev/null &)
+hpc/run.sh sl-baselines configs/sl/benchmark_knowledge.yaml --run-id benchmark_knowledge_seed0_review
+# seeds 1 and 2 of two arms (--tag knowledge for the adapter, --tag review for attention), then the three seeds
+# against the default's (CPU)
+(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0 --seed 1 --tag review configs/sl/knowledge_attention.yaml \
+  > outputs/launches/sl_embedding_review_attention_seed1.log 2>&1 < /dev/null &)
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_knowledge.yaml --run-id late_fusion_knowledge_seeds012_review
 ```
 
 The training review (SL protocol §12): the default with a gradient norm limit, and with the limit and the input norm,

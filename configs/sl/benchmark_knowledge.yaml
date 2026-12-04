@@ -2,9 +2,10 @@
 # vector as a function of the gene's knowledge tokens. Seven arms on the default (`head_linear`, seed 0 of the fusion
 # study), each with its control without the context token (`<arm>_no_context`: the same run scored with the token
 # removed, no refit). Arms are compared by the validation mean of the four ranking metrics with a paired line bootstrap
-# (SL protocol §3; Tables 5 and 8 of the report). Our runs, each trained at one commit as `<config>_seed0_knowledge`:
-#   hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag knowledge configs/sl/knowledge_*.yaml
-#   hpc/run.sh sl-baselines configs/sl/benchmark_knowledge.yaml --run-id benchmark_knowledge_seed0  (CPU)
+# (SL protocol §3; Tables 5 and 8 of the report). Our runs: the adapter and the bilinear arm as `<config>_seed0_knowledge`;
+# the five arms that read the block `ContextRead` as `<config>_seed0_review`, trained again with the block of SL protocol §12:
+#   hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag review configs/sl/knowledge_*attention*.yaml
+#   hpc/run.sh sl-baselines configs/sl/benchmark_knowledge.yaml --run-id benchmark_knowledge_seed0_review  (CPU)
 kind: sl_benchmark_baselines
 seed: 0
 output_root: outputs/sl
@@ -20,18 +21,18 @@ extra_scores:
   head_linear: outputs/sl/embedding/head_linear_seed0_fusion/scores/embedding.parquet
   knowledge_adapter: outputs/sl/embedding/knowledge_adapter_seed0_knowledge/scores/embedding.parquet
   knowledge_bilinear: outputs/sl/embedding/knowledge_bilinear_seed0_knowledge/scores/embedding.parquet
-  knowledge_attention: outputs/sl/embedding/knowledge_attention_seed0_knowledge/scores/embedding.parquet
-  knowledge_attention_joint: outputs/sl/embedding/knowledge_attention_joint_seed0_knowledge/scores/embedding.parquet
-  knowledge_attention_full_text: outputs/sl/embedding/knowledge_attention_full_text_seed0_knowledge/scores/embedding.parquet
-  knowledge_pair_attention: outputs/sl/embedding/knowledge_pair_attention_seed0_knowledge/scores/embedding.parquet
-  knowledge_pair_attention_no_text: outputs/sl/embedding/knowledge_pair_attention_no_text_seed0_knowledge/scores/embedding.parquet
+  knowledge_attention: outputs/sl/embedding/knowledge_attention_seed0_review/scores/embedding.parquet
+  knowledge_attention_joint: outputs/sl/embedding/knowledge_attention_joint_seed0_review/scores/embedding.parquet
+  knowledge_attention_full_text: outputs/sl/embedding/knowledge_attention_full_text_seed0_review/scores/embedding.parquet
+  knowledge_pair_attention: outputs/sl/embedding/knowledge_pair_attention_seed0_review/scores/embedding.parquet
+  knowledge_pair_attention_no_text: outputs/sl/embedding/knowledge_pair_attention_no_text_seed0_review/scores/embedding.parquet
   knowledge_adapter_no_context: outputs/sl/embedding/knowledge_adapter_seed0_knowledge/scores/embedding_no_context.parquet
   knowledge_bilinear_no_context: outputs/sl/embedding/knowledge_bilinear_seed0_knowledge/scores/embedding_no_context.parquet
-  knowledge_attention_no_context: outputs/sl/embedding/knowledge_attention_seed0_knowledge/scores/embedding_no_context.parquet
-  knowledge_attention_joint_no_context: outputs/sl/embedding/knowledge_attention_joint_seed0_knowledge/scores/embedding_no_context.parquet
-  knowledge_attention_full_text_no_context: outputs/sl/embedding/knowledge_attention_full_text_seed0_knowledge/scores/embedding_no_context.parquet
-  knowledge_pair_attention_no_context: outputs/sl/embedding/knowledge_pair_attention_seed0_knowledge/scores/embedding_no_context.parquet
-  knowledge_pair_attention_no_text_no_context: outputs/sl/embedding/knowledge_pair_attention_no_text_seed0_knowledge/scores/embedding_no_context.parquet
+  knowledge_attention_no_context: outputs/sl/embedding/knowledge_attention_seed0_review/scores/embedding_no_context.parquet
+  knowledge_attention_joint_no_context: outputs/sl/embedding/knowledge_attention_joint_seed0_review/scores/embedding_no_context.parquet
+  knowledge_attention_full_text_no_context: outputs/sl/embedding/knowledge_attention_full_text_seed0_review/scores/embedding_no_context.parquet
+  knowledge_pair_attention_no_context: outputs/sl/embedding/knowledge_pair_attention_seed0_review/scores/embedding_no_context.parquet
+  knowledge_pair_attention_no_text_no_context: outputs/sl/embedding/knowledge_pair_attention_no_text_seed0_review/scores/embedding_no_context.parquet
 top_k: 20
 bootstrap: 1000
 paired_differences:
