@@ -809,7 +809,8 @@ of the queue runs):
   score. The default reads the line (−0.031 on the 16 test lines with another line's input).
 - **The input holds more than the model learns.** A ridge from the mean Tx1 cell embedding to the line part of
   GeneEffect has a per-line residual Spearman of 0.146 (5 folds of the 928 fit lines; 0.136 on the 47 SL training
-  lines); from the expression row 0.158 (0.165). The model's Tx1 path has 0.02 to 0.07.
+  lines); from the expression row 0.158 (0.165). The model's Tx1 path has 0.02 to 0.07. The embedding as 32 to 128
+  principal components, read by least squares: 0.122 to 0.128 (0.119 on the SL training lines at 64 components).
 - **The cell token map trains badly, without a dead unit.** 666,400 weights for 928 lines at a weight decay of 0.01;
   a median gradient of 0.017 to 0.023 against 0.47 to 0.50 for the gene encoder; the training loss falls for 7 epochs
   (0.268 to 0.167) and the stop loss is lowest at epoch 3 to 4.
