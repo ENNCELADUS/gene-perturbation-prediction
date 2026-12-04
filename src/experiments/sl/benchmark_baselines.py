@@ -276,6 +276,27 @@ NAMES |= {
         ("adapter", "conditional adapter fusion"),
     )
 }
+# the knowledge stream (SL protocol §11): the Cellosaurus text of the line changes the
+# gene vector by one form; *_no_context is that run's score with the context token
+# removed (a control, no refit)
+NAMES |= {
+    f"knowledge_{arm}{suffix}": f"linear head, Cellosaurus text, {form}{control}"
+    for arm, form in (
+        ("adapter", "conditional adapter on the gene vector, after the backbone"),
+        ("bilinear", "low-rank bilinear change of the gene vector, after the backbone"),
+        ("attention", "attention over the gene's knowledge tokens, after the backbone"),
+        ("attention_joint", "attention over the gene's knowledge tokens, joint"),
+        ("attention_full_text",
+         "attention over the gene's knowledge tokens, full text, after the backbone"),
+        ("pair_attention", "attention over the knowledge tokens of the pair"),
+        ("pair_attention_no_text",
+         "attention over the knowledge tokens of the pair, a constant token in place "
+         "of the text (trained control)"),
+    )
+    for suffix, control in (
+        ("", ""), ("_no_context", ", scored without the context token (control)"),
+    )
+}  # fmt: skip
 # the stored runs of the baselines that the fidelity fixes changed (SL protocol §6)
 NAMES |= {
     f"{name}_before_fixes": f"{NAMES[name]}, before the fidelity fixes"
@@ -288,7 +309,8 @@ NAMES |= {
 NOT_MODELS = {
     "measured_geneeffect", "kebabci_paralog", "labels", "random",
     *(name for name in NAMES
-      if name.endswith(("_no_cells", "_before_fixes", "_pooled_cells"))),
+      if name.endswith(("_no_cells", "_before_fixes", "_pooled_cells",
+                        "_no_context"))),
 }  # fmt: skip
 #: Scorers ranked beside each partial scorer on the rows it covers (Table 4).
 COVERED_WITH = ("pair_identity", "labels", "random")

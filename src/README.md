@@ -52,7 +52,7 @@ track's commands live in `experiments/<track>/`. Retired scripts are removed fro
 ### `model/`
 
 - `losses`: GeneEffect training objectives on residual-unit predictions.
-- `sl_embedding`: The gene-knowledge, cell-set model (SL protocol §5): a gene vector from frozen gene sources plus a free deviation, a line as its basal mean token plus a set of basal cell tokens, a reading in which each gene weights the line's cells in its own way, and a pair head on the gene-in-line embeddings.
+- `sl_embedding`: The gene-knowledge, cell-set model (SL protocol §5): a gene vector from frozen gene sources plus a free deviation, a line as its basal mean token plus a set of basal cell tokens, a reading in which each gene weights the line's cells in its own way, and a pair head on the gene-in-line embeddings; a knowledge context (SL protocol §11) changes the gene vector by the line's text and the gene's knowledge tokens.
 - `stage_one`: Stage-one architecture arms (PIE stage-one design §3.3; GeneEffect protocol §8) and the per-gene reader (GeneEffect protocol §8).
 - `tx1`: Tx1-3B (Tahoe-x1) loaded from its released safetensors without flash-attn, its basal-cell ``EncoderFn``, and its encoder of each gene's mean contextual embedding.
 

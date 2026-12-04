@@ -50,6 +50,17 @@ constant offset between the two inputs on the fit lines that have both
 form of the fusion of a gene vector with the basal state
 (``src.model.sl_embedding.FUSIONS``).
 
+``model.knowledge_context`` (``null`` for none; SL protocol §11) is a context input that
+changes the gene vector and not the basal state (``src.model.sl_embedding``,
+``KNOWLEDGE_FORMS``): its ``table`` and ``components`` (as a context input; ``table:
+null`` with an attention form: no input, a constant token, the trained control), its
+``form``, and its schedule. ``joint: true``: the form trains with the backbone from the
+first step of stage one. ``joint: false``: stage one has two parts, the model without
+the form, then the context token map and the form alone on the frozen backbone, with
+the weight decay ``weight_decay`` and the same early stop. The pair-level form is a part
+of the pair head: it trains in stage two alone (``joint: false``, ``weight_decay:
+null``). A knowledge context needs ``line_term: null``.
+
 The line term (config section ``line_term``; ``null`` for none) trains last, on the
 chosen phase; with ``line_term.joint`` it trains with the whole model in each
 whole-model phase of stage two instead. The score of a row (line c, pair A, B) is
@@ -93,7 +104,9 @@ input), ``scores/embedding_other_line.parquet`` (another line's input; with
 each other line) and ``scores/embedding_no_cells.parquet`` (the line's own input
 without its cells); with ``cells.subgroups``,
 ``scores/embedding_pooled_cells.parquet`` (the subgroups of each line pooled to their
-weighted mean); with a line term, ``scores/embedding_line_term.parquet`` (``s``) and
+weighted mean); with a knowledge context, ``scores/embedding_no_context.parquet`` (the
+line's own input without its context token); with a line term,
+``scores/embedding_line_term.parquet`` (``s``) and
 ``scores/embedding_line_term_other_line.parquet`` (``s`` with ``f`` and ``D`` read in
 another line; also ``_2`` and on); ``predictions.parquet`` (the model's GeneEffect of
 the SL lines), ``best.pt``, ``metrics.json`` and ``results.md``."""
@@ -137,6 +150,7 @@ from src.model.sl_embedding import (
     GENE_MERGES,
     HEADS,
     CONTEXT_MERGES,
+    KNOWLEDGE_FORMS,
     PAIR_WIDTH,
     GeneLineModel,
     Line,
@@ -151,7 +165,7 @@ log = logging.getLogger(__name__)
 SCORER = "embedding"
 SECTIONS = {
     "model": {"hidden", "head_hidden", "head", "fusion", "gene_context_inputs",
-              "context_inputs"},
+              "context_inputs", "knowledge_context"},
     "cells": {"per_step", "dropout", "mean_token_dropout", "subgroups"},
     "stage_one": {"max_epochs", "patience", "learning_rate", "weight_decay",
                   "lines_per_step", "genes_per_step"},
@@ -219,6 +233,31 @@ def load_config(path: Path) -> dict[str, Any]:
             raise ValueError(
                 f"model.context_inputs.{name}.merge: one of {CONTEXT_MERGES}"
             )
+    knowledge = model["knowledge_context"]
+    if knowledge is not None:
+        require_keys(
+            knowledge, {"table", "components", "form", "joint", "weight_decay"},
+            "model.knowledge_context",
+        )  # fmt: skip
+        form = knowledge["form"]
+        if form not in KNOWLEDGE_FORMS:
+            raise ValueError(
+                f"model.knowledge_context.form: one of {KNOWLEDGE_FORMS}, not {form!r}"
+            )
+        two_parts = form != "pair_attention" and not knowledge["joint"]
+        if (
+            term is not None
+            or (knowledge["table"] is None and form not in ("attention",
+                                                            "pair_attention"))
+            or (form == "pair_attention" and knowledge["joint"])
+            or (knowledge["weight_decay"] is None) == two_parts
+        ):  # fmt: skip
+            raise ValueError(
+                "model.knowledge_context needs no line term; a table, but for an "
+                "attention form; joint: false for the pair-level form; and a "
+                "weight_decay only when stage one has the second part (a per-gene "
+                "form with joint: false)"
+            )
     if int(config["eval"]["other_lines"]) < 1:
         raise ValueError("eval.other_lines: 1 or more")
     rate = float(config["cells"]["mean_token_dropout"])
@@ -273,7 +312,9 @@ class Data:
     ``context_inputs`` each context input (lines x width; the last value is the presence
     flag). ``mean_token_dropout`` is the config's ``cells.mean_token_dropout``
     (``mean_token_kept``). With ``cells.subgroups``, ``cells`` holds each line's
-    subgroup centroids and ``prior`` their weights (``subgroup_tokens``)."""
+    subgroup centroids and ``prior`` their weights (``subgroup_tokens``).
+    ``knowledge`` (lines x width; the last value is the presence flag) is the input of
+    the knowledge context (None: none, or the form reads no input)."""
 
     genes: list[str]
     lines: list[str]
@@ -295,6 +336,7 @@ class Data:
     context_inputs: dict[str, Tensor] = field(default_factory=dict)
     mean_token_dropout: float = 0.0
     prior: Tensor | None = None
+    knowledge: Tensor | None = None
 
     @property
     def device(self) -> torch.device:
@@ -302,7 +344,7 @@ class Data:
 
 
 def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
-    term = config["line_term"]
+    term, knowledge = config["line_term"], config["model"]["knowledge_context"]
     return GeneLineModel(
         data.sources,
         expression_dim=data.expression.shape[1],
@@ -322,6 +364,10 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
         line_input="model" if term is None else term["input"],
         pair_in_line=0 if data.pair_index is None else PAIR_WIDTH,
         fusion=config["model"]["fusion"],
+        knowledge=None if knowledge is None else (
+            knowledge["form"],
+            None if data.knowledge is None else data.knowledge.shape[1],
+        ),
         cell_readout=None if data.prior is None else (
             int(config["cells"]["subgroups"]["hidden"]),
             int(config["cells"]["subgroups"]["heads"]),
@@ -407,6 +453,7 @@ def line_tokens(
         {name: table[at] for name, table in data.context_inputs.items()},
         mean_token_kept(mask, data.mean_token_dropout, generator),
         prior,
+        None if data.knowledge is None else data.knowledge[at],
     )  # fmt: skip
     return block._replace(genes={n: t[at] for n, t in data.gene_context_inputs.items()})
 
@@ -445,14 +492,21 @@ def dependency_loss(
 
 @torch.no_grad()
 def predict_dependency(
-    model: GeneLineModel, data: Data, lines: Tensor, config: Mapping[str, Any]
+    model: GeneLineModel,
+    data: Data,
+    lines: Tensor,
+    config: Mapping[str, Any],
+    context: bool = True,
 ) -> Tensor:
-    """``z`` (lines x genes, on the CPU) with every cell of each line."""
+    """``z`` (lines x genes, on the CPU) with every cell of each line; without the
+    context token of the knowledge context when ``context`` is false."""
     u = model.gene_vectors()[:-1]
     chunk = int(config["eval"]["genes_per_chunk"])
     out = torch.empty(len(lines), len(u))
     for i, line in enumerate(lines.tolist()):
         tokens = line_tokens(model, data, torch.tensor([line]), None, None)
+        if not context:
+            tokens = tokens._replace(context=None)
         for part in torch.arange(len(u), device=u.device).split(chunk):
             out[i, part.cpu()] = model.dependency(u[part], tokens, tokens.of(part))[
                 0
@@ -474,13 +528,22 @@ def fit_dependency(
     data: Data,
     config: Mapping[str, Any],
     generator: torch.Generator,
+    parameters: Sequence[torch.nn.Parameter] | None = None,
+    weight_decay: float | None = None,
 ) -> list[dict[str, Any]]:
     """Stage one. Leaves ``model`` at the epoch with the lowest loss on the SL
-    training lines (epoch 0, the untrained model, is a candidate)."""
+    training lines (epoch 0, the model as it comes in, is a candidate).
+    ``parameters``: what trains (default: the backbone), with ``weight_decay``
+    (default: the stage's); every other parameter is frozen."""
     train = config["stage_one"]
+    parameters = model.backbone() if parameters is None else list(parameters)
+    trained = {id(p) for p in parameters}
+    for parameter in model.parameters():
+        parameter.requires_grad_(id(parameter) in trained)
     optimizer = torch.optim.AdamW(
-        model.backbone(), lr=train["learning_rate"], weight_decay=train["weight_decay"]
-    )
+        parameters, lr=train["learning_rate"],
+        weight_decay=train["weight_decay"] if weight_decay is None else weight_decay,
+    )  # fmt: skip
     best = stop_loss(model, data, config)
     state, bad = copy.deepcopy(model.state_dict()), 0
     history = [{"epoch": 0, "train_loss": None, "stop_loss": best}]
@@ -517,6 +580,8 @@ def fit_dependency(
             if bad >= int(train["patience"]):
                 break
     model.load_state_dict(state)
+    for parameter in model.parameters():
+        parameter.requires_grad_(True)
     return history
 
 
@@ -698,7 +763,9 @@ def basal_input_controls(
     ``other_lines``; ``no_cells``, the line's own input without its cells, so the
     difference from the score is what the cells add; with soft subgroups,
     ``pooled_cells``, the subgroups of each line pooled to their weighted mean, so
-    the difference from the score is what their spread adds."""
+    the difference from the score is what their spread adds; with a knowledge
+    context, ``no_context``, the line's own input without its context token, so the
+    difference from the score is what the knowledge context adds."""
     every = np.arange(len(data.rows))
 
     def absent(tables: Mapping[str, Tensor]) -> dict[str, Tensor]:
@@ -725,6 +792,11 @@ def basal_input_controls(
         out["pooled_cells"] = pair_scores(
             model, data, pairs, every, config,
             lambda line: one_line(model, data, line, None, None, pooled=True),
+        )  # fmt: skip
+    if model.knowledge_form is not None:
+        out["no_context"] = pair_scores(
+            model, data, pairs, every, config,
+            lambda line: one_line(model, data, line, None, None)._replace(context=None),
         )  # fmt: skip
     return out
 
@@ -1073,7 +1145,9 @@ def choose_phase(phases: Sequence[Mapping[str, Any]]) -> int:
 def train(
     model: GeneLineModel, data: Data, config: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """Stage one, then stage two's phases; picks the phase by ``choose_phase``. With
+    """Stage one (in two parts with a knowledge context that trains after the
+    backbone: the model without the form, then the context token map and the form
+    alone), then stage two's phases; picks the phase by ``choose_phase``. With
     a ``line_term`` config, the line term then trains on that phase, and ``model`` is
     left at its best epoch. With ``line_term.joint``, the line term trains in each
     whole-model phase instead (the frozen phase is as without it: the untrained line
@@ -1082,7 +1156,22 @@ def train(
     term = config["line_term"]
     joint = term is not None and term["joint"]
     pairs = pair_rows(data, config)
-    stage_one = fit_dependency(model, data, config, generator)
+    knowledge = config["model"]["knowledge_context"]
+    # the second part of stage one: a per-gene form that does not train jointly
+    second = [] if knowledge is None or knowledge["joint"] else [
+        p for p in model.knowledge_parameters()
+        if id(p) not in {id(q) for q in model.head_parameters()}
+    ]  # fmt: skip
+    later = {id(p) for p in second}
+    stage_one = fit_dependency(
+        model, data, config, generator,
+        [p for p in model.backbone() if id(p) not in later],
+    )  # fmt: skip
+    knowledge_history = None
+    if second:
+        knowledge_history = fit_dependency(
+            model, data, config, generator, second, float(knowledge["weight_decay"])
+        )
     phases = []
     frozen, score, history = fit_pairs(model, data, pairs, config, generator, None)
     model.load_state_dict(frozen)
@@ -1102,6 +1191,7 @@ def train(
     every = np.arange(len(data.rows))
     result = {
         "stage_one": stage_one,
+        "knowledge_history": knowledge_history,
         "phases": phases,
         "chosen": chosen,
         "scores": pair_scores(model, data, pairs, every, config),
@@ -1128,12 +1218,17 @@ def train(
 
 
 def geneeffect_table(
-    model: GeneLineModel, data: Data, lines: Sequence[str], config: Mapping[str, Any]
+    model: GeneLineModel,
+    data: Data,
+    lines: Sequence[str],
+    config: Mapping[str, Any],
+    context: bool = True,
 ) -> pd.DataFrame:
-    """The model's GeneEffect of ``lines`` (lines x genes): ``centre + z scale``."""
+    """The model's GeneEffect of ``lines`` (lines x genes): ``centre + z scale``;
+    ``context``: as ``predict_dependency``."""
     position = {m: i for i, m in enumerate(data.lines)}
     z = predict_dependency(
-        model, data, torch.tensor([position[m] for m in lines]), config
+        model, data, torch.tensor([position[m] for m in lines]), config, context
     ).numpy()
     return pd.DataFrame(
         data.centre + z * data.scale, index=list(lines), columns=data.genes
@@ -1649,6 +1744,11 @@ def load_data(
         name: read_context_input(Path(spec["table"]), lines, fit, spec["components"])
         for name, spec in config["model"]["context_inputs"].items()
     }
+    spec, knowledge = config["model"]["knowledge_context"], None
+    if spec is not None and spec["table"] is not None:
+        knowledge = read_context_input(
+            Path(spec["table"]), lines, fit, spec["components"]
+        )
     pairs = None
     if config["line_term"] is not None and config["line_term"]["pair_in_line"]:
         pairs = {
@@ -1689,6 +1789,7 @@ def load_data(
         context_inputs={
             n: torch.from_numpy(a).to(device) for n, a in context_inputs.items()
         },
+        knowledge=None if knowledge is None else torch.from_numpy(knowledge).to(device),
     )
     sides = {"fit": fit} | {
         s: sorted(set(rows.loc[rows["split"] == s, "model_id"]))
@@ -1749,6 +1850,12 @@ def load_data(
             n: with_input(a[:, -1] > 0) for n, a in context_inputs.items()
         },
         "context_input_width": {n: a.shape[1] - 1 for n, a in context_inputs.items()},
+        "lines_with_knowledge_context": None
+        if knowledge is None
+        else with_input(knowledge[:, -1] > 0),
+        "knowledge_context_width": None
+        if knowledge is None
+        else knowledge.shape[1] - 1,
     }
     return data, base, counts_record
 
@@ -1796,6 +1903,13 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
                 if m in base.gene_effect.index]  # fmt: skip
     predicted = geneeffect_table(model, data, labelled, config)
     predicted.astype("float32").to_parquet(run_dir / "predictions.parquet")
+    # a per-gene form of the knowledge context: the same reading without the token
+    no_context = None
+    if model.knowledge_form not in (None, "pair_attention"):
+        no_context = stage_one_metrics(
+            geneeffect_table(model, data, labelled, config, context=False),
+            base.gene_effect, base.definitions, sides,
+        )  # fmt: skip
     metrics = {
         "run_id": run_id,
         "counts": counts,
@@ -1809,7 +1923,9 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
         "stage_one_base": stage_one_metrics(
             predicted * 0 + data.m_g, base.gene_effect, base.definitions, sides
         ),
+        "stage_one_no_context": no_context,
         "stage_one_history": result["stage_one"],
+        "knowledge_history": result["knowledge_history"],
         "phases": result["phases"],
         "chosen_phase": result["chosen"],
     }
@@ -1821,7 +1937,8 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
 def results_markdown(metrics: Mapping[str, Any]) -> str:
     """Table 1, SL on the benchmark; Table 2, the line term; Table 3, the stage-one
     numbers; Table 4, the phases of stage two and the line term; Table 5, the epochs
-    of stage one."""
+    of stage one; Table 6, with a knowledge context that trains after the backbone,
+    the epochs of the second part of stage one."""
     sl, one, counts = metrics["sl"], metrics["stage_one"], metrics["counts"]
     base = metrics["stage_one_base"]
     line_sl, line_term = metrics["sl_line_term"], metrics["line_term"]
@@ -1904,8 +2021,12 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
         "| --- |" + " ---: |" * (2 * len(keys)),
         *(f"| {name} | " + " | ".join(cell(table[s].get(k)) for k, _ in keys
                                       for s in ("val", "test")) + " |"
-          for name, table in (("Gene-knowledge, cell-set model", one),
-                              ("Gene mean of the fit lines", base))),
+          for name, table in (
+              ("Gene-knowledge, cell-set model", one),
+              *([] if metrics["stage_one_no_context"] is None else
+                [("The model without its context token",
+                  metrics["stage_one_no_context"])]),
+              ("Gene mean of the fit lines", base))),
         "",
         "**Table 4.** Stage two: validation normalized AUPRC of each phase at its "
         "best epoch. The chosen phase (bold) has the highest. The line term, when the "
@@ -1933,6 +2054,17 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
         *(f"| {r['epoch']} | {cell(r['train_loss'])} | {r['stop_loss']:.4f} |"
           for r in metrics["stage_one_history"]),
         "",
+        *([] if metrics["knowledge_history"] is None else [
+            "**Table 6.** Stage one, second part: the context token map and the "
+            "knowledge form train alone on the frozen backbone; the same loss "
+            "(lower is better). Epoch 0 is the model of Table 5's best epoch.",
+            "",
+            "| Epoch | Training loss | Loss on the SL training lines |",
+            "| ---: | ---: | ---: |",
+            *(f"| {r['epoch']} | {cell(r['train_loss'])} | {r['stop_loss']:.4f} |"
+              for r in metrics["knowledge_history"]),
+            "",
+        ]),
         f"Stage-one fit lines: {counts['fit_lines']:,} "
         f"({counts['fit_lines_with_cells']:,} with cells); left out: "
         f"{counts['sl_lines_left_out']} lines with an SL label and "

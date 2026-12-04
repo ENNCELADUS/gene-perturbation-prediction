@@ -80,6 +80,29 @@ reads the mean cell embedding.
 token maps end in a zero layer, so the untrained ``h`` is 0 and they give 0 (``film``
 and ``adaln_zero`` start at ``V = u``); a zero layer on a zero input would not train.
 
+A knowledge context (``knowledge``; SL protocol §11) is a context input ``x(c)`` that
+changes the gene vector and not the basal state. ``e(c) = T(x(c))`` is the context
+token and ``p_gs`` are the knowledge tokens of a gene, the terms of ``u_g``
+(``KNOWLEDGE_FORMS``):
+
+    u_g(c)   = u_g + D_g(c)          V(g, c) = fuse(u_g(c), h_g(c))
+    adapter          D = A([u_g ; e]) - A([u_g ; 0]),  A as the ``adapter`` fusion
+    bilinear         D = W_o((P_u u_g) * (P_e e))
+    attention        D = O(the change of the context token in one block in which it
+                     reads the gene's knowledge tokens; ``ContextRead``)
+    pair_attention   s(c, A, B) = head(...) + w . (the change of the context token in
+                     the same block on the knowledge tokens of A and of B)
+
+The cells' weights keep the query on ``u_g``, so ``h_g(c)`` does not change. ``W_up``,
+``W_o``, ``O`` and ``w`` are zero layers, so the untrained model is the model without
+the form; ``T`` is not one. A line without the input (a presence flag of 0), a ``Line``
+without ``context`` and a gene without a vector have ``D = 0`` and no pair term. A
+change of ``u_g`` that is the same for every gene (FiLM, an added token) is not a
+form: with the Hadamard fusion it is the ``film`` and ``head_film`` merges above. With
+the two attention forms ``gene_vectors`` holds each gene's vector and then its
+knowledge tokens (width x (1 + sources)); ``embed``, ``gene_pair`` and ``pair`` take
+that row.
+
 ``z`` is the scaled GeneEffect stage one trains on; the pair head reads ``V`` and the
 basal cell tokens, never ``z``. The cells' weights are normalised over the cells alone,
 so neither their order nor their number changes the output, and a line without cells
@@ -94,6 +117,7 @@ from typing import NamedTuple
 
 import torch
 from torch import Tensor, nn
+from torch.nn import functional as F
 
 from src.model.stage_one import VIABILITY_WIDTH, GeneEncoder
 
@@ -111,6 +135,10 @@ GENE_MERGES = ("add", "scale")
 FUSIONS = ("hadamard", "concat_mlp", "film", "adaln_zero", "bilinear", "adapter")
 #: The hidden width and the rank of the fusion layers; the adapter's bottleneck.
 FUSION_HIDDEN, ADAPTER_WIDTH = 2 * WIDTH, WIDTH // 2
+#: How a knowledge context changes a gene vector or the pair score (the module
+#: docstring); the forms that read a gene's knowledge tokens.
+KNOWLEDGE_FORMS = ("adapter", "bilinear", "attention", "pair_attention")
+TOKEN_FORMS = ("attention", "pair_attention")
 
 
 class Line(NamedTuple):
@@ -121,7 +149,8 @@ class Line(NamedTuple):
     scale minus one and shift of the pair head; ``genes``, each gene-level context
     input's table of the line (genes + 1, width; the last row is "no gene");
     ``prior`` (k,), the weights of the cells when they are soft subgroups (0 at a
-    pad)."""
+    pad); ``context`` (width + 1,), the context token of the knowledge context and its
+    presence flag (None: the line reads no knowledge context)."""
 
     mean: Tensor
     cells: Tensor | None = None
@@ -130,6 +159,7 @@ class Line(NamedTuple):
     head: Tensor | None = None
     genes: Mapping[str, Tensor] | None = None
     prior: Tensor | None = None
+    context: Tensor | None = None
 
     def of(self, index: Tensor) -> dict[str, Tensor]:
         """The gene-level context inputs of the genes at ``index``."""
@@ -141,6 +171,7 @@ class Line(NamedTuple):
             *(None if t is None else t[i] for t in self[:5]),
             None if self.genes is None else {n: t[i] for n, t in self.genes.items()},
             None if self.prior is None else self.prior[i],
+            None if self.context is None else self.context[i],
         )
 
     def block(self) -> Line:
@@ -149,6 +180,7 @@ class Line(NamedTuple):
             *(None if t is None else t[None] for t in self[:5]),
             None if self.genes is None else {n: t[None] for n, t in self.genes.items()},
             None if self.prior is None else self.prior[None],
+            None if self.context is None else self.context[None],
         )
 
 
@@ -256,6 +288,64 @@ def _fusion(form: str) -> nn.ModuleDict:
     raise ValueError(f"fusion: one of {FUSIONS}, not {form!r}")
 
 
+class ContextRead(nn.Module):
+    """One pre-norm block in which the context token reads a set of knowledge tokens
+    (the form of PIE's ``TransformerBlock``: RMSNorm, attention without a bias in
+    ``heads`` parts, a feed-forward of twice the width). Only the context token's
+    output is read, so only its query is computed. ``kinds``: the type embeddings, 0
+    for the context token and one for each gene source."""
+
+    def __init__(self, kinds: int, heads: int = 4) -> None:
+        super().__init__()
+        self.heads = heads
+        self.kind = nn.Parameter(torch.randn(kinds, WIDTH) * 0.02)
+        self.norm, self.norm_ff = nn.RMSNorm(WIDTH), nn.RMSNorm(WIDTH)
+        self.q, self.k, self.v, self.out = (
+            nn.Linear(WIDTH, WIDTH, bias=False) for _ in range(4)
+        )
+        self.ff = nn.Sequential(
+            nn.Linear(WIDTH, 2 * WIDTH, bias=False), nn.GELU(),
+            nn.Linear(2 * WIDTH, WIDTH, bias=False),
+        )  # fmt: skip
+
+    def forward(self, context: Tensor, tokens: Tensor, kinds: Tensor) -> Tensor:
+        """The change of the ``context`` token (rows, width) in the block: it reads
+        itself and ``tokens`` (rows, n, width; a zero token is absent) of the kinds
+        ``kinds`` (n,). The order of the tokens does not change it."""
+        start = context + self.kind[0]
+        keys = torch.cat([start.unsqueeze(1), tokens + self.kind[kinds]], dim=1)
+        mask = torch.cat(
+            [tokens.new_ones(len(tokens), 1, dtype=torch.bool), tokens.ne(0).any(-1)],
+            dim=1,
+        )
+        keys = self.norm(keys)
+
+        def parts(t: Tensor) -> Tensor:  # (rows, n, width) -> (rows, heads, n, part)
+            return t.unflatten(-1, (self.heads, -1)).transpose(1, 2)
+
+        read = F.scaled_dot_product_attention(
+            parts(self.q(keys[:, :1])), parts(self.k(keys)), parts(self.v(keys)),
+            attn_mask=mask[:, None, None, :],
+        )  # fmt: skip
+        x = start + self.out(read.transpose(1, 2).flatten(-2).squeeze(1))
+        return x + self.ff(self.norm_ff(x)) - start
+
+
+def _knowledge(form: str, sources: int) -> nn.ModuleDict:
+    """The layers of the knowledge form ``form``; each ends in a zero layer."""
+    if form == "adapter":
+        return nn.ModuleDict({"adapter": _mlp(2 * WIDTH, ADAPTER_WIDTH, WIDTH)})
+    if form == "bilinear":
+        layers = _fusion("bilinear")
+    elif form in TOKEN_FORMS:
+        out = nn.Linear(WIDTH, WIDTH if form == "attention" else 1, bias=False)
+        layers = nn.ModuleDict({"read": ContextRead(1 + sources), "out": out})
+    else:
+        raise ValueError(f"knowledge form: one of {KNOWLEDGE_FORMS}, not {form!r}")
+    nn.init.zeros_(layers["out"].weight)
+    return layers
+
+
 def _head(form: str, hidden: int, pair: int) -> nn.Sequential:
     """The layers of the pair head ``form``, in the order ``GeneLineModel.pair`` calls
     them. ``pair``: the width of the ``linear`` and ``mlp`` heads' input."""
@@ -288,7 +378,10 @@ class GeneLineModel(nn.Module):
     of the pair-in-line features the line head reads (0 for none). ``cell_readout``:
     None, or the hidden width of the cell token map and the number of attention heads
     of the subgroup readout (the module docstring). ``fusion``: the form of the fusion
-    of a gene vector with the basal state (``FUSIONS``)."""
+    of a gene vector with the basal state (``FUSIONS``). ``knowledge``: None, or the
+    form of the knowledge context (``KNOWLEDGE_FORMS``) and the width of its input
+    (None: no input, the context token is the block's own type embedding, the same in
+    every line; a trained control of the two attention forms)."""
 
     def __init__(
         self,
@@ -305,6 +398,7 @@ class GeneLineModel(nn.Module):
         pair_in_line: int,
         cell_readout: tuple[int, int] | None = None,
         fusion: str = "hadamard",
+        knowledge: tuple[str, int | None] | None = None,
     ) -> None:
         super().__init__()
         self.fusion_form = fusion
@@ -402,6 +496,30 @@ class GeneLineModel(nn.Module):
             {name: nn.Linear(WIDTH + width, WIDTH)
              for name, (width, merge) in context_inputs.items() if merge == "gate"}
         )  # fmt: skip
+        # the knowledge context is built last: every layer above starts as in the
+        # model without it
+        self.knowledge_form, width = knowledge or (None, None)
+        if (
+            width is None
+            and knowledge is not None
+            and self.knowledge_form not in (TOKEN_FORMS)
+        ):
+            raise ValueError("knowledge: only an attention form reads no input")
+        self.knowledge = (
+            nn.ModuleDict() if knowledge is None
+            else _knowledge(self.knowledge_form, len(sources))
+        )  # fmt: skip
+        self.register_buffer(
+            "kinds", torch.arange(1, len(sources) + 1), persistent=False
+        )
+        # T: linear for the pair-level form, which trains on the SL lines alone
+        self.context_token = (
+            None if width is None
+            else nn.Linear(width, WIDTH) if self.knowledge_form == "pair_attention"
+            else nn.Sequential(
+                nn.Linear(width, hidden), nn.GELU(), nn.Linear(hidden, WIDTH)
+            )
+        )  # fmt: skip
 
     def head_parameters(self) -> list[nn.Parameter]:
         """The parameters of the pair head and of the context inputs that enter it: what
@@ -410,7 +528,14 @@ class GeneLineModel(nn.Module):
             *self.head.parameters(),
             *(p for name, merge in self.context_merge.items() if merge == "head_film"
               for p in self.line_token[name].parameters()),
+            *(self.knowledge_parameters()
+              if self.knowledge_form == "pair_attention" else []),
         ]  # fmt: skip
+
+    def knowledge_parameters(self) -> list[nn.Parameter]:
+        """The parameters of the knowledge context: its token map and its form."""
+        token = [] if self.context_token is None else self.context_token.parameters()
+        return [*token, *self.knowledge.parameters()]
 
     def backbone(self) -> list[nn.Parameter]:
         """Every parameter but those of the pair head (``head_parameters``), the line
@@ -425,9 +550,19 @@ class GeneLineModel(nn.Module):
 
     def gene_vectors(self) -> Tensor:
         """``u`` for every gene, then one zero row: index -1 is a gene without a
-        vector (an anchor that is a drug or outside the gene axis)."""
+        vector (an anchor that is a drug or outside the gene axis). With an attention
+        form of the knowledge context, each row also holds the gene's knowledge
+        tokens (the module docstring)."""
         u = self.source_vectors()
-        return u + torch.cat([self.deviation, u.new_zeros(1, WIDTH)])
+        u = u + torch.cat([self.deviation, u.new_zeros(1, WIDTH)])
+        if self.knowledge_form not in TOKEN_FORMS:
+            return u
+        vectors = {n: getattr(self, f"vectors_{n}") for n in self.source_names}
+        present = {n: getattr(self, f"present_{n}") for n in self.source_names}
+        tokens = torch.cat(self.gene_encoder.parts(vectors, present), dim=-1)
+        return torch.cat(
+            [u, torch.cat([tokens, tokens.new_zeros(1, tokens.shape[1])])], dim=-1
+        )
 
     def source_vectors(self) -> Tensor:
         """``u0``, the gene encoder's output without the deviation, for every gene,
@@ -452,13 +587,16 @@ class GeneLineModel(nn.Module):
         inputs: Mapping[str, Tensor] | None = None,
         keep_mean: Tensor | None = None,
         prior: Tensor | None = None,
+        context: Tensor | None = None,
     ) -> Line:
         """A block of lines: ``expression`` (lines, genes), the padded ``cells``
         (lines, k, cell_dim) with their ``mask``, and each context input of ``inputs``
         (lines, width), merged by its layer. A line whose ``keep_mean`` (lines, bool)
         is false has a zero basal mean token and reads its cells alone. ``prior``
-        (lines, k): the weights of the cells when they are soft subgroups. ``genes`` of
-        the result is not set."""
+        (lines, k): the weights of the cells when they are soft subgroups.
+        ``context`` (lines, width): the input of the knowledge context, its last
+        value the presence flag (None: the lines read none). ``genes`` of the result
+        is not set."""
         mean = self.mean_token(expression)
         if keep_mean is not None:
             mean = mean * keep_mean.unsqueeze(-1).to(mean.dtype)
@@ -485,7 +623,14 @@ class GeneLineModel(nn.Module):
             else:
                 out = out.view(len(out), 2, -1)
                 head = out if head is None else head + out
-        return Line(mean, cells, mask, scale, head, prior=prior)
+        if self.knowledge_form is not None and self.context_token is None:
+            # no input: a zero token (the block adds its type embedding), present
+            context = mean.new_zeros(len(mean), WIDTH + 1)
+            context[:, -1] = 1.0
+        elif context is not None:
+            context = context.float()
+            context = torch.cat([self.context_token(context), context[:, -1:]], dim=-1)
+        return Line(mean, cells, mask, scale, head, prior=prior, context=context)
 
     def weights(self, u: Tensor, cells: Tensor, mask: Tensor) -> Tensor:
         """Each gene's weights over each line's cells, (lines, genes, k); zero for a
@@ -539,6 +684,31 @@ class GeneLineModel(nn.Module):
             v = u + f["adapter"](torch.cat([u, h], dim=-1))
         return v * u.ne(0).any(dim=-1, keepdim=True).to(v.dtype)
 
+    def change(self, u: Tensor, tokens: Tensor, context: Tensor | None) -> Tensor:
+        """``D``, the change of the gene vectors ``u`` (..., width) by the knowledge
+        context ``context`` (..., width + 1; ``Line.context``), which broadcast;
+        ``tokens`` (..., sources x width): the genes' knowledge tokens (read by the
+        ``attention`` form alone). Zero without a per-gene form, without a context,
+        for a line without the input and for a gene without a vector."""
+        form, f = self.knowledge_form, self.knowledge
+        if context is None or form in (None, "pair_attention"):
+            return torch.zeros_like(u)
+        shape = torch.broadcast_shapes(u.shape[:-1], context.shape[:-1])
+        u = u.expand(*shape, -1)
+        e, known = context[..., :-1].expand(*shape, -1), context[..., -1:]
+        if form == "adapter":
+            none = torch.zeros_like(e)
+            out = f["adapter"](torch.cat([u, e], -1)) - f["adapter"](
+                torch.cat([u, none], -1)
+            )
+        elif form == "bilinear":
+            out = f["out"](f["gene"](u) * f["state"](e))
+        else:
+            tokens = tokens.expand(*shape, -1).reshape(-1, len(self.kinds), WIDTH)
+            read = f["read"](e.reshape(-1, WIDTH), tokens, self.kinds)
+            out = f["out"](read).view(*shape, WIDTH)
+        return out * known * u.ne(0).any(dim=-1, keepdim=True).to(out.dtype)
+
     def _read(self, h: Tensor, x: Mapping[str, Tensor] | None) -> Tensor:
         """The basal state ``h`` (..., width) with the gene-level context inputs ``x``
         (each (..., its width)) of the genes that read it."""
@@ -553,6 +723,7 @@ class GeneLineModel(nn.Module):
         """``V`` (lines, genes, width) of the genes ``u`` in a block of lines; ``x``:
         the gene-level context inputs of these genes in these lines (lines, genes, width
         of each)."""
+        u, tokens = u[..., :WIDTH], u[..., WIDTH:]
         h = line.mean.unsqueeze(1)
         if line.cells is not None:
             if self.subgroups:
@@ -560,7 +731,11 @@ class GeneLineModel(nn.Module):
             else:
                 part = self.weights(u, line.cells, line.mask) @ line.cells
             h = h + (part if line.scale is None else part * line.scale.unsqueeze(1))
-        return self.fuse(u.unsqueeze(0), self._read(h, x))
+        context = None if line.context is None else line.context.unsqueeze(1)
+        u = u.unsqueeze(0)
+        return self.fuse(
+            u + self.change(u, tokens.unsqueeze(0), context), self._read(h, x)
+        )
 
     def dependency(
         self, u: Tensor, line: Line, x: Mapping[str, Tensor] | None = None
@@ -581,6 +756,8 @@ class GeneLineModel(nn.Module):
         inputs. A zero ``u_a`` gives a zero ``V_A``; without cells the cell term is
         0. With the subgroup readout the cell term is the two pair spread terms (rows,
         2 * width)."""
+        u_a, k_a = u_a[..., :WIDTH], u_a[..., WIDTH:]
+        u_b, k_b = u_b[..., :WIDTH], u_b[..., WIDTH:]
         h_a = h_b = line.mean.unsqueeze(0)
         cell = u_a.new_zeros(len(u_a), (2 if self.subgroups else 1) * WIDTH)
         cells, mask = line.cells, line.mask
@@ -604,8 +781,8 @@ class GeneLineModel(nn.Module):
             both = self.weights(u_a + u_b, cells[None], mask[None])[0]
             cell = u_a * u_b * (both @ cells.square())
         return (
-            self.fuse(u_a, self._read(h_a, x_a)),
-            self.fuse(u_b, self._read(h_b, x_b)),
+            self.fuse(u_a + self.change(u_a, k_a, line.context), self._read(h_a, x_a)),
+            self.fuse(u_b + self.change(u_b, k_b, line.context), self._read(h_b, x_b)),
             cell,
         )
 
@@ -637,8 +814,30 @@ class GeneLineModel(nn.Module):
         x_a: Mapping[str, Tensor] | None = None,
         x_b: Mapping[str, Tensor] | None = None,
     ) -> Tensor:
-        """SL logits (rows,) of rows (A, B) of one line: the pair head, in its form,
-        on ``gene_pair``. The same for (A, B) and (B, A)."""
+        """SL logits (rows,) of rows (A, B) of one line: ``head_score`` and, with
+        the pair-level knowledge form, its pair term. The same for (A, B) and
+        (B, A)."""
+        score = self.head_score(u_a, u_b, combinatorial, line, x_a, x_b)
+        if self.knowledge_form != "pair_attention" or line.context is None:
+            return score
+        tokens = torch.cat([u_a[..., WIDTH:], u_b[..., WIDTH:]], dim=-1)
+        read = self.knowledge["read"](
+            line.context[:-1].expand(len(tokens), -1),
+            tokens.unflatten(-1, (-1, WIDTH)),
+            self.kinds.repeat(2),
+        )
+        return score + line.context[-1] * self.knowledge["out"](read).squeeze(-1)
+
+    def head_score(
+        self,
+        u_a: Tensor,
+        u_b: Tensor,
+        combinatorial: Tensor,
+        line: Line,
+        x_a: Mapping[str, Tensor] | None = None,
+        x_b: Mapping[str, Tensor] | None = None,
+    ) -> Tensor:
+        """The pair head, in its form, on ``gene_pair``."""
         v_a, v_b, cell = self.gene_pair(u_a, u_b, line, x_a, x_b)
         flag = combinatorial.unsqueeze(-1).to(v_a.dtype)
         f, form = self.head, self.head_form

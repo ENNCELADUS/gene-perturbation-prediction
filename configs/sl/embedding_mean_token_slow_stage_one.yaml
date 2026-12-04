@@ -27,7 +27,7 @@ cell_embeddings: null
 # how a gene vector and the basal state it reads are fused (SL protocol §9)
 bulk_cell_embeddings: null
 top_k: 20
-model: {hidden: 256, head_hidden: 64, head: full, fusion: hadamard, gene_context_inputs: {}, context_inputs: {}}
+model: {hidden: 256, head_hidden: 64, head: full, fusion: hadamard, gene_context_inputs: {}, context_inputs: {}, knowledge_context: null}
 # not read without cells
 cells: {per_step: 256, dropout: 0.25, mean_token_dropout: 0.0, subgroups: null}
 stage_one:

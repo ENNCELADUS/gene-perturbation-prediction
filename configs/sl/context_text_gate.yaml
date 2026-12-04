@@ -35,6 +35,7 @@ model:
   fusion: hadamard
   gene_context_inputs: {}
   context_inputs: {context_text: {components: 64, merge: gate, table: data/sl_gene_in_line/v2/line_inputs/cellosaurus_text.parquet}}
+  knowledge_context: null
 # basal cells of a line at one training step, the rate at which a line reads its basal mean token alone, and the
 # rate at which a line with cells reads its cells alone (mean_token_dropout; SL protocol §25); subgroups: null, or the
 # soft subgroups that replace the cells of a line and their readout (count, hidden, heads; SL protocol §27)

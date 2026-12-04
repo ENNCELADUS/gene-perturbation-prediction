@@ -113,7 +113,8 @@ one is pretraining on GeneEffect; stage two reads the model's gene-in-line embed
     $w \cdot [V_A + V_B \,;\, V_A \odot V_B \,;\, \text{combinatorial}]$, with no line term and no own-expression
     shortcut. Other supported options: `model.head` (factorization, small MLP, set, full four-transform),
     `model.context_inputs` (five merge layers: added token, FiLM on basal state, attention token, gated sum, FiLM on
-    pair head), `model.gene_context_inputs` (`add`, `scale`), and optional `line_term` (with `cross_line` pairwise loss
+    pair head), `model.gene_context_inputs` (`add`, `scale`), `model.knowledge_context` (a context input that
+    changes the gene vector, §11), and optional `line_term` (with `cross_line` pairwise loss
     $\operatorname{softplus}(-[s(c^+) - s(c^-)])$ across same-study lines for Gate 5).
 - **Stage one (pretraining).** Direct GeneEffect target $(\text{GeneEffect} - c)/s$ with one global centre $c$ and
   scale $s$ across all fit-line values, MSE loss. Fit lines: labelled single-cell and bulk-only training lines excluding
@@ -347,3 +348,49 @@ counts (pseudo-bulk and Tx1 of the same cells; on a bulk-only line, pseudo-cells
 - **Decision** (user, 2026-12-04): the eight runs of a joint model of the two inputs (spec, "Gate 2, the two basal
   inputs together") are not run. *Limit:* a mean of scores cannot show an interaction of the two inputs that only a
   joint model learns. The default stays the base; Gate 2 is closed.
+
+## 11. The knowledge stream: the Cellosaurus text on the gene vector (Gate 3)
+
+Architecture review Gate 3 ([spec](specs/2026-12-02-sl-architecture-review-design.md)): does the Cellosaurus text of a
+line make the SL ranking better in held-out lines when it changes the gene vector $u_g$ as a function of that gene's
+own knowledge, with the basal state $h_g(c)$ unchanged? And why does the stage-one gain of the text (§5) not reach SL?
+
+- **Why each form reads the gene.** With the Hadamard fusion, a change of $u_g$ that is the same for every gene repeats
+  a finished run: $((1 + \gamma(e)) \odot u_g + \beta(e)) \odot h = u_g \odot ((1 + \gamma(e)) \odot h) + \beta(e) \odot h$,
+  the FiLM merge on the basal state plus a shift that the linear head reads as the FiLM merge on the pair head (§5–§6:
+  no gain on test). Thus FiLM and an added token on $u_g$ are not arms.
+- **Model** (`model.knowledge_context`: `table`, `components`, `form`, `joint`, `weight_decay`;
+  `src/model/sl_embedding.py`, `KNOWLEDGE_FORMS`). $e(c) = T(x(c))$ is the context token ($x$: the text as 64 principal
+  components and a presence flag; $T$: an MLP, hidden 256). $p_{gs} = P_s(k_{gs})$ are the gene's three knowledge
+  tokens, the terms of $u_g$. $u_g(c) = u_g + \Delta_g(c)$ and $V(g, c) = u_g(c) \odot h_g(c)$; the cells' weights
+  keep the query on $u_g$. Each form ends in a zero layer, so the untrained model is the default. A line without text
+  and a gene without a vector have $\Delta = 0$.
+
+  | `form` | $\Delta_g(c)$, or the score term | Trains on |
+  | --- | --- | --- |
+  | `adapter` | $A([u_g ; e]) - A([u_g ; 0])$, $A$ the conditional adapter of §9 (bottleneck 16) | 928 lines, then 80 |
+  | `bilinear` | $W_o((P_u u_g) \odot (P_e e))$, rank 64 | 928 lines, then 80 |
+  | `attention` | $O(\cdot)$ of the change of the context token in one pre-norm block (4 heads, PIE's block form) in which it reads $[e ; p_{g,\text{text}} ; p_{g,\text{protein}} ; p_{g,\text{network}}]$, a type embedding for each | 928 lines, then 80 |
+  | `pair_attention` | $s = w \cdot [V_A + V_B ; V_A \odot V_B ; \text{flag}] + w_k \cdot{}$ (the change of the context token in the same block on the tokens of A and of B; no role embedding, so (A, B) equals (B, A)); $T$ is linear | 80 lines (a part of the pair head) |
+
+- **Schedule.** *After the backbone* (`joint: false`, every per-gene form): stage one has two parts. Part one is the
+  default's stage one (the form is frozen at zero). In part two the backbone is frozen and $T$ and the form train on
+  the same GeneEffect loss with the same early stop and the weight decay `weight_decay`; its epoch 0 is the best epoch
+  of part one. Stage two is the default's. Thus the text cannot take the place of the basal read in stage one, and the
+  fall of the loss in part two is the part of the text that the basal read does not hold. *Joint* (`joint: true`): the
+  form trains from the first step of stage one, as every context-input run of §5 did.
+- **Controls** (each run, no refit): `scores/embedding_no_context.parquet`, the score with the context token removed
+  ($\Delta = 0$, no pair term); the stage-one table with and without the token (`stage_one_no_context`); the loss of
+  part two by epoch (`knowledge_history`, Table 6 of `results.md`). One trained control: the pair-level form with a
+  constant token in place of the text (`table: null`).
+- **Runs** (seed 0, `--tag knowledge`, run ids `<config>_seed0_knowledge`; harness
+  `configs/sl/benchmark_knowledge.yaml`, reference `head_linear_seed0_fusion`): `knowledge_adapter`,
+  `knowledge_bilinear`, `knowledge_attention`, `knowledge_attention_joint` (the contrast for the schedule),
+  `knowledge_attention_full_text` (the 4,096 scaled values, weight decay 0.1), `knowledge_pair_attention`,
+  `knowledge_pair_attention_no_text`. Launched on 2026-12-04 on the two H20 containers; the result table is added
+  here when the harness run is read.
+- **How the result is read.** No arm above the default and each score equal to its control without the token: the
+  text holds no SL information that the basal expression lacks. After the backbone above joint: the text displaced
+  the basal read in the earlier runs. The pair-level form above its trained control and no per-gene form above the
+  default: the text acts on the pair. An arm above the default on validation runs at seeds 1 and 2, and with the
+  lineage one-hot in place of the text, before the base changes (§3).

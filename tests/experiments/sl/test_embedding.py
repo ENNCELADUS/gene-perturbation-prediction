@@ -25,7 +25,7 @@ CONFIG = {
     "top_k": 20,
     "model": {"hidden": 16, "head_hidden": 16, "head": "full", "fusion": "hadamard",
               "gene_context_inputs": {},
-              "context_inputs": {}},
+              "context_inputs": {}, "knowledge_context": None},
     "cells": {"per_step": 6, "dropout": 0.2},
     "stage_one": {"max_epochs": 12, "patience": 3, "learning_rate": 1.0e-2,
                   "weight_decay": 0.0, "lines_per_step": 16, "genes_per_step": 30},
@@ -193,9 +193,17 @@ def test_the_model_learns_geneeffect_and_ranks_held_out_pairs():
                    "training_rows": 1, "bulk_training_lines": 0,
                    "held_rows_seen_only_in_bulk_training_lines": {"val": 0, "test": 0}},
         "sl_line_term": None, "line_term": None,
+        "stage_one_no_context": None, "knowledge_history": None,
     }  # fmt: skip
     report = embedding.results_markdown(report_metrics)
     assert "**Table 1.**" in report and "trained further" in report
+    assert "Table 6" not in report and "context token" not in report
+    with_knowledge = embedding.results_markdown(
+        report_metrics | {"stage_one_no_context": report_metrics["stage_one"],
+                          "knowledge_history": history}
+    )  # fmt: skip
+    assert "**Table 6.**" in with_knowledge
+    assert "| The model without its context token |" in with_knowledge
     assert "Test, lines without GeneEffect" in report
     assert "No line term" in report
     with_line_term = embedding.results_markdown(
@@ -1251,6 +1259,111 @@ def test_a_fusion_learns_geneeffect_and_ranks_held_out_pairs():
     assert min(r["stop_loss"] for r in history) < 0.5 * history[0]["stop_loss"]
     metrics = sl_metrics(data.rows, result["scores"], 20)
     assert metrics["val"]["recall_top10"] > 0.3 and metrics["test"]["auroc"] > 0.7
+
+
+def knowledge_config(form: str, joint: bool = False, table: str | None = "-") -> dict:
+    second = form != "pair_attention" and not joint
+    spec = {"table": table, "components": None, "form": form, "joint": joint,
+            "weight_decay": 0.0 if second else None}  # fmt: skip
+    return CONFIG | {
+        "model": CONFIG["model"] | {"head": "linear", "knowledge_context": spec}
+    }
+
+
+@pytest.mark.parametrize(
+    ("form", "joint"),
+    [("adapter", False), ("bilinear", False), ("attention", False),
+     ("attention", True), ("pair_attention", False)],
+)  # fmt: skip
+def test_a_knowledge_context_trains_on_its_schedule(form: str, joint: bool):
+    """SL protocol §11. After the backbone: the first part of stage one is the
+    stage one of the model without the form, and the second part starts from its
+    best epoch. Joint, and the pair-level form: one part."""
+    plain_data, *_ = world()
+    lines = len(plain_data.lines)
+    text = torch.cat([plain_data.expression[:, :3], torch.ones(lines, 1)], dim=1)
+    data = dataclasses.replace(plain_data, knowledge=text)
+    config = knowledge_config(form, joint)
+    torch.manual_seed(0)
+    plain = embedding.build_model(knowledge_config(form) | {"model": CONFIG["model"]
+                                  | {"head": "linear"}}, plain_data)  # fmt: skip
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    assert model.knowledge_form == form
+    result = embedding.train(model, data, config)
+    assert np.isfinite(result["scores"]).all()
+    first, second = result["stage_one"], result["knowledge_history"]
+    if not joint:
+        generator = torch.Generator().manual_seed(0)
+        expected = embedding.fit_dependency(plain, plain_data, CONFIG, generator)
+        assert [r["stop_loss"] for r in first] == pytest.approx(
+            [r["stop_loss"] for r in expected]
+        )
+    if form == "pair_attention" or joint:
+        assert second is None
+    else:
+        best = min(r["stop_loss"] for r in first)
+        assert second[0]["stop_loss"] == pytest.approx(best)
+        assert min(r["stop_loss"] for r in second) <= best + 1e-6
+    # the control without the context token: the score, unless the form trained
+    last = (model.knowledge["adapter"][-1] if form == "adapter"
+            else model.knowledge["out"]).weight  # fmt: skip
+    same = np.allclose(result["controls"]["no_context"], result["scores"])
+    assert same == bool(last.abs().sum() == 0)
+    held = [m for m in data.lines if m.startswith("val")]
+    with_text = embedding.geneeffect_table(model, data, held, config)
+    without = embedding.geneeffect_table(model, data, held, config, context=False)
+    assert np.isfinite(without).all(axis=None)
+    if form == "pair_attention":
+        assert with_text.equals(without)
+
+
+def test_the_control_form_trains_without_a_table():
+    data, *_ = world()
+    config = knowledge_config("pair_attention", table=None)
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    assert model.context_token is None
+    result = embedding.train(model, data, config)
+    assert np.isfinite(result["controls"]["no_context"]).all()
+
+
+def test_each_knowledge_arm_is_the_default_with_one_knowledge_context(
+    tmp_path: Path,
+):
+    """SL protocol §11: an arm differs from the default (the linear head) only in
+    ``model.knowledge_context``."""
+    base = embedding.load_config(Path("configs/sl/head_linear.yaml"))
+    assert base["model"]["knowledge_context"] is None
+    table = "data/sl_gene_in_line/v2/line_inputs/cellosaurus_text.parquet"
+    arms = {
+        "adapter": ("adapter", table, 64, False, 0.01),
+        "bilinear": ("bilinear", table, 64, False, 0.01),
+        "attention": ("attention", table, 64, False, 0.01),
+        "attention_joint": ("attention", table, 64, True, None),
+        "attention_full_text": ("attention", table, None, False, 0.1),
+        "pair_attention": ("pair_attention", table, 64, False, None),
+        "pair_attention_no_text": ("pair_attention", None, None, False, None),
+    }
+    keys = ("form", "table", "components", "joint", "weight_decay")
+    for name, values in arms.items():
+        arm = embedding.load_config(Path(f"configs/sl/knowledge_{name}.yaml"))
+        spec = dict(zip(keys, values))
+        assert arm == base | {"model": base["model"] | {"knowledge_context": spec}}
+    text = Path("configs/sl/knowledge_attention.yaml").read_text()
+    for old, new in (
+        ("form: attention", "form: film"),
+        ("form: attention", "form: pair_attention"),
+        ("weight_decay: 0.01", "weight_decay: null"),
+        ("joint: false", "joint: true"),
+        (f"table: {table}", "table: null, more: 1"),
+        ("form: attention", "form: adapter, table: null"),
+        ("line_term: null", "line_term: {}"),
+    ):
+        assert old in text
+        (tmp_path / "bad.yaml").write_text(text.replace(old, new))
+        with pytest.raises(ValueError, match="knowledge_context|line_term"):
+            embedding.load_config(tmp_path / "bad.yaml")
 
 
 def test_each_input_arm_is_the_base_with_one_more_input():

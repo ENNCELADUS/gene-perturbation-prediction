@@ -11,6 +11,7 @@ import torch
 from src.model.sl_embedding import (
     FUSIONS,
     GENE_MERGES,
+    KNOWLEDGE_FORMS,
     HEADS,
     CONTEXT_MERGES,
     PAIR_WIDTH,
@@ -35,6 +36,7 @@ def model(
     context_inputs: dict | None = None,
     cell_readout: tuple[int, int] | None = None,
     fusion: str = "hadamard",
+    knowledge: tuple[str, int | None] | None = None,
 ) -> GeneLineModel:
     torch.manual_seed(seed)
     present = torch.ones(GENES, dtype=torch.bool)
@@ -53,6 +55,7 @@ def model(
         pair_in_line=pair_width,
         cell_readout=cell_readout,
         fusion=fusion,
+        knowledge=knowledge,
     )
     # a trained state: the zero layers and the deviation are no longer zero
     for parameter in (built.mean_token[-1].weight, built.cell_token[-1].weight,
@@ -460,6 +463,86 @@ def test_every_fusion_trains_from_the_zero_token_maps(fusion):
         losses.append(loss.item())
     assert fresh.mean_token[-1].weight.abs().sum() > 0
     assert losses[-1] < 0.7 * losses[0]
+
+
+def knowledge_world(form: str, width: int | None = 5):
+    """The linear-head model without a knowledge context and the same model with one
+    (the same weights in every layer they share), the tokens of three lines for each,
+    and the zero layer of the form. The third line has no knowledge input."""
+    plain = model(head="linear")
+    built = model(head="linear", knowledge=(form, width))
+    missing, unexpected = built.load_state_dict(plain.state_dict(), strict=False)
+    assert not unexpected
+    assert all(k.startswith(("knowledge.", "context_token.")) for k in missing)
+    expression, cells, mask = inputs()
+    text = torch.cat([torch.randn(3, 4), torch.ones(3, 1)], dim=1)
+    text[2] = 0.0
+    line = built.tokens(
+        expression, cells, mask, context=None if width is None else text
+    )
+    last = (
+        built.knowledge["adapter"][-1] if form == "adapter" else built.knowledge["out"]
+    )
+    return plain, built, plain.tokens(expression, cells, mask), line, last.weight
+
+
+@pytest.mark.parametrize("form", KNOWLEDGE_FORMS)
+def test_an_untrained_knowledge_context_leaves_the_model_as_it_is_and_trains(form):
+    """SL protocol §11: each form ends in a zero layer, and that layer gets a
+    gradient."""
+    plain, built, base, line, last = knowledge_world(form)
+    u, v = built.gene_vectors(), plain.gene_vectors()
+    assert torch.equal(u[:, :WIDTH], v)
+    assert u.shape[1] == WIDTH * (2 if form.endswith("attention") else 1)
+    a, b, flag = torch.tensor([0, 2]), torch.tensor([1, 4]), torch.tensor([True, True])
+    score = built.pair(u[a], u[b], flag, line.one(1))
+    assert torch.equal(score, plain.pair(v[a], v[b], flag, base.one(1)))
+    assert torch.equal(built.embed(u[:-1], line), plain.embed(v[:-1], base))
+    score.sum().backward()
+    assert last.grad.abs().sum() > 0
+    # the pair-level form is a part of the pair head; a per-gene form of the backbone
+    side = built.head_parameters() if form == "pair_attention" else built.backbone()
+    assert {id(p) for p in built.knowledge_parameters()} <= {id(p) for p in side}
+
+
+@pytest.mark.parametrize("form", KNOWLEDGE_FORMS)
+def test_a_trained_knowledge_context_reads_the_gene_and_the_line(form):
+    _, built, _, line, last = knowledge_world(form)
+    torch.nn.init.normal_(last, std=0.5)
+    u = built.gene_vectors()
+    a, b = torch.tensor([0, 2, -1]), torch.tensor([1, 4, 5])
+    flag = torch.ones(3, dtype=torch.bool)
+
+    def score(block: Line, first=a, second=b) -> torch.Tensor:
+        return built.pair(u[first], u[second], flag, block)
+
+    one = line.one(0)
+    assert torch.allclose(score(one), score(one, b, a), atol=1e-5)
+    # the context changes the score, and another line's context another way
+    assert not torch.allclose(score(one), score(one._replace(context=None)))
+    other = one._replace(context=line.context[1])
+    assert not torch.allclose(score(one), score(other))
+    # a line without the input is a line without a context
+    none = line.one(2)
+    assert torch.equal(score(none), score(none._replace(context=None)))
+    if form == "pair_attention":
+        return
+    # a gene without a vector keeps a zero embedding; the change depends on the gene
+    assert built.embed(u, line)[:, -1].abs().sum() == 0
+    change = built.change(u[:-1, :WIDTH], u[:-1, WIDTH:], line.context[0])
+    assert (change - change[0]).abs().sum() > 0
+
+
+def test_a_knowledge_form_without_an_input_reads_a_constant_token():
+    """The trained control: only an attention form, and the same token in every
+    line."""
+    _, built, _, line, _ = knowledge_world("pair_attention", None)
+    assert built.context_token is None
+    assert torch.equal(line.context[:, :-1], torch.zeros(3, WIDTH))
+    assert torch.equal(line.context[:, -1], torch.ones(3))
+    for form in ("adapter", "sum"):
+        with pytest.raises(ValueError, match="knowledge"):
+            model(knowledge=(form, None))
 
 
 def test_unknown_forms_are_refused():

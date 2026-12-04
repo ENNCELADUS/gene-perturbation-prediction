@@ -531,6 +531,15 @@ for i in 0 1 2 3; do (CUDA_VISIBLE_DEVICES=$i OMP_NUM_THREADS=8 setsid nohup hpc
 hpc/run.sh sl-baselines configs/sl/benchmark_fusion.yaml --run-id benchmark_fusion_seed0
 ```
 
+The knowledge stream (SL protocol §11), seven arms on the default, one for each GPU of the two containers, then
+their harness (CPU, on one port):
+
+```bash
+(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag knowledge --shard 0/2 configs/sl/knowledge_*.yaml) \
+  > outputs/launches/sl_embedding_knowledge_shard0.log 2>&1 < /dev/null &   # port 30757; --shard 1/2 on port 30838
+hpc/run.sh sl-baselines configs/sl/benchmark_knowledge.yaml --run-id benchmark_knowledge_seed0
+```
+
 The runs of 2026-11-26 chose the phase of stage two by the rule of that date (line specificity within one
 standard error of the best validation recall; since 2026-12-01 the phase has the highest validation recall, SL
 protocol §3). The eleven runs of the 2026-11-24/25 cross-line studies (archived `a2bdeca` §20–§21) were

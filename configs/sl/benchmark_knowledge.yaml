@@ -1,0 +1,64 @@
+# The knowledge stream (SL protocol §11; architecture review, Gate 3): the Cellosaurus text of a line changes the gene
+# vector as a function of the gene's knowledge tokens. Seven arms on the default (`head_linear`, seed 0 of the fusion
+# study), each with its control without the context token (`<arm>_no_context`: the same run scored with the token
+# removed, no refit). Arms are compared by the validation mean of the four ranking metrics with a paired line bootstrap
+# (SL protocol §3; Tables 5 and 8 of the report). Our runs, each trained at one commit as `<config>_seed0_knowledge`:
+#   hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag knowledge configs/sl/knowledge_*.yaml
+#   hpc/run.sh sl-baselines configs/sl/benchmark_knowledge.yaml --run-id benchmark_knowledge_seed0  (CPU)
+kind: sl_benchmark_baselines
+seed: 0
+output_root: outputs/sl
+task: benchmark_baselines
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
+model: data/sl_dependency_v0/raw/depmap/Model.csv
+# the linear expression model's GeneEffect (configs/sl/conditional_buffer.yaml): it also sets the genes of the
+# scored rows
+stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
+extra_scores:
+  head_linear: outputs/sl/embedding/head_linear_seed0_fusion/scores/embedding.parquet
+  knowledge_adapter: outputs/sl/embedding/knowledge_adapter_seed0_knowledge/scores/embedding.parquet
+  knowledge_bilinear: outputs/sl/embedding/knowledge_bilinear_seed0_knowledge/scores/embedding.parquet
+  knowledge_attention: outputs/sl/embedding/knowledge_attention_seed0_knowledge/scores/embedding.parquet
+  knowledge_attention_joint: outputs/sl/embedding/knowledge_attention_joint_seed0_knowledge/scores/embedding.parquet
+  knowledge_attention_full_text: outputs/sl/embedding/knowledge_attention_full_text_seed0_knowledge/scores/embedding.parquet
+  knowledge_pair_attention: outputs/sl/embedding/knowledge_pair_attention_seed0_knowledge/scores/embedding.parquet
+  knowledge_pair_attention_no_text: outputs/sl/embedding/knowledge_pair_attention_no_text_seed0_knowledge/scores/embedding.parquet
+  knowledge_adapter_no_context: outputs/sl/embedding/knowledge_adapter_seed0_knowledge/scores/embedding_no_context.parquet
+  knowledge_bilinear_no_context: outputs/sl/embedding/knowledge_bilinear_seed0_knowledge/scores/embedding_no_context.parquet
+  knowledge_attention_no_context: outputs/sl/embedding/knowledge_attention_seed0_knowledge/scores/embedding_no_context.parquet
+  knowledge_attention_joint_no_context: outputs/sl/embedding/knowledge_attention_joint_seed0_knowledge/scores/embedding_no_context.parquet
+  knowledge_attention_full_text_no_context: outputs/sl/embedding/knowledge_attention_full_text_seed0_knowledge/scores/embedding_no_context.parquet
+  knowledge_pair_attention_no_context: outputs/sl/embedding/knowledge_pair_attention_seed0_knowledge/scores/embedding_no_context.parquet
+  knowledge_pair_attention_no_text_no_context: outputs/sl/embedding/knowledge_pair_attention_no_text_seed0_knowledge/scores/embedding_no_context.parquet
+top_k: 20
+bootstrap: 1000
+paired_differences:
+  # each arm minus the default
+  - [knowledge_adapter, head_linear]
+  - [knowledge_bilinear, head_linear]
+  - [knowledge_attention, head_linear]
+  - [knowledge_attention_joint, head_linear]
+  - [knowledge_attention_full_text, head_linear]
+  - [knowledge_pair_attention, head_linear]
+  - [knowledge_pair_attention_no_text, head_linear]
+  # each arm minus its control without the context token: what the trained model reads from the token
+  - [knowledge_adapter, knowledge_adapter_no_context]
+  - [knowledge_bilinear, knowledge_bilinear_no_context]
+  - [knowledge_attention, knowledge_attention_no_context]
+  - [knowledge_attention_joint, knowledge_attention_joint_no_context]
+  - [knowledge_attention_full_text, knowledge_attention_full_text_no_context]
+  - [knowledge_pair_attention, knowledge_pair_attention_no_context]
+  - [knowledge_pair_attention_no_text, knowledge_pair_attention_no_text_no_context]
+  # the two schedules of the attention form; the full text against 64 components; each per-gene form against the adapter
+  - [knowledge_attention, knowledge_attention_joint]
+  - [knowledge_attention_full_text, knowledge_attention]
+  - [knowledge_attention, knowledge_adapter]
+  - [knowledge_bilinear, knowledge_adapter]
+  # the pair-level form against its trained control without the text, and against the per-gene attention form
+  - [knowledge_pair_attention, knowledge_pair_attention_no_text]
+  - [knowledge_pair_attention, knowledge_attention]
+scorer_means: {}
+cross_line_ordering: []
+bulk_training_lines: true

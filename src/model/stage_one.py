@@ -82,14 +82,21 @@ class GeneEncoder(nn.Module):
             {name: source_projection(dim, width) for name, dim in source_dims.items()}
         )
 
+    def parts(
+        self, vectors: Mapping[str, Tensor], present: Mapping[str, Tensor]
+    ) -> list[Tensor]:
+        """Each source's projection (genes, width), zero for a gene without it."""
+        return [
+            projection(vectors[name])
+            * present[name].unsqueeze(-1).to(vectors[name].dtype)
+            for name, projection in self.projections.items()
+        ]
+
     def forward(
         self, vectors: Mapping[str, Tensor], present: Mapping[str, Tensor]
     ) -> Tensor:
         out = None
-        for name, projection in self.projections.items():
-            part = projection(vectors[name]) * present[name].unsqueeze(-1).to(
-                vectors[name].dtype
-            )
+        for part in self.parts(vectors, present):
             out = part if out is None else out + part
         return out
 

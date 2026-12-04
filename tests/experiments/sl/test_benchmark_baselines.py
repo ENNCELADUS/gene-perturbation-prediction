@@ -593,6 +593,24 @@ def test_the_fusion_config_names_only_scorers_the_harness_knows():
         assert f"/{name}_seed0_fusion/" in path
 
 
+def test_the_knowledge_config_names_only_scorers_the_harness_knows():
+    """SL protocol §11: every table and pair of configs/sl/benchmark_knowledge.yaml
+    resolves; the default, seven arms and the control of each arm."""
+    from src.experiments.run_dir import REPO_ROOT
+
+    config = load_config(REPO_ROOT / "configs/sl/benchmark_knowledge.yaml")
+    tables = set(config["extra_scores"])
+    assert len(tables) == 15 and tables <= set(benchmark_baselines.NAMES)
+    assert {n for pair in config["paired_differences"] for n in pair} <= tables
+    controls = {n for n in tables if n.endswith("_no_context")}
+    assert len(controls) == 7 and controls <= benchmark_baselines.NOT_MODELS
+    for name, path in config["extra_scores"].items():
+        run = name.removesuffix("_no_context")
+        tag = "fusion" if name == "head_linear" else "knowledge"
+        assert f"/{run}_seed0_{tag}/" in path
+        assert path.endswith("_no_context.parquet") == (name in controls)
+
+
 def test_the_baseline_fidelity_config_names_only_scorers_the_harness_knows():
     """SL protocol §26: each fixed baseline has its stored run beside it, and a stored
     run is a reference, never the best row."""
