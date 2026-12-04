@@ -1,50 +1,21 @@
 # Extra Bulk Lines, DepMap 26Q1
 
-**Status:** Membership of the DepMap lines outside the 226-member
-[GeneEffect benchmark](cell-line-geneeffect-226.md) that may join the training side of the
-linear model ([protocol §6](../03-geneeffect-protocol.md#6-linear-model),
-[design](../specs/2026-10-04-context-generalization-design.md)). Since 2026-10-12 it is an input of
-the [final split](cell-line-geneeffect-split.md): its lines without built single cells are the final
-split's bulk-only lines (708 labelled, 570 unlabelled), which is what fits read; the 205 labelled
-lines with built single cells are single-cell training lines there. Nothing here is SL evidence.
+**Role:** DepMap lines outside the [226 split](cell-line-geneeffect-226.md) with 26Q1 bulk RNA; input to the [final split](cell-line-geneeffect-split.md) (708 `bulk_labelled`, 570 `bulk_unlabelled` after excluding lines with built single cells) for training the linear model ([GeneEffect protocol §6](../03-geneeffect-protocol.md#6-linear-model)) and stage-two bulk training lines.
 
-## Purpose
-
-The 226 benchmark gives 169 labelled single-cell training lines. Bulk RNA exists for many
-more DepMap lines, and 26Q1 CRISPRGeneEffect labels for most of them. These lines add
-contexts that the single-cell atlas does not cover. Their bulk RNA fits context encoders
-(expression components, predicted genotype); their GeneEffect labels fit the linear model only if
-the learning-curve rule of protocol §6 passes. They carry no single cells, so a query line
-never arrives as one of them.
-
-## Membership
+## Membership (`configs/benchmarks/extra_bulk_lines_26Q1.json`)
 
 | Group | Lines | Definition |
 | --- | ---: | --- |
-| Labelled | 918 | Outside the 226, with 26Q1 bulk RNA and 26Q1 GeneEffect |
-| Unlabelled | 576 | Outside the 226, with 26Q1 bulk RNA and no GeneEffect |
-| Excluded | 12 | Outside the 226, sharing a `PatientID` with a validation or test line |
+| Labelled | 918 | Outside 226, with 26Q1 bulk RNA and GeneEffect |
+| Unlabelled | 576 | Outside 226, with 26Q1 bulk RNA only |
+| Excluded | 12 | Shares a `PatientID` with a validation or test line (never read) |
 
-The builder prints these counts when it writes the file; its printed counts are the
-authority, and this card follows them. The unlabelled count is the 1,662 training-side
-lines with bulk RNA, minus the 168 training members of the 226 that have it, minus the 918
-labelled lines.
+- **Lineage exclusion:** `configs/linear_model/default_linear_model.yaml` drops `Lymphoid` and `Myeloid` (`OncotreeLineage`, 133 labelled lines) from the linear model's training side because validation/test contain no haematopoietic lines.
+- **Query rule:** Validation bulk RNA is read only in labelled oracle rows; test bulk RNA is never read ([GeneEffect protocol §5](../03-geneeffect-protocol.md#5-rules)).
 
-**Exclusion rule.** A line outside the 226 whose `PatientID` (Model.csv) equals that of a
-validation or test line is excluded from every fit, labelled or not, and each exclusion is
-recorded with its reason and the held-out line it shares a patient with. Extras that share a
-patient with a training line are kept; they stay on the training side, in that line's
-cross-fitting fold. The file is a pinned list, not a rule recomputed from labels at run time.
+## Artifacts & Rebuild
 
-**Haematopoietic lineages.** 133 of the labelled lines are haematopoietic. They are kept in
-the first run. The `training_side.exclude_lineages` key of a linear model config drops lineages from the
-training side (`Lymphoid` and `Myeloid` in `configs/linear_model/default_linear_model.yaml`; Model.csv
-`OncotreeLineage`). Validation and test hold no haematopoietic line, and the first runs showed that
-keeping them lowered the bridged score ([record](../../results/linear_model_seed0/README.md)). On the
-final split the rule covers every training-side line, single-cell training lines included
-([record](../../results/final_split_seed0/README.md)).
-
-## Rebuild
+- Files: `configs/benchmarks/extra_bulk_lines_26Q1.json`, `src/data/builders/build_extra_bulk_lines.py`, `src/data/extra_lines.py`.
 
 ```bash
 uv run python -m src.data.builders.build_extra_bulk_lines \
@@ -54,20 +25,3 @@ uv run python -m src.data.builders.build_extra_bulk_lines \
     --split configs/benchmarks/cell_line_geneeffect_226_split.json \
     --out configs/benchmarks/extra_bulk_lines_26Q1.json
 ```
-
-`src/data/extra_lines.py:load_extra_lines` reads the file against the split and raises on
-duplicate ModelIDs or any overlap between labelled, unlabelled, excluded and the split.
-
-## Artifacts
-
-- `configs/benchmarks/extra_bulk_lines_26Q1.json`: membership, the exclusion reasons, the
-  policy text and the paths of the three source files (Model.csv, CRISPRGeneEffect.csv, the
-  protein-coding bulk TPM matrix).
-- `src/data/builders/build_extra_bulk_lines.py`: the builder.
-- `src/data/extra_lines.py`: the loader.
-
-## Use
-
-Validation lines' bulk RNA is read only by the oracle diagnostic; test lines' bulk RNA is
-never read ([GeneEffect protocol rules](../03-geneeffect-protocol.md#5-rules)). Results that use the
-extra lines are a training-data change, scored on the unchanged validation and test lines.

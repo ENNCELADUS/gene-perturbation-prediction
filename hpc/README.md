@@ -46,7 +46,7 @@ Direct entry points, `python -m src.<module>` from the repository root (`.venv-t
 | `data.builders.build_extra_single_cell_sources`, `recount_extra_single_cell_sources`, `build_extra_single_cell_lines`, `plan_second_sources`, `build_cell_line_geneeffect_split` | the single-cell extras and the final split | [Extra single-cell lines](#extra-single-cell-lines) |
 | `data.builders.cellosaurus_context`, `embed_protein_sources`; `data.gene_sources` | the stage-one context text and gene sources | [Stage-one inputs](#the-stage-one-inputs) |
 | `data.builders.build_extra_bulk_lines`, `build_cell_line_geneeffect_226_split`, `build_sl_screen_benchmark`, `build_sl_study_benchmark`, `build_sl_split` | tracked membership files and benchmarks | their cards: [bulk lines](../docs/data/extra-bulk-lines-26q1.md), [226](../docs/data/cell-line-geneeffect-226.md), [SL benchmark](../docs/data/sl-benchmark.html) |
-| `data.builders.build_context_reference`, `build_state_programs` | the linear model's reference tables and pinned cell-state programs (on the Mac) | [context-generalization design](../docs/specs/2026-10-04-context-generalization-design.md), [noise-diagnosis design](../docs/specs/2026-10-12-noise-diagnosis-design.md) |
+| `data.builders.build_context_reference`, `build_state_programs` | the linear model's reference tables and pinned cell-state programs (on the Mac) | [context-generalization design](../docs/specs/history/2026-10-04-context-generalization-design.md), [noise-diagnosis design](../docs/specs/history/2026-10-12-noise-diagnosis-design.md) |
 | `data.builders.prepare_kinker_umi_h5ad`, `prepare_cell_line_atlas_raw_umi`, `build_exp13_esm2_universe` | the 226 benchmark's raw-UMI basal h5ad and ESM2 table | [226 card](../docs/data/cell-line-geneeffect-226.md), [Tx1 input record](../results/exp13_stage0/README.md) |
 
 ## The joint GeneEffect model
@@ -58,7 +58,7 @@ in the [GeneEffect protocol](../docs/03-geneeffect-protocol.md). Read its code a
 ## The Cilantro-SL harness
 
 `hpc/cilantro/` runs the released Cilantro-SL code (phase 1 of
-`docs/specs/2026-10-08-cilantro-sl-reproduction-design.md`) in its own environment,
+`docs/specs/history/2026-10-08-cilantro-sl-reproduction-design.md`) in its own environment,
 `.venv-cilantro` (Python 3.9.20), not `.venv-tx1`; its scripts are plain files run by that
 interpreter, not `src.*` modules. The released code is not tracked here. The H20 cannot reach
 GitHub, so from the laptop, with clones at the pinned commits:
@@ -132,7 +132,7 @@ minor-version compatibility). PIE's own tests run from its directory (814 passed
 `(cd third_party/pie && ../../.venv-pie/bin/python -m pytest tests -q -p no:cacheprovider)`.
 
 `hpc/run.sh pie-reproduce --run-id ID [--device cuda] [--steps fetch,download,evaluate,compare]` is Task 1 of the
-[stage-one design](../docs/specs/2026-10-16-pie-geneeffect-ladder-design.md): PIE's released checkpoints
+[stage-one design](../docs/specs/history/2026-10-16-pie-geneeffect-ladder-design.md): PIE's released checkpoints
 (`PIE_replogle_xdataset` on Replogle `test_seen` and `test_unseen`, the four `PIE_replogle_wdataset` folds on
 `unseen_ctx`) re-scored by the vendored code and compared with the metric files released with them. It exports
 `PIE_DATA_ROOT=data/pie` and `PIE_CACHE_DIR=data/pie/cache` and, unless set, `HF_ENDPOINT=https://hf-mirror.com`;
@@ -410,7 +410,7 @@ CUDA_VISIBLE_DEVICES=0 setsid nohup hpc/run.sh sl-embedding configs/sl/embedding
 ```
 
 The head study and the context input study (SL protocol §5–§6,
-[design](../docs/specs/2026-12-01-line-context-inputs-design.md) §8 to §10) run on a branch worktree of the H20
+[design](../docs/specs/history/2026-12-01-line-context-inputs-design.md) §8 to §10) run on a branch worktree of the H20
 (`/2023533015/VCC_Project_line_context`, with links to the shared `data`, `outputs` and environments) when the
 shared checkout must stay on `main`. First the CPU steps: the context-input tables, and the two DepMap caches for
 every line of the split file (a gene-level context input is read for stage one's fit lines too):
@@ -639,7 +639,7 @@ PYTHONPATH=third_party/mit4sl/src .venv-mit4sl/bin/python hpc/mit4sl/train.py --
 
 Five more published models run on the benchmark with their official code, vendored under `third_party/<model>/`
 (each with a `VENDORED.md`: source, commit, licence, local changes). Design and decisions:
-`docs/specs/2026-11-26-published-baselines-plan.md`; shared rows and score writers: `hpc/common/sl_common.py`. Each
+`docs/specs/history/2026-11-26-published-baselines-plan.md`; shared rows and score writers: `hpc/common/sl_common.py`. Each
 model fits on the training lines and the labelled bulk-only lines (MuSL: the training lines; it needs single cells)
 and writes `scores.parquet` under `outputs/sl/<model>/seed0/`. `setup.sh` builds the model's own environment and
 fetches the released files that the H20 reaches (SHA-256 checked). The folders with `_fidelity` hold the runs after the
@@ -799,7 +799,7 @@ the visible GPU); the 226's files are left as written. To re-prepare one line, d
 Tx1 cache directory and pseudo-bulk row.
 
 Wave 3 (2026-11-04) adds SL benchmark lines (the sources are in the
-[atlas card](../docs/data/single-cell-atlas-search.md#wave-3-2026-11-04)). Its files come from the Mac (GEO, figshare+
+[atlas card](../docs/data/single-cell-atlas-search.md)). Its files come from the Mac (GEO, figshare+
 and 10x), copied to the same paths with their SHA-256; `kinker_scp542` reads the 226's `UMIcount_data.txt` in place, so
 `--print-downloads` lists nothing for wave 3 once the copies are there. It also needs `gse311521` and `emtab13204`
 built again, for MeWo, MP41 and PL-21: delete their `qc/<source>.json` and the h5ad of each line they wrote before the
