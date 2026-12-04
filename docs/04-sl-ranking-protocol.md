@@ -387,10 +387,50 @@ own knowledge, with the basal state $h_g(c)$ unchanged? And why does the stage-o
   `configs/sl/benchmark_knowledge.yaml`, reference `head_linear_seed0_fusion`): `knowledge_adapter`,
   `knowledge_bilinear`, `knowledge_attention`, `knowledge_attention_joint` (the contrast for the schedule),
   `knowledge_attention_full_text` (the 4,096 scaled values, weight decay 0.1), `knowledge_pair_attention`,
-  `knowledge_pair_attention_no_text`. Launched on 2026-12-04 on the two H20 containers; the result table is added
-  here when the harness run is read.
+  `knowledge_pair_attention_no_text`. Then seeds 1 and 2 of `knowledge_attention` and `knowledge_adapter`, and the
+  three seeds against the default's (`configs/sl/late_fusion_knowledge.yaml`, run `late_fusion_knowledge_seeds012`).
+  Code `961e48f` (runs, harness) and `9feb5ba`; H20 ports 30757 and 30838, 2026-12-04.
 - **How the result is read.** No arm above the default and each score equal to its control without the token: the
   text holds no SL information that the basal expression lacks. After the backbone above joint: the text displaced
   the basal read in the earlier runs. The pair-level form above its trained control and no per-gene form above the
   default: the text acts on the pair. An arm above the default on validation runs at seeds 1 and 2, and with the
   lineage one-hot in place of the text, before the base changes (§3).
+- **Result, seed 0** (harness run `benchmark_knowledge_seed0`, [record](../results/sl_knowledge_seed0/summary.html);
+  mean of the four metrics; differences with a 95% line bootstrap interval; "no token" is the score of the same
+  weights with the context token removed, no training):
+
+  | Model | Val (17) | Test (16) | Test-5 | Arm − default, val | Arm − default, test | Arm − no token, test |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Default | 0.533 | **0.543** | **0.517** | | | |
+  | Text, conditional adapter | 0.538 | 0.538 | 0.504 | +0.006 [−0.006, +0.017] | −0.004 [−0.019, +0.011] | +0.014 [+0.001, +0.026] |
+  | Text, low-rank bilinear | 0.535 | 0.529 | 0.494 | +0.003 [−0.006, +0.013] | −0.014 [−0.030, +0.004] | +0.014 [+0.003, +0.026] |
+  | Text, attention over the gene's knowledge tokens | **0.540** | 0.528 | 0.496 | +0.008 [−0.001, +0.019] | −0.014 [−0.026, −0.002] | +0.037 [+0.014, +0.055] |
+  | The same, trained jointly | 0.534 | 0.520 | 0.500 | +0.001 [−0.017, +0.019] | −0.023 [−0.046, −0.000] | +0.076 [+0.040, +0.106] |
+  | The same, text as 4,096 values | 0.536 | 0.518 | 0.488 | +0.004 [−0.008, +0.014] | −0.024 [−0.042, −0.006] | +0.027 [+0.013, +0.041] |
+  | Text, attention over the tokens of the pair | 0.447 | 0.399 | 0.367 | −0.085 [−0.116, −0.057] | −0.144 [−0.218, −0.073] | +0.057 [−0.016, +0.123] |
+  | Constant token, attention over the tokens of the pair | 0.527 | 0.527 | 0.477 | −0.005 [−0.024, +0.014] | −0.015 [−0.032, +0.004] | +0.173 [+0.089, +0.263] |
+
+  Between arms (val / test): attention after the backbone minus joint +0.006 [−0.010, +0.023] / +0.009 [−0.011, +0.029];
+  4,096 values minus 64 components −0.004 [−0.015, +0.008] / −0.010 [−0.021, +0.001]; pair-level attention with the
+  text minus its control with a constant token −0.080 [−0.113, −0.049] / −0.129 [−0.206, −0.059]. The same weights
+  without the token minus the default, test: −0.019 (adapter) to −0.099 (joint attention).
+- **Result, three seeds** (arm minus the default, paired by line; val / test / test-5): conditional adapter
+  +0.004 [−0.002, +0.012] / +0.001 [−0.005, +0.007] / −0.007 [−0.019, +0.002]; attention +0.004 [−0.005, +0.014] /
+  −0.004 [−0.011, +0.003] / −0.015 [−0.027, −0.004]. With the mean of two seeds' scores on each side: adapter
+  +0.009 [+0.003, +0.016] / +0.002 [−0.005, +0.009] / −0.001 [−0.013, +0.012]; attention +0.005 [−0.003, +0.015] /
+  −0.005 [−0.012, +0.003] / −0.011 [−0.021, +0.000]. One-run means of the four: default 0.533 / 0.532 / 0.511,
+  adapter 0.537 / 0.533 / 0.503, attention 0.537 / 0.528 / 0.496.
+- **Stage one behind the SL models** (GeneEffect loss on the SL training lines, lower is better): part one ends at
+  0.2073 for every arm trained after the backbone (the default's stage one); in part two the text lowers it to 0.1970
+  (4,096 values) to 0.1994 (adapter); the joint arm reaches 0.1926.
+- **Reading.** (1) No text arm is above the default: on the 16 test lines every difference is zero or below, at one
+  seed and at three. The adapter's validation gain at the mean of two seeds does not reach test. (2) The trained
+  model uses the text: each arm is above its own weights without the token, and those weights are below the default.
+  In stage two the model moves a part of its ranking to the text and the sum is the default's score. (3) The text
+  holds GeneEffect information that the trained backbone lacks (part two), and it does not reach SL. (4) The schedule
+  is not the cause: training after the backbone is equal to joint training. (5) The text in the pair head memorises
+  the 80 training lines: the training loss falls faster than the control's and the held-out ranking is far lower; the
+  same term with a constant token is equal to the default on validation and the 16 test lines. (6) 4,096 values are
+  not above 64 components, and no form is above the conditional adapter.
+- **Not run:** the lineage one-hot in place of the text (it has a use only for an arm with a gain). **Open:** the
+  base of the next gate is the user's decision; by these results it is the default.
