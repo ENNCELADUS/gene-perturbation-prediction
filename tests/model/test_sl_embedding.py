@@ -419,7 +419,7 @@ def test_the_untrained_subgroup_readout_predicts_the_gene_mean_and_trains():
     assert fresh.cell_token[-1].weight.grad.abs().sum() > 0
 
 
-@pytest.mark.parametrize("fusion", FUSIONS)
+@pytest.mark.parametrize("fusion", [f for f in FUSIONS if f != "loading"])
 def test_every_fusion_is_the_same_for_both_orders_and_reads_a_zero_anchor(fusion):
     """SL protocol §9: a gene without a vector has a zero embedding in every fusion,
     and the embedding of a gene is the same in a block and in a pair."""
@@ -442,7 +442,7 @@ def test_every_fusion_is_the_same_for_both_orders_and_reads_a_zero_anchor(fusion
         assert not torch.allclose(v_b, built.embed(u[b], line)[1], atol=1e-3)
 
 
-@pytest.mark.parametrize("fusion", [f for f in FUSIONS if f != "gated"])
+@pytest.mark.parametrize("fusion", FUSIONS[:6])  # not gated, not loading
 def test_every_fusion_trains_from_the_zero_token_maps(fusion):
     """The untrained basal state is 0 (zero last layers of the token maps): each
     fusion must still send a gradient to them, or the model never reads the line.
@@ -695,7 +695,7 @@ def test_a_line_without_cells_takes_the_fusion_of_the_mean_token():
     h = line.mean[1]
     film = (1 + built.mean_fusion["scale"](h)) * u + built.mean_fusion["shift"](h)
     assert torch.allclose(v[1], film, atol=1e-5)
-    adapter = built._fused(built.fusion, "adapter", u, h)
+    adapter = built._fused(built.fusion, "adapter", u, h, None)
     assert not torch.allclose(v[1], adapter, atol=1e-3)
     # a block without any cell: every line takes the mean token's fusion
     assert torch.allclose(built.embed(u, Line(line.mean))[1], v[1], atol=1e-6)
@@ -776,3 +776,38 @@ def test_the_gated_fusion_adds_nothing_without_a_state_and_keeps_the_gene():
     names = {n.split(".")[0] for n, p in built.named_parameters()
              if any(p is q for q in built.basal_parameters())}  # fmt: skip
     assert names == {"mean_token", "cell_token", "query", "spread", "fusion"}
+
+
+def test_the_loading_fusion_gives_each_gene_its_own_weights_on_the_state():
+    """SL protocol §15: ``V = u + l_g * h``; the untrained ``V`` is ``u``; ``z`` is
+    the gene's part plus ``l_g . h``; a gene without a vector has a zero ``V``; the
+    pair read is the block read."""
+    torch.manual_seed(0)
+    sources = {"text": (torch.randn(GENES, 5), torch.ones(GENES, dtype=torch.bool))}
+    built = GeneLineModel(
+        sources, expression_dim=EXPRESSION, cell_dim=CELL, hidden=16, head_hidden=16,
+        head="linear", gene_context_inputs={}, context_inputs={}, gene_in_line={},
+        line_input="model", pair_in_line=0, fusion="loading", cell_readout=(16, 4),
+        cell_token_zero_start=False,
+    )  # fmt: skip
+    rows = built.gene_vectors()
+    assert rows.shape == (GENES + 1, 2 * WIDTH) and not rows[-1].any()
+    expression, cells, mask = inputs(lines=3, cells=1)
+    line = built.tokens(expression, cells, mask, prior=torch.ones(3, 1))
+    u = rows[:-1, :WIDTH]
+    assert torch.equal(built.embed(rows[:-1], line), u.expand(3, -1, -1))
+    torch.nn.init.normal_(built.loading, std=0.5)
+    rows = built.gene_vectors()
+    v = built.embed(rows[:-1], line)
+    state = line.cells[:, 0]  # one subgroup: the state of the line
+    assert torch.allclose(v, u + built.loading * state[:, None, :], atol=1e-5)
+    z = built.dependency(rows[:-1], line)
+    assert torch.allclose(z, u.sum(-1) + state @ built.loading.T, atol=1e-4)
+    a, b = torch.tensor([0, 1, -1]), torch.tensor([4, 5, 6])
+    v_a, v_b, _ = built.gene_pair(rows[a], rows[b], line.one(1))
+    assert not v_a[2].any() and torch.allclose(v_b, v[1, b], atol=1e-5)
+    flag = torch.tensor([1.0, 0.0, 1.0])
+    one = built.pair(rows[a], rows[b], flag, line.one(1))
+    other = built.pair(rows[b], rows[a], flag, line.one(1))
+    assert torch.allclose(one, other, atol=1e-5)
+    assert any(p is built.loading for p in built.backbone())

@@ -390,14 +390,16 @@ def load_config(path: Path) -> dict[str, Any]:
                 "cells.subgroups needs cell_embeddings, the linear head, no line "
                 "term, and a count from 1 to cells.per_step"
             )
-    if model["fusion"] == "gated" and (
+    if model["fusion"] in ("gated", "loading") and (
         model["cell_token_zero_start"] or rate != 1.0
     ):  # fmt: skip
         raise ValueError(
-            "model.fusion: gated needs model.cell_token_zero_start: false and "
-            "cells.mean_token_dropout: 1 (a zero basal state gives it no gradient, "
-            "and the basal mean token starts at zero)"
+            "model.fusion: gated and loading need model.cell_token_zero_start: false "
+            "and cells.mean_token_dropout: 1 (a zero basal state gives them no "
+            "gradient, and the basal mean token starts at zero)"
         )
+    if model["fusion"] == "loading" and term is not None:
+        raise ValueError("model.fusion: loading needs line_term: null")
     one = config["stage_one"]
     warm, decay = one["warmup_steps"], one["basal_weight_decay"]
     part = one["basal_part"]

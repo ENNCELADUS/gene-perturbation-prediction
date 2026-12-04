@@ -76,6 +76,7 @@ reads the mean cell embedding.
     bilinear     W_o((P_u u) * (P_h h))
     adapter      u + W_up(GELU(W_down([u ; h]))), a zero W_up
     gated        u + W_up(GELU(W_u u) * (W_h h)), a zero W_up, no bias in W_h and W_up
+    loading      u + l_g * h, l_g a free vector of each gene, zero at the start
 
 The ``gated`` form keeps ``u`` as the ``adapter`` does, and the term it adds is 0 for
 a zero ``h`` at every state of its weights: that term can hold nothing of the gene
@@ -83,6 +84,15 @@ alone, and it is a product with the basal state (SL protocol §15). A zero ``h``
 zero ``W_up`` together give no gradient to either, so this form needs a token map
 that does not start at zero (``cell_token_zero_start: false``); a line that reads the
 basal mean token alone, whose map ends in a zero layer, never trains through it.
+
+The ``loading`` form gives each gene its own weights on the basal state: ``z`` is the
+sum of ``u`` (the gene's part) plus ``l_g . h`` (the part of the line), a regression
+of the line part of GeneEffect on the state with a coefficient vector for each gene,
+as a ridge has. The other forms make those coefficients from ``u`` by layers that
+every gene shares. ``gene_vectors`` holds ``l_g`` after ``u`` in each gene's row, and
+``embed``, ``gene_pair`` and ``pair`` take that row. It needs a state at the start
+for the same reason as ``gated``, no line term and no attention form of the knowledge
+context (they hold their own values in that row).
 
 With ``mean_fusion`` a line that reads its basal mean token alone (a line without
 cells) has a fusion of its own, in one of the same forms, and a line with cells keeps
@@ -159,7 +169,7 @@ CONTEXT_MERGES = ("token", "film", "attention", "gate", "head_film")
 GENE_MERGES = ("add", "scale")
 #: How a gene vector and the basal state it reads are fused (the module docstring).
 FUSIONS = ("hadamard", "concat_mlp", "film", "adaln_zero", "bilinear", "adapter",
-           "gated")  # fmt: skip
+           "gated", "loading")  # fmt: skip
 #: The hidden width and the rank of the fusion layers; the adapter's bottleneck.
 FUSION_HIDDEN, ADAPTER_WIDTH = 2 * WIDTH, WIDTH // 2
 #: How a knowledge context changes a gene vector or the pair score (the module
@@ -317,7 +327,7 @@ def _fusion(form: str) -> nn.ModuleDict:
         })  # fmt: skip
         nn.init.zeros_(layers["out"].weight)
         return layers
-    if form == "hadamard":
+    if form in ("hadamard", "loading"):
         return nn.ModuleDict()
     raise ValueError(f"fusion: one of {FUSIONS}, not {form!r}")
 
@@ -492,6 +502,12 @@ class GeneLineModel(nn.Module):
         )
         # r_g: zero at the start, pulled back to zero by weight decay
         self.deviation = nn.Parameter(torch.zeros(genes, WIDTH))
+        # l_g of the ``loading`` fusion: zero at the start, so the untrained V is u
+        self.loading = (
+            nn.Parameter(torch.zeros(genes, WIDTH)) if fusion == "loading" else None
+        )
+        if fusion == "loading" and (knowledge or (None,))[0] in TOKEN_FORMS:
+            raise ValueError("the loading fusion: no attention form of the knowledge")
         self.mean_token = _mlp(expression_dim, hidden, WIDTH)
         # without a parameter when off: the checkpoints of the earlier runs load
         self.mean_norm = nn.RMSNorm(expression_dim) if input_norm else nn.Identity()
@@ -633,6 +649,10 @@ class GeneLineModel(nn.Module):
         tokens (the module docstring)."""
         u = self.source_vectors()
         u = u + torch.cat([self.deviation, u.new_zeros(1, WIDTH)])
+        if self.loading is not None:
+            return torch.cat(
+                [u, torch.cat([self.loading, u.new_zeros(1, WIDTH)])], dim=-1
+            )
         if self.knowledge_form not in TOKEN_FORMS:
             return u
         vectors = {n: getattr(self, f"vectors_{n}") for n in self.source_names}
@@ -743,21 +763,32 @@ class GeneLineModel(nn.Module):
         a = a * some[:, None, None].to(a.dtype)
         return a + self.spread(torch.cat([v, x], dim=-1)).unsqueeze(1), mu, v
 
-    def fuse(self, u: Tensor, h: Tensor, cells: Tensor | None = None) -> Tensor:
+    def fuse(
+        self,
+        u: Tensor,
+        h: Tensor,
+        cells: Tensor | None = None,
+        loading: Tensor | None = None,
+    ) -> Tensor:
         """``V`` of the gene vectors ``u`` and the basal states ``h`` they read, which
         broadcast to one shape (..., width); zero where ``u`` is zero (no gene).
         ``cells`` (bool, it broadcasts to (..., 1)): the lines that read cells (None:
-        no line does); with ``mean_fusion`` every other line takes that fusion."""
-        v = self._fused(self.fusion, self.fusion_form, u, h)
+        no line does); with ``mean_fusion`` every other line takes that fusion.
+        ``loading``: ``l_g`` of the genes, for the ``loading`` form."""
+        v = self._fused(self.fusion, self.fusion_form, u, h, loading)
         if self.mean_fusion is None:
             return v
-        own = self._fused(self.mean_fusion, self.mean_fusion_form, u, h)
+        own = self._fused(self.mean_fusion, self.mean_fusion_form, u, h, loading)
         return own if cells is None else torch.where(cells, v, own)
 
     @staticmethod
-    def _fused(f: nn.ModuleDict, form: str, u: Tensor, h: Tensor) -> Tensor:
+    def _fused(
+        f: nn.ModuleDict, form: str, u: Tensor, h: Tensor, loading: Tensor | None
+    ) -> Tensor:
         if form == "hadamard":
             return u * h
+        if form == "loading":
+            return (u + loading * h) * u.ne(0).any(dim=-1, keepdim=True).to(h.dtype)
         u, h = torch.broadcast_tensors(u, h)
         if form == "concat_mlp":
             v = f["mlp"](torch.cat([u, h], dim=-1))
@@ -840,7 +871,9 @@ class GeneLineModel(nn.Module):
         gene = u + self.change(u, tokens.unsqueeze(0), context)
         if fixed:
             gene = gene.detach()
-        return gene, self.fuse(gene, self.state_norm(self._read(h, x)), cells)
+        return gene, self.fuse(
+            gene, self.state_norm(self._read(h, x)), cells, tokens.unsqueeze(0)
+        )
 
     def dependency(
         self, u: Tensor, line: Line, x: Mapping[str, Tensor] | None = None
@@ -891,11 +924,11 @@ class GeneLineModel(nn.Module):
         return (
             self.fuse(
                 u_a + self.change(u_a, k_a, line.context),
-                self.state_norm(self._read(h_a, x_a)), some,
+                self.state_norm(self._read(h_a, x_a)), some, k_a,
             ),
             self.fuse(
                 u_b + self.change(u_b, k_b, line.context),
-                self.state_norm(self._read(h_b, x_b)), some,
+                self.state_norm(self._read(h_b, x_b)), some, k_b,
             ),
             cell,
         )

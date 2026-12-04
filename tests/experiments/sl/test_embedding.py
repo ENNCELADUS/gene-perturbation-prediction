@@ -1246,7 +1246,7 @@ def test_each_fusion_arm_is_the_default_on_its_backbone_with_one_fusion(
         },
     }
     for backbone, change in backbones.items():
-        for fusion in (f for f in FUSIONS if f != "gated"):  # the fusions of §9
+        for fusion in FUSIONS[:6]:  # the fusions of §9
             arm = embedding.load_config(
                 Path(f"configs/sl/fusion_{backbone}_{fusion}.yaml")
             )
@@ -1921,7 +1921,7 @@ def test_each_tx1_arm_is_tx1_alone_with_the_changes_of_the_study(tmp_path: Path)
                                             "basal_weight_decay": 0.1},
     }  # fmt: skip
     assert load(Path("configs/sl/tx1_adapter.yaml")) == parent | common
-    for fusion in ("film", "bilinear", "gated"):
+    for fusion in ("film", "bilinear", "gated", "loading"):
         arm = load(Path(f"configs/sl/tx1_{fusion}.yaml"))
         assert arm == parent | common | {"model": common["model"] | {"fusion": fusion}}
     gated = load(Path("configs/sl/tx1_gated.yaml"))
