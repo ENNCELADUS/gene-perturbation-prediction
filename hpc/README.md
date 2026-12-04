@@ -948,6 +948,12 @@ features read `data/sl_gene_in_line/v2/wide_expression`:
 (setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag pairhead configs/sl/head_linear.yaml \
   configs/sl/head_decoupled*.yaml > outputs/launches/sl_embedding_pairhead.log 2>&1 < /dev/null &)
 hpc/run.sh sl-baselines configs/sl/benchmark_pair_head.yaml --run-id benchmark_pair_head_seed0
+# Tx1 alone and Tx1 + Cellosaurus text mirror (7 runs; head_decoupled_tx1 already in the set above), then unified 3x4 report
+(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag pairhead \
+  configs/sl/fusion_cell_mean_adapter.yaml configs/sl/head_decoupled_tx1_cross_line.yaml \
+  configs/sl/head_decoupled_tx1_pair_features.yaml configs/sl/head_linear_tx1_text.yaml \
+  configs/sl/head_decoupled_tx1_text*.yaml > outputs/launches/sl_embedding_pairhead_tx1.log 2>&1 < /dev/null &)
+hpc/run.sh sl-baselines configs/sl/benchmark_pair_head_tx1.yaml --run-id benchmark_pair_head_tx1_seed0
 ```
 
 The runs of 2026-12-04 were trained under the inspection scripts in place of the queue (H20 `outputs/inspect/code/`,

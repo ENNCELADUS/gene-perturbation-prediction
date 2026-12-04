@@ -2105,6 +2105,33 @@ def test_each_pair_head_arm_is_its_parent_with_the_stated_change(tmp_path: Path)
         assert load(Path(f"configs/sl/head_decoupled_{arm}.yaml")) == two_parts(
             load(Path(f"configs/sl/{parent}.yaml"))
         )
+    cross = {"weight": 0.1, "examples_per_step": 256}
+    tx1_decoupled = load(Path("configs/sl/head_decoupled_tx1.yaml"))
+    assert load(Path("configs/sl/head_decoupled_tx1_cross_line.yaml")) == (
+        tx1_decoupled
+        | {"stage_two": tx1_decoupled["stage_two"] | {"cross_line": cross}}
+    )
+    assert load(Path("configs/sl/head_decoupled_tx1_pair_features.yaml")) == (
+        tx1_decoupled | {"model": tx1_decoupled["model"] | {"pair_features": wide}}
+    )
+    text_spec = load(Path("configs/sl/knowledge_adapter.yaml"))["model"][
+        "knowledge_context"
+    ]
+    tx1_base = load(Path("configs/sl/fusion_cell_mean_adapter.yaml"))
+    tx1_text = tx1_base | {
+        "model": tx1_base["model"] | {"knowledge_context": text_spec}
+    }
+    assert load(Path("configs/sl/head_linear_tx1_text.yaml")) == tx1_text
+    tx1_text_decoupled = two_parts(tx1_text)
+    assert load(Path("configs/sl/head_decoupled_tx1_text.yaml")) == tx1_text_decoupled
+    assert load(Path("configs/sl/head_decoupled_tx1_text_cross_line.yaml")) == (
+        tx1_text_decoupled
+        | {"stage_two": tx1_text_decoupled["stage_two"] | {"cross_line": cross}}
+    )
+    assert load(Path("configs/sl/head_decoupled_tx1_text_pair_features.yaml")) == (
+        tx1_text_decoupled
+        | {"model": tx1_text_decoupled["model"] | {"pair_features": wide}}
+    )
     text = Path("configs/sl/head_decoupled_cross_line.yaml").read_text()
     line_term = Path("configs/sl/embedding_direct.yaml").read_text()
     for source, old, new, message in (
@@ -2120,3 +2147,102 @@ def test_each_pair_head_arm_is_its_parent_with_the_stated_change(tmp_path: Path)
         (tmp_path / "bad.yaml").write_text(source.replace(old, new, 1))
         with pytest.raises(ValueError, match=message):
             load(tmp_path / "bad.yaml")
+
+
+def test_decoupled_head_with_tx1_subgroups_text_cross_line_and_pair_features():
+    """SL protocol §16 mirror on Tx1 alone and Tx1 + Cellosaurus text: one subgroup
+    with mean_token_dropout=1, adapter fusion, conditional-adapter knowledge context,
+    decoupled pair head, cross-line loss and pair features work together cleanly."""
+    from types import SimpleNamespace
+
+    data, *_ = world()
+    rng = np.random.default_rng(7)
+    n_lines = len(data.lines)
+    # 1 subgroup per line (mean cell embedding), matching Tx1-alone + pseudo-cells
+    cells = torch.tensor(rng.normal(size=(n_lines, 5)), dtype=torch.float32)
+    offsets = torch.arange(n_lines + 1, dtype=torch.long)
+    prior = torch.ones(n_lines, dtype=torch.float32)
+    knowledge = torch.cat(
+        [torch.tensor(rng.normal(size=(n_lines, 6)), dtype=torch.float32),
+         torch.ones(n_lines, 1)],
+        dim=1,
+    )
+    wide = np.concatenate(
+        [rng.normal(size=(16, 30, 2)), np.ones((16, 30, 1))], axis=2
+    )
+    wide = np.concatenate([wide, np.zeros((16, 1, 3))], axis=1)
+    reference = SimpleNamespace(
+        paralogs=pd.DataFrame({"gene": ["G0"], "paralog": ["G2"], "identity": [50.0]}),
+        complexes=pd.DataFrame({"complex_id": [1, 1], "gene": ["G0", "G1"]}),
+    )
+    data = dataclasses.replace(
+        data,
+        cells=cells,
+        offsets=offsets,
+        prior=prior,
+        mean_token_dropout=1.0,
+        knowledge=knowledge,
+        pair_wide=torch.tensor(wide, dtype=torch.float16),
+        pair_index={
+            k: torch.from_numpy(v)
+            for k, v in embedding.pair_index(data.genes, reference).items()
+        },
+    )
+    base_cfg = CONFIG | {
+        "model": CONFIG["model"]
+        | {
+            "head": "decoupled",
+            "fusion": "adapter",
+            "pair_features": {"wide_expression": "-"},
+            "knowledge_context": {
+                "table": "-", "components": 6, "form": "adapter",
+                "joint": False, "weight_decay": 0.01,
+            },
+        },
+        "cells": {
+            "per_step": 4, "dropout": 0.0, "mean_token_dropout": 1.0,
+            "subgroups": {"count": 1, "hidden": 16, "heads": 4}, "components": None,
+        },
+    }
+    cross_cfg = base_cfg | {
+        "stage_two": base_cfg["stage_two"]
+        | {"cross_line": {"weight": 0.1, "examples_per_step": 32}}
+    }
+    torch.manual_seed(0)
+    model = embedding.build_model(cross_cfg, data)
+    pairs = embedding.pair_rows(data, cross_cfg)
+    # Wake up zero-initialized adapters/tokens to check gradient routing of cross_line
+    for p in (
+        model.cell_token[-1].weight,
+        model.fusion["adapter"][-1].weight,
+        model.knowledge["adapter"][-1].weight,
+    ):
+        torch.nn.init.normal_(p, std=0.3)
+    loss_cross = embedding.pair_loss(
+        model, data, pairs, cross_cfg, torch.Generator().manual_seed(0)
+    )
+    loss_plain = embedding.pair_loss(
+        model, data, pairs, base_cfg, torch.Generator().manual_seed(0)
+    )
+    model.zero_grad()
+    (loss_cross - loss_plain).backward()
+    # s_prior cancels in the cross-line loss; w_d, Tx1 cell map and text adapter train
+    assert model.head[0].weight.grad.abs().max() < 1e-5
+    assert model.head[1].weight.grad.abs().max() > 1e-4
+    assert model.cell_token[-1].weight.grad.abs().max() > 1e-5
+    assert model.knowledge["adapter"][-1].weight.grad.abs().max() > 1e-5
+    # End-to-end training gives finite scores, knowledge_history, head_parts, controls
+    torch.manual_seed(0)
+    trained = embedding.build_model(cross_cfg, data)
+    result = embedding.train(trained, data, cross_cfg)
+    assert result["knowledge_history"] is not None
+    expected_controls = {
+        "mean_input", "other_line", "no_cells", "pooled_cells", "no_context"
+    }
+    assert expected_controls <= set(result["controls"])
+    parts = embedding.head_parts(trained)
+    assert parts is not None and len(parts["pair_features"]) == 12
+    # mean_input control is constant per pair across lines (s_prior alone)
+    rows = data.rows.assign(prior=result["controls"]["mean_input"])
+    spread = rows.groupby(["a", "b"])["prior"].agg(lambda x: x.max() - x.min())
+    assert spread.max() < 1e-4

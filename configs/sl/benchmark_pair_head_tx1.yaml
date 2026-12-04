@@ -1,0 +1,202 @@
+# The pair head in two parts mirrored across three backbones (SL protocol §16; architecture review, Gate 4), seed 0:
+# the default backbone (bulk + Tx1, Hadamard), Tx1 alone (mean Tx1-3B cell embedding + pseudo-cells, conditional
+# adapter, no basal mean token), and Tx1 alone with the Cellosaurus text (conditional adapter knowledge context). Each
+# backbone runs all four head designs: linear head, decoupled pair head, decoupled + cross-line loss (weight 0.1), and
+# decoupled + pair features of the line (12 pair_in_line features). Every run has its reference-input control
+# (`_mean_input`) and four other-line controls (`_other_lines`); the Tx1 + text arms also carry `_no_cells` (text alone)
+# and `_no_context` (Tx1 alone) controls to isolate each modality's contribution.
+#   hpc/run.sh sl-baselines configs/sl/benchmark_pair_head_tx1.yaml --run-id benchmark_pair_head_tx1_seed0  (CPU)
+kind: sl_benchmark_baselines
+seed: 0
+output_root: outputs/sl
+task: benchmark_baselines
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
+model: data/sl_dependency_v0/raw/depmap/Model.csv
+stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
+extra_scores:
+  # Default backbone (4 arms)
+  head_linear: outputs/sl/embedding/head_linear_seed0_pairhead/scores/embedding.parquet
+  head_decoupled: outputs/sl/embedding/head_decoupled_seed0_pairhead/scores/embedding.parquet
+  head_decoupled_cross_line: outputs/sl/embedding/head_decoupled_cross_line_seed0_pairhead/scores/embedding.parquet
+  head_decoupled_pair_features: outputs/sl/embedding/head_decoupled_pair_features_seed0_pairhead/scores/embedding.parquet
+  # Tx1-only backbone (4 arms)
+  fusion_cell_mean_adapter: outputs/sl/embedding/fusion_cell_mean_adapter_seed0_pairhead/scores/embedding.parquet
+  head_decoupled_tx1: outputs/sl/embedding/head_decoupled_tx1_seed0_pairhead/scores/embedding.parquet
+  head_decoupled_tx1_cross_line: outputs/sl/embedding/head_decoupled_tx1_cross_line_seed0_pairhead/scores/embedding.parquet
+  head_decoupled_tx1_pair_features: outputs/sl/embedding/head_decoupled_tx1_pair_features_seed0_pairhead/scores/embedding.parquet
+  # Tx1 + Cellosaurus text backbone (4 arms)
+  head_linear_tx1_text: outputs/sl/embedding/head_linear_tx1_text_seed0_pairhead/scores/embedding.parquet
+  head_decoupled_tx1_text: outputs/sl/embedding/head_decoupled_tx1_text_seed0_pairhead/scores/embedding.parquet
+  head_decoupled_tx1_text_cross_line: outputs/sl/embedding/head_decoupled_tx1_text_cross_line_seed0_pairhead/scores/embedding.parquet
+  head_decoupled_tx1_text_pair_features: outputs/sl/embedding/head_decoupled_tx1_text_pair_features_seed0_pairhead/scores/embedding.parquet
+  # Controls: default backbone
+  head_linear_mean_input: outputs/sl/embedding/head_linear_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_linear_other_line: outputs/sl/embedding/head_linear_seed0_pairhead/scores/embedding_other_line.parquet
+  head_linear_other_line_2: outputs/sl/embedding/head_linear_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_linear_other_line_3: outputs/sl/embedding/head_linear_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_linear_other_line_4: outputs/sl/embedding/head_linear_seed0_pairhead/scores/embedding_other_line_4.parquet
+  head_decoupled_mean_input: outputs/sl/embedding/head_decoupled_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_decoupled_other_line: outputs/sl/embedding/head_decoupled_seed0_pairhead/scores/embedding_other_line.parquet
+  head_decoupled_other_line_2: outputs/sl/embedding/head_decoupled_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_decoupled_other_line_3: outputs/sl/embedding/head_decoupled_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_decoupled_other_line_4: outputs/sl/embedding/head_decoupled_seed0_pairhead/scores/embedding_other_line_4.parquet
+  head_decoupled_cross_line_mean_input: outputs/sl/embedding/head_decoupled_cross_line_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_decoupled_cross_line_other_line: outputs/sl/embedding/head_decoupled_cross_line_seed0_pairhead/scores/embedding_other_line.parquet
+  head_decoupled_cross_line_other_line_2: outputs/sl/embedding/head_decoupled_cross_line_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_decoupled_cross_line_other_line_3: outputs/sl/embedding/head_decoupled_cross_line_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_decoupled_cross_line_other_line_4: outputs/sl/embedding/head_decoupled_cross_line_seed0_pairhead/scores/embedding_other_line_4.parquet
+  head_decoupled_pair_features_mean_input: outputs/sl/embedding/head_decoupled_pair_features_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_decoupled_pair_features_other_line: outputs/sl/embedding/head_decoupled_pair_features_seed0_pairhead/scores/embedding_other_line.parquet
+  head_decoupled_pair_features_other_line_2: outputs/sl/embedding/head_decoupled_pair_features_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_decoupled_pair_features_other_line_3: outputs/sl/embedding/head_decoupled_pair_features_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_decoupled_pair_features_other_line_4: outputs/sl/embedding/head_decoupled_pair_features_seed0_pairhead/scores/embedding_other_line_4.parquet
+  # Controls: Tx1-only backbone
+  fusion_cell_mean_adapter_mean_input: outputs/sl/embedding/fusion_cell_mean_adapter_seed0_pairhead/scores/embedding_mean_input.parquet
+  fusion_cell_mean_adapter_other_line: outputs/sl/embedding/fusion_cell_mean_adapter_seed0_pairhead/scores/embedding_other_line.parquet
+  fusion_cell_mean_adapter_other_line_2: outputs/sl/embedding/fusion_cell_mean_adapter_seed0_pairhead/scores/embedding_other_line_2.parquet
+  fusion_cell_mean_adapter_other_line_3: outputs/sl/embedding/fusion_cell_mean_adapter_seed0_pairhead/scores/embedding_other_line_3.parquet
+  fusion_cell_mean_adapter_other_line_4: outputs/sl/embedding/fusion_cell_mean_adapter_seed0_pairhead/scores/embedding_other_line_4.parquet
+  fusion_cell_mean_adapter_no_cells: outputs/sl/embedding/fusion_cell_mean_adapter_seed0_pairhead/scores/embedding_no_cells.parquet
+  head_decoupled_tx1_mean_input: outputs/sl/embedding/head_decoupled_tx1_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_decoupled_tx1_other_line: outputs/sl/embedding/head_decoupled_tx1_seed0_pairhead/scores/embedding_other_line.parquet
+  head_decoupled_tx1_other_line_2: outputs/sl/embedding/head_decoupled_tx1_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_decoupled_tx1_other_line_3: outputs/sl/embedding/head_decoupled_tx1_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_decoupled_tx1_other_line_4: outputs/sl/embedding/head_decoupled_tx1_seed0_pairhead/scores/embedding_other_line_4.parquet
+  head_decoupled_tx1_no_cells: outputs/sl/embedding/head_decoupled_tx1_seed0_pairhead/scores/embedding_no_cells.parquet
+  head_decoupled_tx1_cross_line_mean_input: outputs/sl/embedding/head_decoupled_tx1_cross_line_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_decoupled_tx1_cross_line_other_line: outputs/sl/embedding/head_decoupled_tx1_cross_line_seed0_pairhead/scores/embedding_other_line.parquet
+  head_decoupled_tx1_cross_line_other_line_2: outputs/sl/embedding/head_decoupled_tx1_cross_line_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_decoupled_tx1_cross_line_other_line_3: outputs/sl/embedding/head_decoupled_tx1_cross_line_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_decoupled_tx1_cross_line_other_line_4: outputs/sl/embedding/head_decoupled_tx1_cross_line_seed0_pairhead/scores/embedding_other_line_4.parquet
+  head_decoupled_tx1_cross_line_no_cells: outputs/sl/embedding/head_decoupled_tx1_cross_line_seed0_pairhead/scores/embedding_no_cells.parquet
+  head_decoupled_tx1_pair_features_mean_input: outputs/sl/embedding/head_decoupled_tx1_pair_features_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_decoupled_tx1_pair_features_other_line: outputs/sl/embedding/head_decoupled_tx1_pair_features_seed0_pairhead/scores/embedding_other_line.parquet
+  head_decoupled_tx1_pair_features_other_line_2: outputs/sl/embedding/head_decoupled_tx1_pair_features_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_decoupled_tx1_pair_features_other_line_3: outputs/sl/embedding/head_decoupled_tx1_pair_features_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_decoupled_tx1_pair_features_other_line_4: outputs/sl/embedding/head_decoupled_tx1_pair_features_seed0_pairhead/scores/embedding_other_line_4.parquet
+  head_decoupled_tx1_pair_features_no_cells: outputs/sl/embedding/head_decoupled_tx1_pair_features_seed0_pairhead/scores/embedding_no_cells.parquet
+  # Controls: Tx1 + Cellosaurus text backbone
+  head_linear_tx1_text_mean_input: outputs/sl/embedding/head_linear_tx1_text_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_linear_tx1_text_other_line: outputs/sl/embedding/head_linear_tx1_text_seed0_pairhead/scores/embedding_other_line.parquet
+  head_linear_tx1_text_other_line_2: outputs/sl/embedding/head_linear_tx1_text_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_linear_tx1_text_other_line_3: outputs/sl/embedding/head_linear_tx1_text_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_linear_tx1_text_other_line_4: outputs/sl/embedding/head_linear_tx1_text_seed0_pairhead/scores/embedding_other_line_4.parquet
+  head_linear_tx1_text_no_cells: outputs/sl/embedding/head_linear_tx1_text_seed0_pairhead/scores/embedding_no_cells.parquet
+  head_linear_tx1_text_no_context: outputs/sl/embedding/head_linear_tx1_text_seed0_pairhead/scores/embedding_no_context.parquet
+  head_decoupled_tx1_text_mean_input: outputs/sl/embedding/head_decoupled_tx1_text_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_decoupled_tx1_text_other_line: outputs/sl/embedding/head_decoupled_tx1_text_seed0_pairhead/scores/embedding_other_line.parquet
+  head_decoupled_tx1_text_other_line_2: outputs/sl/embedding/head_decoupled_tx1_text_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_decoupled_tx1_text_other_line_3: outputs/sl/embedding/head_decoupled_tx1_text_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_decoupled_tx1_text_other_line_4: outputs/sl/embedding/head_decoupled_tx1_text_seed0_pairhead/scores/embedding_other_line_4.parquet
+  head_decoupled_tx1_text_no_cells: outputs/sl/embedding/head_decoupled_tx1_text_seed0_pairhead/scores/embedding_no_cells.parquet
+  head_decoupled_tx1_text_no_context: outputs/sl/embedding/head_decoupled_tx1_text_seed0_pairhead/scores/embedding_no_context.parquet
+  head_decoupled_tx1_text_cross_line_mean_input: outputs/sl/embedding/head_decoupled_tx1_text_cross_line_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_decoupled_tx1_text_cross_line_other_line: outputs/sl/embedding/head_decoupled_tx1_text_cross_line_seed0_pairhead/scores/embedding_other_line.parquet
+  head_decoupled_tx1_text_cross_line_other_line_2: outputs/sl/embedding/head_decoupled_tx1_text_cross_line_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_decoupled_tx1_text_cross_line_other_line_3: outputs/sl/embedding/head_decoupled_tx1_text_cross_line_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_decoupled_tx1_text_cross_line_other_line_4: outputs/sl/embedding/head_decoupled_tx1_text_cross_line_seed0_pairhead/scores/embedding_other_line_4.parquet
+  head_decoupled_tx1_text_cross_line_no_cells: outputs/sl/embedding/head_decoupled_tx1_text_cross_line_seed0_pairhead/scores/embedding_no_cells.parquet
+  head_decoupled_tx1_text_cross_line_no_context: outputs/sl/embedding/head_decoupled_tx1_text_cross_line_seed0_pairhead/scores/embedding_no_context.parquet
+  head_decoupled_tx1_text_pair_features_mean_input: outputs/sl/embedding/head_decoupled_tx1_text_pair_features_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_decoupled_tx1_text_pair_features_other_line: outputs/sl/embedding/head_decoupled_tx1_text_pair_features_seed0_pairhead/scores/embedding_other_line.parquet
+  head_decoupled_tx1_text_pair_features_other_line_2: outputs/sl/embedding/head_decoupled_tx1_text_pair_features_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_decoupled_tx1_text_pair_features_other_line_3: outputs/sl/embedding/head_decoupled_tx1_text_pair_features_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_decoupled_tx1_text_pair_features_other_line_4: outputs/sl/embedding/head_decoupled_tx1_text_pair_features_seed0_pairhead/scores/embedding_other_line_4.parquet
+  head_decoupled_tx1_text_pair_features_no_cells: outputs/sl/embedding/head_decoupled_tx1_text_pair_features_seed0_pairhead/scores/embedding_no_cells.parquet
+  head_decoupled_tx1_text_pair_features_no_context: outputs/sl/embedding/head_decoupled_tx1_text_pair_features_seed0_pairhead/scores/embedding_no_context.parquet
+top_k: 20
+bootstrap: 1000
+paired_differences:
+  # Each Tx1 and Tx1+text arm minus the default (head_linear)
+  - [fusion_cell_mean_adapter, head_linear]
+  - [head_decoupled_tx1, head_linear]
+  - [head_decoupled_tx1_cross_line, head_linear]
+  - [head_decoupled_tx1_pair_features, head_linear]
+  - [head_linear_tx1_text, head_linear]
+  - [head_decoupled_tx1_text, head_linear]
+  - [head_decoupled_tx1_text_cross_line, head_linear]
+  - [head_decoupled_tx1_text_pair_features, head_linear]
+  # Within Tx1-only: head designs vs Tx1 linear and vs Tx1 decoupled
+  - [head_decoupled_tx1, fusion_cell_mean_adapter]
+  - [head_decoupled_tx1_cross_line, fusion_cell_mean_adapter]
+  - [head_decoupled_tx1_pair_features, fusion_cell_mean_adapter]
+  - [head_decoupled_tx1_cross_line, head_decoupled_tx1]
+  - [head_decoupled_tx1_pair_features, head_decoupled_tx1]
+  # Within Tx1+text: head designs vs Tx1+text linear and vs Tx1+text decoupled
+  - [head_decoupled_tx1_text, head_linear_tx1_text]
+  - [head_decoupled_tx1_text_cross_line, head_linear_tx1_text]
+  - [head_decoupled_tx1_text_pair_features, head_linear_tx1_text]
+  - [head_decoupled_tx1_text_cross_line, head_decoupled_tx1_text]
+  - [head_decoupled_tx1_text_pair_features, head_decoupled_tx1_text]
+  # Effect of adding Cellosaurus text to Tx1 under each head design
+  - [head_linear_tx1_text, fusion_cell_mean_adapter]
+  - [head_decoupled_tx1_text, head_decoupled_tx1]
+  - [head_decoupled_tx1_text_cross_line, head_decoupled_tx1_cross_line]
+  - [head_decoupled_tx1_text_pair_features, head_decoupled_tx1_pair_features]
+  # Mirror against the same head on the default backbone
+  - [head_decoupled_tx1, head_decoupled]
+  - [head_decoupled_tx1_cross_line, head_decoupled_cross_line]
+  - [head_decoupled_tx1_pair_features, head_decoupled_pair_features]
+  - [head_decoupled_tx1_text, head_decoupled]
+  - [head_decoupled_tx1_text_cross_line, head_decoupled_cross_line]
+  - [head_decoupled_tx1_text_pair_features, head_decoupled_pair_features]
+  # Gain of the line part: each run minus its score on the reference input
+  - [fusion_cell_mean_adapter, fusion_cell_mean_adapter_mean_input]
+  - [head_decoupled_tx1, head_decoupled_tx1_mean_input]
+  - [head_decoupled_tx1_cross_line, head_decoupled_tx1_cross_line_mean_input]
+  - [head_decoupled_tx1_pair_features, head_decoupled_tx1_pair_features_mean_input]
+  - [head_linear_tx1_text, head_linear_tx1_text_mean_input]
+  - [head_decoupled_tx1_text, head_decoupled_tx1_text_mean_input]
+  - [head_decoupled_tx1_text_cross_line, head_decoupled_tx1_text_cross_line_mean_input]
+  - [head_decoupled_tx1_text_pair_features, head_decoupled_tx1_text_pair_features_mean_input]
+  # Does the score read the line: other lines' input minus own
+  - [fusion_cell_mean_adapter_other_lines, fusion_cell_mean_adapter]
+  - [head_decoupled_tx1_other_lines, head_decoupled_tx1]
+  - [head_decoupled_tx1_cross_line_other_lines, head_decoupled_tx1_cross_line]
+  - [head_decoupled_tx1_pair_features_other_lines, head_decoupled_tx1_pair_features]
+  - [head_linear_tx1_text_other_lines, head_linear_tx1_text]
+  - [head_decoupled_tx1_text_other_lines, head_decoupled_tx1_text]
+  - [head_decoupled_tx1_text_cross_line_other_lines, head_decoupled_tx1_text_cross_line]
+  - [head_decoupled_tx1_text_pair_features_other_lines, head_decoupled_tx1_text_pair_features]
+  # Modality ablations: what Tx1 cells add (own minus no_cells) and what text adds (own minus no_context)
+  - [fusion_cell_mean_adapter, fusion_cell_mean_adapter_no_cells]
+  - [head_decoupled_tx1, head_decoupled_tx1_no_cells]
+  - [head_decoupled_tx1_cross_line, head_decoupled_tx1_cross_line_no_cells]
+  - [head_decoupled_tx1_pair_features, head_decoupled_tx1_pair_features_no_cells]
+  - [head_linear_tx1_text, head_linear_tx1_text_no_cells]
+  - [head_decoupled_tx1_text, head_decoupled_tx1_text_no_cells]
+  - [head_decoupled_tx1_text_cross_line, head_decoupled_tx1_text_cross_line_no_cells]
+  - [head_decoupled_tx1_text_pair_features, head_decoupled_tx1_text_pair_features_no_cells]
+  - [head_linear_tx1_text, head_linear_tx1_text_no_context]
+  - [head_decoupled_tx1_text, head_decoupled_tx1_text_no_context]
+  - [head_decoupled_tx1_text_cross_line, head_decoupled_tx1_text_cross_line_no_context]
+  - [head_decoupled_tx1_text_pair_features, head_decoupled_tx1_text_pair_features_no_context]
+scorer_means:
+  head_linear_other_lines: [head_linear_other_line, head_linear_other_line_2, head_linear_other_line_3, head_linear_other_line_4]
+  head_decoupled_other_lines: [head_decoupled_other_line, head_decoupled_other_line_2, head_decoupled_other_line_3, head_decoupled_other_line_4]
+  head_decoupled_cross_line_other_lines: [head_decoupled_cross_line_other_line, head_decoupled_cross_line_other_line_2, head_decoupled_cross_line_other_line_3, head_decoupled_cross_line_other_line_4]
+  head_decoupled_pair_features_other_lines: [head_decoupled_pair_features_other_line, head_decoupled_pair_features_other_line_2, head_decoupled_pair_features_other_line_3, head_decoupled_pair_features_other_line_4]
+  fusion_cell_mean_adapter_other_lines: [fusion_cell_mean_adapter_other_line, fusion_cell_mean_adapter_other_line_2, fusion_cell_mean_adapter_other_line_3, fusion_cell_mean_adapter_other_line_4]
+  head_decoupled_tx1_other_lines: [head_decoupled_tx1_other_line, head_decoupled_tx1_other_line_2, head_decoupled_tx1_other_line_3, head_decoupled_tx1_other_line_4]
+  head_decoupled_tx1_cross_line_other_lines: [head_decoupled_tx1_cross_line_other_line, head_decoupled_tx1_cross_line_other_line_2, head_decoupled_tx1_cross_line_other_line_3, head_decoupled_tx1_cross_line_other_line_4]
+  head_decoupled_tx1_pair_features_other_lines: [head_decoupled_tx1_pair_features_other_line, head_decoupled_tx1_pair_features_other_line_2, head_decoupled_tx1_pair_features_other_line_3, head_decoupled_tx1_pair_features_other_line_4]
+  head_linear_tx1_text_other_lines: [head_linear_tx1_text_other_line, head_linear_tx1_text_other_line_2, head_linear_tx1_text_other_line_3, head_linear_tx1_text_other_line_4]
+  head_decoupled_tx1_text_other_lines: [head_decoupled_tx1_text_other_line, head_decoupled_tx1_text_other_line_2, head_decoupled_tx1_text_other_line_3, head_decoupled_tx1_text_other_line_4]
+  head_decoupled_tx1_text_cross_line_other_lines: [head_decoupled_tx1_text_cross_line_other_line, head_decoupled_tx1_text_cross_line_other_line_2, head_decoupled_tx1_text_cross_line_other_line_3, head_decoupled_tx1_text_cross_line_other_line_4]
+  head_decoupled_tx1_text_pair_features_other_lines: [head_decoupled_tx1_text_pair_features_other_line, head_decoupled_tx1_text_pair_features_other_line_2, head_decoupled_tx1_text_pair_features_other_line_3, head_decoupled_tx1_text_pair_features_other_line_4]
+cross_line_ordering:
+  - head_linear
+  - head_decoupled
+  - head_decoupled_cross_line
+  - head_decoupled_pair_features
+  - fusion_cell_mean_adapter
+  - head_decoupled_tx1
+  - head_decoupled_tx1_cross_line
+  - head_decoupled_tx1_pair_features
+  - head_linear_tx1_text
+  - head_decoupled_tx1_text
+  - head_decoupled_tx1_text_cross_line
+  - head_decoupled_tx1_text_pair_features
+bulk_training_lines: true

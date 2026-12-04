@@ -310,8 +310,28 @@ NAMES |= {
         ("head_decoupled_cross_line", "pair head in two parts, cross-line loss"),
         ("head_decoupled_pair_features",
          "pair head in two parts, pair features of the line"),
+        ("fusion_cell_mean_adapter",
+         "linear head, mean cell embedding alone, conditional adapter"),
         ("head_decoupled_tx1",
          "pair head in two parts, mean cell embedding alone, conditional adapter"),
+        ("head_decoupled_tx1_cross_line",
+         "pair head in two parts, cross-line loss, mean cell embedding alone, "
+         "conditional adapter"),
+        ("head_decoupled_tx1_pair_features",
+         "pair head in two parts, pair features of the line, mean cell embedding "
+         "alone, conditional adapter"),
+        ("head_linear_tx1_text",
+         "linear head, mean cell embedding alone, conditional adapter, Cellosaurus "
+         "text (conditional adapter)"),
+        ("head_decoupled_tx1_text",
+         "pair head in two parts, mean cell embedding alone, conditional adapter, "
+         "Cellosaurus text (conditional adapter)"),
+        ("head_decoupled_tx1_text_cross_line",
+         "pair head in two parts, cross-line loss, mean cell embedding alone, "
+         "conditional adapter, Cellosaurus text (conditional adapter)"),
+        ("head_decoupled_tx1_text_pair_features",
+         "pair head in two parts, pair features of the line, mean cell embedding "
+         "alone, conditional adapter, Cellosaurus text (conditional adapter)"),
         ("head_decoupled_state_norm",
          "pair head in two parts, norm on the basal state"),
     )
@@ -321,6 +341,8 @@ NAMES |= {
         *((f"_other_line{k}", ", scored on another line's input (control)")
           for k in ("", "_2", "_3", "_4")),
         ("_other_lines", ", scored on another line's input, mean of four (control)"),
+        ("_no_cells", ", scored without basal cells (control)"),
+        ("_no_context", ", scored without the context token (control)"),
     )
     if f"{run}{suffix}" not in NAMES
 }  # fmt: skip

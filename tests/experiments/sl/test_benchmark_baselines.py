@@ -692,3 +692,27 @@ def test_the_pair_head_config_names_only_scorers_the_harness_knows():
         assert config["extra_scores"][f"{name}_mean_input"].endswith(
             f"/{name}_seed0_pairhead/scores/embedding_mean_input.parquet"
         )
+
+
+def test_the_pair_head_tx1_config_names_only_scorers_the_harness_knows():
+    """SL protocol §16: the 3x4 mirror (default, Tx1 alone, Tx1 + Cellosaurus text)
+    resolves cleanly; every control is in NOT_MODELS and every path uses pairhead."""
+    from src.experiments.run_dir import REPO_ROOT
+
+    config = load_config(REPO_ROOT / "configs/sl/benchmark_pair_head_tx1.yaml")
+    tables, means = set(config["extra_scores"]), config["scorer_means"]
+    assert tables | set(means) <= set(benchmark_baselines.NAMES)
+    runs = set(config["cross_line_ordering"])
+    assert len(runs) == 12 and runs <= tables
+    assert set(means) == {f"{name}_other_lines" for name in runs}
+    assert {n for pair in config["paired_differences"] for n in pair} <= (
+        tables | set(means)
+    )
+    controls = (tables | set(means)) - runs
+    assert controls <= benchmark_baselines.NOT_MODELS
+    assert not runs & benchmark_baselines.NOT_MODELS
+    for name in runs:
+        assert f"/{name}_seed0_pairhead/" in config["extra_scores"][name]
+        assert config["extra_scores"][f"{name}_mean_input"].endswith(
+            f"/{name}_seed0_pairhead/scores/embedding_mean_input.parquet"
+        )

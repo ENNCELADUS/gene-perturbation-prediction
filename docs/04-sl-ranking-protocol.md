@@ -927,11 +927,21 @@ weight 0.5; `git show a2bdeca:docs/04-sl-ranking-protocol.md` §19–§21) added
   $+\, w_x \cdot (x(A, B, c) - x(A, B, \text{reference}))$, $x$ the 12 `pair_in_line` values (the line's expression
   of the paralogs and complex partners of the two genes, the silenced flags, the predicted dependency of the
   partners); $w_x$ has 12 weights from zero, and the term is zero on the reference input.
-- **Runs** (seed 0, `--tag pairhead`, run ids `<config>_seed0_pairhead`): `head_linear` (the default at this code),
-  `head_decoupled`, `head_decoupled_cross_line`, `head_decoupled_pair_features`, and the head in two parts on two
-  other backbones, each beside the finished run of that backbone with the linear head: `head_decoupled_tx1` (Tx1
-  alone, `fusion_cell_mean_adapter`, blind to the line with the linear head, §15) and `head_decoupled_state_norm`
-  (the default with the norm on the basal state, §13, which holds the line part of GeneEffect).
+- **Runs** (seed 0, `--tag pairhead`, run ids `<config>_seed0_pairhead`):
+  - *Default backbone and diagnostics (six runs):* `head_linear` (the default at this code), `head_decoupled`,
+    `head_decoupled_cross_line`, `head_decoupled_pair_features`, and the head in two parts on two other backbones,
+    each beside the finished run of that backbone with the linear head: `head_decoupled_tx1` (Tx1 alone,
+    `fusion_cell_mean_adapter`, blind to the line with the linear head, §15) and `head_decoupled_state_norm` (the
+    default with the norm on the basal state, §13, which holds the line part of GeneEffect). Harness:
+    `configs/sl/benchmark_pair_head.yaml`.
+  - *Tx1 alone and Tx1 with the Cellosaurus text mirror (seven new runs, added 2026-12-04):* mirrors the four head
+    designs (linear, decoupled, decoupled with the cross-line loss, decoupled with the pair features of the line;
+    note that `pair_features` reads `wide_expression` alongside the backbone's `V` and predicted dependency `z`) on
+    Tx1 alone (`fusion_cell_mean_adapter` trained at this code, `head_decoupled_tx1` already finished,
+    `head_decoupled_tx1_cross_line`, `head_decoupled_tx1_pair_features`) and on Tx1 alone with the Cellosaurus text
+    (`knowledge_context` conditional adapter of §11 and §15: `head_linear_tx1_text`, `head_decoupled_tx1_text`,
+    `head_decoupled_tx1_text_cross_line`, `head_decoupled_tx1_text_pair_features`). Unified 3×4 harness with
+    `no_cells` and `no_context` modality controls: `configs/sl/benchmark_pair_head_tx1.yaml`.
 - **Checks, in this order** (harness `configs/sl/benchmark_pair_head.yaml`, Tables 5 and 8; §3):
   1. *Does the score read the line?* The score on another line's input minus the own score (mean of four maps) is
      below zero on validation, and `line_dependence` in `metrics.json` is below 0.99.
