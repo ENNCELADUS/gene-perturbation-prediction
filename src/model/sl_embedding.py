@@ -77,8 +77,10 @@ reads the mean cell embedding.
     adapter      u + W_up(GELU(W_down([u ; h]))), a zero W_up
 
 ``gamma``, ``beta`` and ``alpha`` are linear without a bias, and not zero layers: the
-token maps end in a zero layer, so the untrained ``h`` is 0 and they give 0 (``film``
-and ``adaln_zero`` start at ``V = u``); a zero layer on a zero input would not train.
+token maps end in a zero layer, so the untrained ``h`` is 0 and they give 0; a zero
+layer on a zero input would not train. Thus ``film``, ``adaln_zero`` and ``adapter``
+start at ``V = u`` and the untrained ``z`` is the sum of ``u``, not 0: stage one
+starts from a higher loss with them (SL protocol §12).
 
 A knowledge context (``knowledge``; SL protocol §11) is a context input ``x(c)`` that
 changes the gene vector and not the basal state. ``e(c) = T(x(c))`` is the context
@@ -88,10 +90,10 @@ token and ``p_gs`` are the knowledge tokens of a gene, the terms of ``u_g``
     u_g(c)   = u_g + D_g(c)          V(g, c) = fuse(u_g(c), h_g(c))
     adapter          D = A([u_g ; e]) - A([u_g ; 0]),  A as the ``adapter`` fusion
     bilinear         D = W_o((P_u u_g) * (P_e e))
-    attention        D = O(the change of the context token in one block in which it
-                     reads the gene's knowledge tokens; ``ContextRead``)
-    pair_attention   s(c, A, B) = head(...) + w . (the change of the context token in
-                     the same block on the knowledge tokens of A and of B)
+    attention        D = O(the change of the context token that the gene's knowledge
+                     tokens cause in one block; ``ContextRead``)
+    pair_attention   s(c, A, B) = head(...) + w . (the change of the context token
+                     that the knowledge tokens of A and of B cause in the same block)
 
 The cells' weights keep the query on ``u_g``, so ``h_g(c)`` does not change. ``W_up``,
 ``W_o``, ``O`` and ``w`` are zero layers, so the untrained model is the model without
@@ -107,7 +109,10 @@ that row.
 basal cell tokens, never ``z``. The cells' weights are normalised over the cells alone,
 so neither their order nor their number changes the output, and a line without cells
 reads ``h = t_0``. The token projections end in a zero layer, so the untrained model
-predicts ``z = 0`` (the one centre of every gene)."""
+predicts ``z = 0`` (the one centre of every gene) with the ``hadamard``, ``concat_mlp``
+and ``bilinear`` fusions. ``input_norm`` puts an RMSNorm before the basal mean token
+map and before the context token map (on the values, not on the presence flag), as the
+cell token map has."""
 
 from __future__ import annotations
 
@@ -292,8 +297,12 @@ class ContextRead(nn.Module):
     """One pre-norm block in which the context token reads a set of knowledge tokens
     (the form of PIE's ``TransformerBlock``: RMSNorm, attention without a bias in
     ``heads`` parts, a feed-forward of twice the width). Only the context token's
-    output is read, so only its query is computed. ``kinds``: the type embeddings, 0
-    for the context token and one for each gene source."""
+    output is read, so only its query is computed. The result is what the knowledge
+    tokens cause: the block's change of the context token minus its change when the
+    token reads itself alone. Thus a function of the context alone (the same change
+    for every gene; one constant in a line for a pair term) is not in it, and a row
+    without a token gives 0. ``kinds``: the type embeddings, 0 for the context token
+    and one for each gene source."""
 
     def __init__(self, kinds: int, heads: int = 4) -> None:
         super().__init__()
@@ -309,9 +318,10 @@ class ContextRead(nn.Module):
         )  # fmt: skip
 
     def forward(self, context: Tensor, tokens: Tensor, kinds: Tensor) -> Tensor:
-        """The change of the ``context`` token (rows, width) in the block: it reads
-        itself and ``tokens`` (rows, n, width; a zero token is absent) of the kinds
-        ``kinds`` (n,). The order of the tokens does not change it."""
+        """The change of the ``context`` token (rows, width) that ``tokens`` (rows,
+        n, width; a zero token is absent) of the kinds ``kinds`` (n,) cause: the
+        token reads itself and them, minus the token reads itself alone. The order
+        of the tokens does not change it."""
         start = context + self.kind[0]
         keys = torch.cat([start.unsqueeze(1), tokens + self.kind[kinds]], dim=1)
         mask = torch.cat(
@@ -327,8 +337,14 @@ class ContextRead(nn.Module):
             parts(self.q(keys[:, :1])), parts(self.k(keys)), parts(self.v(keys)),
             attn_mask=mask[:, None, None, :],
         )  # fmt: skip
-        x = start + self.out(read.transpose(1, 2).flatten(-2).squeeze(1))
-        return x + self.ff(self.norm_ff(x)) - start
+
+        def change(read: Tensor) -> Tensor:
+            x = self.out(read)
+            return x + self.ff(self.norm_ff(start + x))
+
+        # one key has the weight 1: alone, the token reads its own value
+        alone = self.v(keys[:, 0])
+        return change(read.transpose(1, 2).flatten(-2).squeeze(1)) - change(alone)
 
 
 def _knowledge(form: str, sources: int) -> nn.ModuleDict:
@@ -381,7 +397,8 @@ class GeneLineModel(nn.Module):
     of a gene vector with the basal state (``FUSIONS``). ``knowledge``: None, or the
     form of the knowledge context (``KNOWLEDGE_FORMS``) and the width of its input
     (None: no input, the context token is the block's own type embedding, the same in
-    every line; a trained control of the two attention forms)."""
+    every line; a trained control of the two attention forms). ``input_norm``: an
+    RMSNorm before the basal mean token map and the context token map."""
 
     def __init__(
         self,
@@ -399,6 +416,7 @@ class GeneLineModel(nn.Module):
         cell_readout: tuple[int, int] | None = None,
         fusion: str = "hadamard",
         knowledge: tuple[str, int | None] | None = None,
+        input_norm: bool = False,
     ) -> None:
         super().__init__()
         self.fusion_form = fusion
@@ -437,6 +455,8 @@ class GeneLineModel(nn.Module):
         # r_g: zero at the start, pulled back to zero by weight decay
         self.deviation = nn.Parameter(torch.zeros(genes, WIDTH))
         self.mean_token = _mlp(expression_dim, hidden, WIDTH)
+        # without a parameter when off: the checkpoints of the earlier runs load
+        self.mean_norm = nn.RMSNorm(expression_dim) if input_norm else nn.Identity()
         self.cell_token = _zero_last(
             nn.Sequential(nn.RMSNorm(cell_dim), nn.Linear(cell_dim, WIDTH))
             if cell_hidden is None
@@ -520,6 +540,10 @@ class GeneLineModel(nn.Module):
                 nn.Linear(width, hidden), nn.GELU(), nn.Linear(hidden, WIDTH)
             )
         )  # fmt: skip
+        self.context_norm = (
+            nn.RMSNorm(width - 1) if input_norm and width is not None
+            else nn.Identity()
+        )  # fmt: skip
 
     def head_parameters(self) -> list[nn.Parameter]:
         """The parameters of the pair head and of the context inputs that enter it: what
@@ -535,7 +559,7 @@ class GeneLineModel(nn.Module):
     def knowledge_parameters(self) -> list[nn.Parameter]:
         """The parameters of the knowledge context: its token map and its form."""
         token = [] if self.context_token is None else self.context_token.parameters()
-        return [*token, *self.knowledge.parameters()]
+        return [*self.context_norm.parameters(), *token, *self.knowledge.parameters()]
 
     def backbone(self) -> list[nn.Parameter]:
         """Every parameter but those of the pair head (``head_parameters``), the line
@@ -597,7 +621,7 @@ class GeneLineModel(nn.Module):
         ``context`` (lines, width): the input of the knowledge context, its last
         value the presence flag (None: the lines read none). ``genes`` of the result
         is not set."""
-        mean = self.mean_token(expression)
+        mean = self.mean_token(self.mean_norm(expression))
         if keep_mean is not None:
             mean = mean * keep_mean.unsqueeze(-1).to(mean.dtype)
         if cells is not None:
@@ -628,8 +652,9 @@ class GeneLineModel(nn.Module):
             context = mean.new_zeros(len(mean), WIDTH + 1)
             context[:, -1] = 1.0
         elif context is not None:
-            context = context.float()
-            context = torch.cat([self.context_token(context), context[:, -1:]], dim=-1)
+            known = context[:, -1:].float()
+            context = torch.cat([self.context_norm(context[:, :-1].float()), known], -1)
+            context = torch.cat([self.context_token(context), known], dim=-1)
         return Line(mean, cells, mask, scale, head, prior=prior, context=context)
 
     def weights(self, u: Tensor, cells: Tensor, mask: Tensor) -> Tensor:

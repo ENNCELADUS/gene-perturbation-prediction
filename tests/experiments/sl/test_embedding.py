@@ -24,15 +24,16 @@ CONFIG = {
     "seed": 0,
     "top_k": 20,
     "model": {"hidden": 16, "head_hidden": 16, "head": "full", "fusion": "hadamard",
-              "gene_context_inputs": {},
+              "input_norm": False, "gene_context_inputs": {},
               "context_inputs": {}, "knowledge_context": None},
     "cells": {"per_step": 6, "dropout": 0.2},
     "stage_one": {"max_epochs": 12, "patience": 3, "learning_rate": 1.0e-2,
-                  "weight_decay": 0.0, "lines_per_step": 16, "genes_per_step": 30},
+                  "weight_decay": 0.0, "clip_norm": None, "lines_per_step": 16,
+                  "genes_per_step": 30},
     "stage_two": {"max_epochs": 6, "patience": 3, "steps_per_epoch": 30,
                   "lines_per_step": 4, "rows_per_line": 64, "learning_rate": 1.0e-2,
                   "backbone_learning_rate": 1.0e-3, "weight_decay": 0.0,
-                  "geneeffect_weights": [1.0]},
+                  "clip_norm": None, "geneeffect_weights": [1.0]},
     "eval": {"rows_per_chunk": 64, "genes_per_chunk": 16, "other_lines": 1},
     "line_term": None,
 }  # fmt: skip
@@ -304,6 +305,13 @@ def test_the_config_names_a_known_head_and_known_merge_layers(tmp_path: Path):
         load(context_inputs={"context_text": text | {"merge": "concat"}})
     with pytest.raises(ValueError, match="merge"):
         load(gene_context_inputs={"depmap_mutation": {"cache": "c", "merge": "token"}})
+    with pytest.raises(ValueError, match="input_norm"):
+        load(input_norm=None)
+    path = tmp_path / "clip.yaml"
+    path.write_text(json.dumps(base | {"stage_two": base["stage_two"]
+                                       | {"clip_norm": 0.0}}))  # fmt: skip
+    with pytest.raises(ValueError, match="stage_two.clip_norm"):
+        embedding.load_config(path)
     with pytest.raises(ValueError, match="expression"):
         load(gene_context_inputs={"expression": {"cache": "c", "merge": "add"}})
     with pytest.raises(ValueError, match="missing"):
@@ -1403,3 +1411,109 @@ def test_each_input_arm_is_the_base_with_one_more_input():
         spec = {"cache": f"data/sl_gene_in_line/v2/{name}", "merge": "add"}
         assert arm["model"]["gene_context_inputs"] == {name: spec}
         assert arm | {"model": base["model"]} == base
+
+
+def test_scoring_runs_the_model_in_evaluation_mode_and_sets_the_mode_again():
+    """SL protocol §12: a scoring function has no gradient and no dropout, also
+    when it is called in the middle of a training loop or raises."""
+    layer = torch.nn.Sequential(torch.nn.Linear(2, 2), torch.nn.Dropout(0.5))
+
+    @embedding.scoring
+    def score(model: torch.nn.Module, fail: bool = False) -> tuple[bool, bool]:
+        if fail:
+            raise RuntimeError("stop")
+        return model.training, torch.is_grad_enabled()
+
+    assert layer.training and score(layer) == (False, False)
+    assert layer.training and torch.is_grad_enabled()
+    with pytest.raises(RuntimeError):
+        score(layer, fail=True)
+    assert layer.training
+    layer.eval()
+    score(layer)
+    assert not layer.training
+    for name in ("predict_dependency", "pair_scores", "basal_input_controls",
+                 "line_term_scores"):  # fmt: skip
+        assert getattr(embedding, name).__wrapped__ is not None
+
+
+def test_each_review_arm_is_the_default_with_one_change():
+    """SL protocol §12: the two training arms change only the gradient norm limit
+    and the input norm; the pair-level arm only the components of the text."""
+    base = embedding.load_config(Path("configs/sl/head_linear.yaml"))
+    clipped = {stage: base[stage] | {"clip_norm": 1.0}
+               for stage in ("stage_one", "stage_two")}  # fmt: skip
+    assert embedding.load_config(Path("configs/sl/review_clip.yaml")) == (
+        base | clipped
+    )
+    both = embedding.load_config(Path("configs/sl/review_clip_input_norm.yaml"))
+    assert both == base | clipped | {"model": base["model"] | {"input_norm": True}}
+    pair = embedding.load_config(Path("configs/sl/knowledge_pair_attention.yaml"))
+    small = embedding.load_config(Path("configs/sl/review_pair_attention_8pc.yaml"))
+    spec = pair["model"]["knowledge_context"] | {"components": 8}
+    assert small == pair | {"model": pair["model"] | {"knowledge_context": spec}}
+
+
+def test_a_clip_norm_limits_the_gradient_of_each_step(monkeypatch):
+    """SL protocol §12: stage one, stage two and the line term clip to their
+    ``clip_norm``; ``null`` clips nothing."""
+    data, *_ = world()
+    seen = []
+    clip = torch.nn.utils.clip_grad_norm_
+    monkeypatch.setattr(
+        torch.nn.utils, "clip_grad_norm_",
+        lambda parameters, norm: seen.append(norm) or clip(parameters, norm),
+    )  # fmt: skip
+    short = {"max_epochs": 1}
+    plain = LINE_CONFIG | {"stage_one": CONFIG["stage_one"] | short,
+                           "stage_two": CONFIG["stage_two"] | short}  # fmt: skip
+    torch.manual_seed(0)
+    embedding.train(embedding.build_model(plain, data), data, plain)
+    assert not seen
+    config = plain | {"stage_one": plain["stage_one"] | {"clip_norm": 0.5},
+                      "stage_two": plain["stage_two"] | {"clip_norm": 2.0}}  # fmt: skip
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    result = embedding.train(model, data, config)
+    assert {0.5, 2.0} == set(seen)
+    assert np.isfinite(result["line_term"]["scores"]).all()
+    # one step of stage one: the gradient norm is at the limit or below it
+    generator = torch.Generator().manual_seed(0)
+    loss = embedding.dependency_loss(
+        model, data, torch.arange(len(data.genes), device=data.device), data.fit,
+        config, generator,
+    )  # fmt: skip
+    loss.backward()
+    backbone = model.backbone()
+    embedding.clip(backbone, 1.0e-3)
+    norm = torch.cat([p.grad.flatten() for p in backbone if p.grad is not None]).norm()
+    assert float(norm) <= 1.0e-3 * 1.001
+
+
+def test_stage_two_keeps_the_weight_decay_of_the_knowledge_context():
+    """SL protocol §12: when the whole model trains, the context token map and the
+    form are a parameter group with the knowledge context's weight decay."""
+    plain_data, *_ = world()
+    lines = len(plain_data.lines)
+    text = torch.cat([plain_data.expression[:, :3], torch.ones(lines, 1)], dim=1)
+    data = dataclasses.replace(plain_data, knowledge=text)
+    config = knowledge_config("attention")
+    config["model"]["knowledge_context"]["weight_decay"] = 0.1
+    model = embedding.build_model(config, data)
+    own = {id(p) for p in model.knowledge_parameters()}
+
+    def ids(group: dict) -> set[int]:
+        return {id(p) for p in group["params"]}
+
+    head, knowledge, backbone = embedding.pair_groups(model, config, True, False)
+    assert ids(knowledge) == own and knowledge["weight_decay"] == 0.1
+    assert "weight_decay" not in head and "weight_decay" not in backbone
+    assert not ids(backbone) & own
+    assert ids(head) | own | ids(backbone) == {id(p) for p in model.head_parameters()
+                                               + model.backbone()}  # fmt: skip
+    assert len(embedding.pair_groups(model, config, False, False)) == 1
+    # joint training and the pair-level form have no weight decay of their own
+    for form, joint in (("attention", True), ("pair_attention", False)):
+        config = knowledge_config(form, joint)
+        model = embedding.build_model(config, data)
+        assert len(embedding.pair_groups(model, config, True, False)) == 2

@@ -26,7 +26,7 @@ cell_embeddings: data/cellnet_basal_embeddings/v1
 # how a gene vector and the basal state it reads are fused (SL protocol §9)
 bulk_cell_embeddings: null
 top_k: 20
-model: {hidden: 256, head_hidden: 64, head: full, fusion: hadamard, gene_context_inputs: {}, context_inputs: {}, knowledge_context: null}
+model: {hidden: 256, head_hidden: 64, head: full, fusion: hadamard, input_norm: false, gene_context_inputs: {}, context_inputs: {}, knowledge_context: null}
 # basal cells of a line at one training step, the rate at which a line reads its basal mean token alone, and the
 # rate at which a line with cells reads its cells alone (mean_token_dropout; SL protocol §25); subgroups: null, or the
 # soft subgroups that replace the cells of a line and their readout (count, hidden, heads; SL protocol §27)
@@ -36,6 +36,7 @@ stage_one:
   patience: 3
   learning_rate: 1.0e-3
   weight_decay: 0.01
+  clip_norm: null
   lines_per_step: 32
   genes_per_step: 512
 stage_two:
@@ -47,6 +48,7 @@ stage_two:
   learning_rate: 1.0e-3
   backbone_learning_rate: 1.0e-4
   weight_decay: 0.01
+  clip_norm: null
   # the GeneEffect loss's weight when the whole model trains; one phase for each
   geneeffect_weights: [1.0]
 # other_lines: the number of other benchmark lines whose input each line's score is read on (a control)

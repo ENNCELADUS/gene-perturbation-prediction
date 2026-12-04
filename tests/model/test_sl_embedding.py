@@ -16,6 +16,7 @@ from src.model.sl_embedding import (
     CONTEXT_MERGES,
     PAIR_WIDTH,
     WIDTH,
+    ContextRead,
     GeneLineModel,
     Line,
     pair_in_line,
@@ -37,6 +38,7 @@ def model(
     cell_readout: tuple[int, int] | None = None,
     fusion: str = "hadamard",
     knowledge: tuple[str, int | None] | None = None,
+    input_norm: bool = False,
 ) -> GeneLineModel:
     torch.manual_seed(seed)
     present = torch.ones(GENES, dtype=torch.bool)
@@ -56,6 +58,7 @@ def model(
         cell_readout=cell_readout,
         fusion=fusion,
         knowledge=knowledge,
+        input_norm=input_norm,
     )
     # a trained state: the zero layers and the deviation are no longer zero
     for parameter in (built.mean_token[-1].weight, built.cell_token[-1].weight,
@@ -531,6 +534,46 @@ def test_a_trained_knowledge_context_reads_the_gene_and_the_line(form):
     assert built.embed(u, line)[:, -1].abs().sum() == 0
     change = built.change(u[:-1, :WIDTH], u[:-1, WIDTH:], line.context[0])
     assert (change - change[0]).abs().sum() > 0
+    if form == "attention":  # gene 3 has no knowledge token: the context alone
+        assert torch.allclose(change[3], torch.zeros(WIDTH), atol=1e-6)
+
+
+def test_the_context_read_holds_only_what_the_tokens_cause():
+    """SL protocol §12: a row without a knowledge token gives no change, so a
+    function of the context alone is not in the block's output."""
+    torch.manual_seed(0)
+    read = ContextRead(kinds=3)
+    context, tokens = torch.randn(4, WIDTH), torch.randn(4, 2, WIDTH)
+    tokens[0] = 0.0
+    kinds = torch.tensor([1, 2])
+    out = read(context, tokens, kinds)
+    assert torch.allclose(out[0], torch.zeros(WIDTH), atol=1e-6)
+    assert (out[1:].abs().sum(dim=1) > 0).all()
+    flipped = read(context, tokens.flip(1), kinds.flip(0))
+    assert torch.allclose(out, flipped, atol=1e-5)
+
+
+def test_the_input_norm_removes_the_scale_of_the_two_inputs():
+    """SL protocol §12: with ``input_norm`` the basal mean token and the context
+    token do not change with the scale of their inputs; without it the model has
+    no parameter more than before."""
+    plain = model(head="linear", knowledge=("attention", 5))
+    assert not any(k.startswith(("mean_norm", "context_norm")) for k in
+                   plain.state_dict())  # fmt: skip
+    built = model(head="linear", knowledge=("attention", 5), input_norm=True)
+    expression, cells, mask = inputs()
+    text = torch.cat([torch.randn(3, 4), torch.ones(3, 1)], dim=1)
+    scaled = torch.cat([10 * text[:, :-1], text[:, -1:]], dim=1)
+    one = built.tokens(expression, cells, mask, context=text)
+    ten = built.tokens(10 * expression, cells, mask, context=scaled)
+    assert one.mean.abs().sum() > 0
+    assert torch.allclose(one.mean, ten.mean, atol=1e-5)
+    assert torch.allclose(one.context, ten.context, atol=1e-5)
+    assert torch.equal(ten.context[:, -1], torch.ones(3))
+    backbone = {id(p) for p in built.backbone()}
+    assert {id(p) for p in built.mean_norm.parameters()} <= backbone
+    knowledge = {id(p) for p in built.knowledge_parameters()}
+    assert {id(p) for p in built.context_norm.parameters()} <= knowledge
 
 
 def test_a_knowledge_form_without_an_input_reads_a_constant_token():

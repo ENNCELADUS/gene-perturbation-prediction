@@ -34,18 +34,22 @@ model:
   head_hidden: 64
   head: linear
   fusion: hadamard
+  input_norm: false
   gene_context_inputs: {}
   context_inputs: {}
   knowledge_context: null
+# input_norm: true puts an RMSNorm before the basal mean token map and the context token map (SL protocol §12)
 # basal cells of a line at one training step, the rate at which a line reads its basal mean token alone, and the
 # rate at which a line with cells reads its cells alone (mean_token_dropout; SL protocol §25); subgroups: null, or the
 # soft subgroups that replace the cells of a line and their readout (count, hidden, heads; SL protocol §27)
 cells: {per_step: 256, dropout: 0.25, mean_token_dropout: 0.0, subgroups: null}
+# clip_norm (each stage): null, or the largest gradient norm of a step (SL protocol §12)
 stage_one:
   max_epochs: 30
   patience: 3
   learning_rate: 1.0e-3
   weight_decay: 0.01
+  clip_norm: null
   lines_per_step: 32
   genes_per_step: 512
 stage_two:
@@ -57,6 +61,7 @@ stage_two:
   learning_rate: 1.0e-3
   backbone_learning_rate: 1.0e-4
   weight_decay: 0.01
+  clip_norm: null
   # the GeneEffect loss's weight when the whole model trains; one phase for each
   geneeffect_weights: [1.0]
 # other_lines: the number of other benchmark lines whose input each line's score is read on (a control)

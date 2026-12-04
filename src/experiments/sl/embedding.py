@@ -57,9 +57,15 @@ null`` with an attention form: no input, a constant token, the trained control),
 ``form``, and its schedule. ``joint: true``: the form trains with the backbone from the
 first step of stage one. ``joint: false``: stage one has two parts, the model without
 the form, then the context token map and the form alone on the frozen backbone, with
-the weight decay ``weight_decay`` and the same early stop. The pair-level form is a part
-of the pair head: it trains in stage two alone (``joint: false``, ``weight_decay:
+the weight decay ``weight_decay`` and the same early stop; the knowledge context keeps
+that weight decay when the whole model trains in stage two. The pair-level form is a
+part of the pair head: it trains in stage two alone (``joint: false``, ``weight_decay:
 null``). A knowledge context needs ``line_term: null``.
+
+``model.input_norm`` puts an RMSNorm before the basal mean token map and the context
+token map. ``stage_one.clip_norm`` and ``stage_two.clip_norm`` (``null`` for none)
+limit the gradient norm of each step of the stage (the line term reads stage two's).
+Each scoring function runs the model in evaluation mode (``scoring``).
 
 The line term (config section ``line_term``; ``null`` for none) trains last, on the
 chosen phase; with ``line_term.joint`` it trains with the whole model in each
@@ -115,6 +121,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import functools
 import json
 import logging
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -164,14 +171,14 @@ log = logging.getLogger(__name__)
 
 SCORER = "embedding"
 SECTIONS = {
-    "model": {"hidden", "head_hidden", "head", "fusion", "gene_context_inputs",
-              "context_inputs", "knowledge_context"},
+    "model": {"hidden", "head_hidden", "head", "fusion", "input_norm",
+              "gene_context_inputs", "context_inputs", "knowledge_context"},
     "cells": {"per_step", "dropout", "mean_token_dropout", "subgroups"},
     "stage_one": {"max_epochs", "patience", "learning_rate", "weight_decay",
-                  "lines_per_step", "genes_per_step"},
+                  "clip_norm", "lines_per_step", "genes_per_step"},
     "stage_two": {"max_epochs", "patience", "steps_per_epoch", "lines_per_step",
                   "rows_per_line", "learning_rate", "backbone_learning_rate",
-                  "weight_decay", "geneeffect_weights"},
+                  "weight_decay", "clip_norm", "geneeffect_weights"},
     "eval": {"rows_per_chunk", "genes_per_chunk", "other_lines"},
 }  # fmt: skip
 #: The cells of one soft subgroup, on average, at the least (``subgroup_tokens``).
@@ -214,6 +221,12 @@ def load_config(path: Path) -> dict[str, Any]:
         raise ValueError(f"model.head: one of {HEADS}, not {model['head']!r}")
     if model["fusion"] not in FUSIONS:
         raise ValueError(f"model.fusion: one of {FUSIONS}, not {model['fusion']!r}")
+    if not isinstance(model["input_norm"], bool):
+        raise ValueError("model.input_norm: true or false")
+    for stage in ("stage_one", "stage_two"):
+        clip = config[stage]["clip_norm"]
+        if clip is not None and not float(clip) > 0:
+            raise ValueError(f"{stage}.clip_norm: null or a norm above 0")
     for name, spec in model["gene_context_inputs"].items():
         require_keys(spec, {"cache", "merge"}, f"model.gene_context_inputs.{name}")
         if spec["merge"] not in GENE_MERGES:
@@ -255,7 +268,8 @@ def load_config(path: Path) -> dict[str, Any]:
             raise ValueError(
                 "model.knowledge_context needs no line term; a table, but for an "
                 "attention form; joint: false for the pair-level form; and a "
-                "weight_decay only when stage one has the second part (a per-gene "
+                "weight_decay (of the knowledge context, in the second part of stage "
+                "one and in stage two) only when stage one has that part (a per-gene "
                 "form with joint: false)"
             )
     if int(config["eval"]["other_lines"]) < 1:
@@ -364,6 +378,7 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
         line_input="model" if term is None else term["input"],
         pair_in_line=0 if data.pair_index is None else PAIR_WIDTH,
         fusion=config["model"]["fusion"],
+        input_norm=config["model"]["input_norm"],
         knowledge=None if knowledge is None else (
             knowledge["form"],
             None if data.knowledge is None else data.knowledge.shape[1],
@@ -409,6 +424,30 @@ def cell_batch(
     index, mask = index.to(data.device), mask.to(data.device)
     prior = None if data.prior is None else data.prior[index] * mask
     return data.cells[index], mask, prior
+
+
+def scoring(function: Callable[..., Any]) -> Callable[..., Any]:
+    """A function that scores with a model, its first argument: no gradient, and the
+    model in evaluation mode for the call (a dropout layer is off); the model's mode
+    before the call is set again."""
+
+    @functools.wraps(function)
+    def scored(model: GeneLineModel, *args: Any, **kwargs: Any) -> Any:
+        training = model.training
+        model.eval()
+        try:
+            with torch.no_grad():
+                return function(model, *args, **kwargs)
+        finally:
+            model.train(training)
+
+    return scored
+
+
+def clip(parameters: Sequence[torch.nn.Parameter], norm: float | None) -> None:
+    """Limits the gradient norm of one step to ``norm`` (None: no limit)."""
+    if norm is not None:
+        torch.nn.utils.clip_grad_norm_(parameters, float(norm))
 
 
 def mean_token_kept(
@@ -490,7 +529,7 @@ def dependency_loss(
     return masked_mse(z, data.targets[lines][:, genes])
 
 
-@torch.no_grad()
+@scoring
 def predict_dependency(
     model: GeneLineModel,
     data: Data,
@@ -561,6 +600,7 @@ def fit_dependency(
             loss = dependency_loss(model, data, block, fit_lines, config, generator)
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
+            clip(parameters, train["clip_norm"])
             optimizer.step()
             losses.append(loss.detach())
         held = stop_loss(model, data, config)
@@ -696,7 +736,7 @@ def pair_loss(
     return torch.stack(losses).mean()
 
 
-@torch.no_grad()
+@scoring
 def pair_scores(
     model: GeneLineModel,
     data: Data,
@@ -752,7 +792,7 @@ def other_line_name(k: int) -> str:
     return "other_line" if k == 0 else f"other_line_{k + 1}"
 
 
-@torch.no_grad()
+@scoring
 def basal_input_controls(
     model: GeneLineModel, data: Data, pairs: PairRows, config: Mapping[str, Any]
 ) -> dict[str, np.ndarray]:
@@ -813,13 +853,14 @@ def fit_epochs(
     name: str,
 ) -> tuple[dict[str, Tensor], float, list[dict[str, Any]]]:
     """The epoch loop of stage two and of the line term: ``step`` gives the loss of
-    one step; the validation ``SELECT`` metric of ``scores`` (of the validation row
-    positions) selects the epoch, and the history holds every validation metric of
-    each epoch. Returns the weights, that validation metric and history of the best
-    epoch; the model is left at its last epoch, with every parameter trainable again
-    (also on an error)."""
+    one step (its gradient norm limited to ``stage_two.clip_norm``); the validation
+    ``SELECT`` metric of ``scores`` (of the validation row positions) selects the
+    epoch, and the history holds every validation metric of each epoch. Returns the
+    weights, that validation metric and history of the best epoch; the model is left
+    at its last epoch, with every parameter trainable again (also on an error)."""
     val = np.flatnonzero((data.rows["split"] == "val").to_numpy())
     val_rows = data.rows.iloc[val]
+    trained = [p for group in optimizer.param_groups for p in group["params"]]
     best, state, bad, history = -np.inf, None, 0, []
     try:
         for epoch in range(1, epochs + 1):
@@ -828,6 +869,7 @@ def fit_epochs(
                 loss = step()
                 optimizer.zero_grad(set_to_none=True)
                 loss.backward()
+                clip(trained, config["stage_two"]["clip_norm"])
                 optimizer.step()
                 losses.append(loss.detach())
             held = sl_metrics(val_rows, scores(val), int(config["top_k"]))["val"]
@@ -854,6 +896,29 @@ def fit_epochs(
     return state, float(best), history
 
 
+def pair_groups(
+    model: GeneLineModel, config: Mapping[str, Any], joint: bool, with_line_term: bool
+) -> list[dict[str, Any]]:
+    """The optimizer's parameter groups of stage two: the pair head (and the line
+    term) at the stage's learning rate; with ``joint``, the backbone at
+    ``backbone_learning_rate``. A knowledge context with its own ``weight_decay``
+    keeps it: its parameters are a group of their own."""
+    train, knowledge = config["stage_two"], config["model"]["knowledge_context"]
+    heads = model.head_parameters()
+    groups = [{"params": heads + (model.line_parameters() if with_line_term else [])}]
+    if not joint:
+        return groups
+    backbone = model.backbone()
+    if knowledge is not None and knowledge["weight_decay"] is not None:
+        own = model.knowledge_parameters()
+        ids = {id(p) for p in own}
+        backbone = [p for p in backbone if id(p) not in ids]
+        groups.append({"params": own, "lr": train["backbone_learning_rate"],
+                       "weight_decay": float(knowledge["weight_decay"])})  # fmt: skip
+    groups.append({"params": backbone, "lr": train["backbone_learning_rate"]})
+    return groups
+
+
 def fit_pairs(
     model: GeneLineModel,
     data: Data,
@@ -874,14 +939,10 @@ def fit_pairs(
     joint = geneeffect_weight is not None
     for parameter in model.backbone():
         parameter.requires_grad_(joint)
-    heads = model.head_parameters()
-    groups = [{"params": heads + (model.line_parameters() if with_line_term else [])}]
-    if joint:
-        groups.append({"params": model.backbone(),
-                       "lr": train["backbone_learning_rate"]})  # fmt: skip
     optimizer = torch.optim.AdamW(
-        groups, lr=train["learning_rate"], weight_decay=train["weight_decay"]
-    )
+        pair_groups(model, config, joint, with_line_term),
+        lr=train["learning_rate"], weight_decay=train["weight_decay"],
+    )  # fmt: skip
 
     def step() -> Tensor:
         if with_line_term:
@@ -972,7 +1033,7 @@ def line_score(
     return f + line_term_of(model, data, u, line_u, a, b, combinatorial, line, tokens)
 
 
-@torch.no_grad()
+@scoring
 def line_term_scores(
     model: GeneLineModel,
     data: Data,

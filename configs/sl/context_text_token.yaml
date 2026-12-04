@@ -33,6 +33,7 @@ model:
   head_hidden: 64
   head: linear
   fusion: hadamard
+  input_norm: false
   gene_context_inputs: {}
   context_inputs: {context_text: {components: 64, merge: token, table: data/sl_gene_in_line/v2/line_inputs/cellosaurus_text.parquet}}
   knowledge_context: null
@@ -45,6 +46,7 @@ stage_one:
   patience: 3
   learning_rate: 1.0e-3
   weight_decay: 0.01
+  clip_norm: null
   lines_per_step: 32
   genes_per_step: 512
 stage_two:
@@ -56,6 +58,7 @@ stage_two:
   learning_rate: 1.0e-3
   backbone_learning_rate: 1.0e-4
   weight_decay: 0.01
+  clip_norm: null
   # the GeneEffect loss's weight when the whole model trains; one phase for each
   geneeffect_weights: [1.0]
 # other_lines: the number of other benchmark lines whose input each line's score is read on (a control)
