@@ -853,10 +853,49 @@ of the queue runs):
   | `tx1_gated` | gated (new), `u + W_up(GELU(W_u u) ⊙ W_h h)`, a zero `W_up`: it keeps `u`, and its term is 0 for a zero state at every state of its weights | joint |
   | `tx1_gated_basal_part` | gated | joint, then the basal read alone on the frozen gene vectors (`stage_one.basal_part`, learning rate $3 \times 10^{-4}$, the same early stop) |
   | `tx1_gated_basal_part_fast` | gated | the same with a learning rate of $10^{-3}$ in that part |
+  | `tx1_loading` (added after the six) | loading (new), `u + l_g ⊙ h`: a free weight vector of each gene on the state, zero at the start, as a ridge has a coefficient vector for each gene | joint |
 
   The gated form needs a state at the start: a zero state and a zero `W_up` give no gradient to either (the config
   refuses it with a zero start). Each run records the mean of the four metrics on the fit lines' mean input and on
   another line's input (`metrics.json` key `sl_controls`). *Checks, on validation:* the per-line residual Spearman of
   stage one on the SL training lines (0.10 or more; now 0.02 to 0.05; the ridge 0.136); the score on another line's
   input below the own score; the mean of the four metrics not below Tx1 alone as it is. The 5 test lines decide
-  nothing. **Result:** not yet.
+  nothing.
+- **Result of the fix study** (seed 0, development; code `fa0bc1b`, the loading arm `16f0686`; H20 port 30757; record
+  `results/sl_tx1_fix_seed0/`). Mean of the four metrics. *Line part:* the Spearman correlation, over the genes in a
+  line, of the chosen model's GeneEffect with the truth, each less its mean over the lines of the side for each gene
+  (an error of the model's gene mean does not count), on the 47 SL training lines with cells / validation / test.
+
+  | Model (seed 0) | Val (17) | Test (16) | Another line's input minus own, val / test | Score against the score on another line's input, test | Line part of GeneEffect |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | Default | 0.531 | 0.531 | −0.015 / −0.031 (three seeds) | 0.921 | 0.003 / 0.019 / 0.019 |
+  | Tx1 alone as it is (`fusion_cell_mean_adapter`) | 0.534 | 0.531 | −0.002 / −0.003 (three seeds) | 0.997 | 0.013 / 0.018 / 0.034 |
+  | Conditional adapter with the five changes | 0.521 | **0.539** | −0.000 / −0.001 | 0.995 | 0.028 / 0.018 / −0.026 |
+  | FiLM with the five changes | 0.528 | 0.526 | −0.011 / +0.000 | 0.940 | 0.027 / 0.022 / −0.004 |
+  | Low-rank bilinear with the five changes | 0.521 | 0.513 | −0.008 / −0.009 | 0.975 | 0.022 / 0.036 / 0.028 |
+  | Gated with the five changes | **0.536** | 0.527 | −0.002 / +0.001 | 0.999 | 0.039 / 0.016 / 0.028 |
+  | Gated, then the basal read alone ($3 \times 10^{-4}$ and $10^{-3}$) | 0.536 | 0.527 | −0.002 / +0.001 | 0.999 | 0.039 / 0.016 / 0.028 |
+  | Loading with the five changes | 0.531 | 0.533 | −0.001 / +0.002 | 0.999 | 0.038 / 0.041 / 0.060 |
+  | *Reference: ridge from the mean Tx1 cell embedding* | | | | | 0.126 / 0.118 / 0.167 |
+  | *Reference: ridge from the expression row* | | | | | 0.153 / 0.172 / 0.160 |
+  | *Reference: the default with the state norm (§13)* | 0.519 | 0.513 | | 0.912 | 0.116 / 0.184 / 0.128 |
+
+- **Reading of the fix study.** (1) *The changes made the pathway healthy and did not make it learn the line.* The
+  cell token map has no hidden output at zero (7% to 65% before), the state the fusion reads stays bounded, no step
+  of stage two is over 10 times the median gradient, and the cell map's step is the largest of the backbone
+  against its weights ($2 \times 10^{-3}$ of their norm in stage one, the gene encoder $4 \times 10^{-4}$): the
+  small gradient norm was not a slow map. The line part of GeneEffect stays at 0.02 to 0.06 in every arm, a quarter
+  of the ridge on the same embedding. (2) *The part of stage one for the basal read alone does nothing:* on the
+  frozen gene vectors the loss on the SL training lines does not fall (0.1839, then 0.1842 to 0.1848), so the epoch
+  kept is the model as it came in and the run is the gated arm again. (3) *A free weight vector of each gene
+  overfits at once:* the stop loss of the loading arm is lowest at epoch 1 (0.1897, then 0.193 to 0.202) while the
+  training loss falls. The ridge reaches its line part with a strong shrinkage; the model's per-gene weights have a
+  weight decay of 0.01. (4) *The three fusions that keep `u` (adapter, gated, loading) stay blind to the line* with
+  every change (0.995 to 0.999, no loss on another line's input). FiLM and the bilinear form read the line (−0.008
+  to −0.011 on validation) and are not above the others. (5) *SL does not move:* the seven arms have 0.521 to 0.536
+  on validation and 0.513 to 0.539 on the 16 test lines, against 0.531 / 0.531 and 0.534 / 0.531 for the default
+  and Tx1 alone as it is; the differences are inside the seed effect. (6) The one model of this section that holds
+  the line part at the level of the ridge is the default with the state norm, and its SL is lower.
+- **Not shown.** Why the default with the state norm learns the line part and no Tx1 arm does (it differs in the
+  input, the fusion and the length of stage one); which of the five changes lowered the bilinear form's line part
+  (0.082 on validation in §9's run without them, 0.036 with them). One seed.
