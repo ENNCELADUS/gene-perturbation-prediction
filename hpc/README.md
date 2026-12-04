@@ -585,6 +585,9 @@ default with an average of the stage-two weights (SL protocol §14):
 ```bash
 (setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed 0 --tag norm configs/sl/native_routing*.yaml \
   configs/sl/fusion_cell_mean_adapter_state_norm.yaml > outputs/launches/sl_embedding_norm_seed0.log 2>&1 < /dev/null &)
+# the fix study of Tx1 alone (SL protocol §15), seed 0
+(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3,0,1 --seed 0 --tag tx1 configs/sl/tx1_*.yaml \
+  > outputs/launches/sl_embedding_tx1_seed0.log 2>&1 < /dev/null &)
 # the alignment with the loss without a unit, 64 components of the bulk RNA and held-out lines; the default with the norm
 (setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3,0,1 --seed 0 --tag align configs/sl/native_routing*.yaml \
   configs/sl/head_linear_state_norm.yaml > outputs/launches/sl_embedding_align_seed0.log 2>&1 < /dev/null &)

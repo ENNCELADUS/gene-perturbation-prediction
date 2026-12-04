@@ -37,6 +37,7 @@ model:
   mean_token_fusion: null
   input_norm: false
   state_norm: true
+  cell_token_zero_start: true
   gene_context_inputs: {}
   context_inputs: {}
   knowledge_context: null
@@ -44,7 +45,7 @@ model:
 # basal cells of a line at one training step, the rate at which a line reads its basal mean token alone, and the
 # rate at which a line with cells reads its cells alone (mean_token_dropout; SL protocol §25); subgroups: null, or the
 # soft subgroups that replace the cells of a line and their readout (count, hidden, heads; SL protocol §27)
-cells: {per_step: 256, dropout: 0.25, mean_token_dropout: 0.0, subgroups: null}
+cells: {per_step: 256, dropout: 0.25, mean_token_dropout: 0.0, subgroups: null, components: null}
 # clip_norm (each stage): null, or the largest gradient norm of a step (SL protocol §12)
 stage_one:
   max_epochs: 30
@@ -52,6 +53,9 @@ stage_one:
   learning_rate: 1.0e-3
   weight_decay: 0.01
   clip_norm: null
+  warmup_steps: 0
+  basal_weight_decay: null
+  basal_part: null
   lines_per_step: 32
   genes_per_step: 512
 stage_two:

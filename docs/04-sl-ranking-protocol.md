@@ -835,3 +835,28 @@ of the queue runs):
   that shortcut read the line, and the line helps their SL (their score on another line's input is lower); the two
   products also learn more of the line part in stage one. No fusion that reads the line is above the adapter (one
   seed; over three seeds the Hadamard product has 0.527 / 0.521 against 0.532 / 0.531).
+- **Fix study of Tx1 alone** (the user's decision of 2026-12-04: "apply all fixes you recommend and launch"; seed 0,
+  development; run ids `<config>_seed0_tx1`, each trained with the step telemetry of the H20 script
+  `outputs/inspect/code/inspect_train.py`). Every arm is `fusion_cell_mean_adapter` with five changes of the basal
+  read: the mean cell embedding as 64 principal components scaled on the fit lines (`cells.components`; the cell
+  token map is then `RMSNorm → 64 → 256 → GELU → 32`, 24,928 weights in place of 666,400); a cell token map that
+  does not end in a zero layer (`model.cell_token_zero_start: false`); the norm on the basal state
+  (`model.state_norm`); a weight decay of 0.1 on the basal read, none on a bias or a norm gain
+  (`stage_one.basal_weight_decay`; it stays when the whole model trains in stage two); a linear warm-up of 500 steps
+  in stage one (`stage_one.warmup_steps`).
+
+  | Config | Fusion of the gene vector with the basal state | Stage one |
+  | --- | --- | --- |
+  | `tx1_adapter` | conditional adapter, `u + A([u ; h])` (the base form) | joint |
+  | `tx1_film` | FiLM, `(1 + γ(h)) ⊙ u + β(h)` | joint |
+  | `tx1_bilinear` | low-rank bilinear, `W_o((P_u u) ⊙ (P_h h))` | joint |
+  | `tx1_gated` | gated (new), `u + W_up(GELU(W_u u) ⊙ W_h h)`, a zero `W_up`: it keeps `u`, and its term is 0 for a zero state at every state of its weights | joint |
+  | `tx1_gated_basal_part` | gated | joint, then the basal read alone on the frozen gene vectors (`stage_one.basal_part`, learning rate $3 \times 10^{-4}$, the same early stop) |
+  | `tx1_gated_basal_part_fast` | gated | the same with a learning rate of $10^{-3}$ in that part |
+
+  The gated form needs a state at the start: a zero state and a zero `W_up` give no gradient to either (the config
+  refuses it with a zero start). Each run records the mean of the four metrics on the fit lines' mean input and on
+  another line's input (`metrics.json` key `sl_controls`). *Checks, on validation:* the per-line residual Spearman of
+  stage one on the SL training lines (0.10 or more; now 0.02 to 0.05; the ridge 0.136); the score on another line's
+  input below the own score; the mean of the four metrics not below Tx1 alone as it is. The 5 test lines decide
+  nothing. **Result:** not yet.

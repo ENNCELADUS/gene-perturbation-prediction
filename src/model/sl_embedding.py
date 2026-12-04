@@ -75,6 +75,14 @@ reads the mean cell embedding.
     adaln_zero   u + alpha(h) * FFN((1 + gamma(h)) * LN(u) + beta(h))
     bilinear     W_o((P_u u) * (P_h h))
     adapter      u + W_up(GELU(W_down([u ; h]))), a zero W_up
+    gated        u + W_up(GELU(W_u u) * (W_h h)), a zero W_up, no bias in W_h and W_up
+
+The ``gated`` form keeps ``u`` as the ``adapter`` does, and the term it adds is 0 for
+a zero ``h`` at every state of its weights: that term can hold nothing of the gene
+alone, and it is a product with the basal state (SL protocol §15). A zero ``h`` and a
+zero ``W_up`` together give no gradient to either, so this form needs a token map
+that does not start at zero (``cell_token_zero_start: false``); a line that reads the
+basal mean token alone, whose map ends in a zero layer, never trains through it.
 
 With ``mean_fusion`` a line that reads its basal mean token alone (a line without
 cells) has a fusion of its own, in one of the same forms, and a line with cells keeps
@@ -150,7 +158,8 @@ HEADS = ("full", "linear", "factorization", "mlp", "set")
 CONTEXT_MERGES = ("token", "film", "attention", "gate", "head_film")
 GENE_MERGES = ("add", "scale")
 #: How a gene vector and the basal state it reads are fused (the module docstring).
-FUSIONS = ("hadamard", "concat_mlp", "film", "adaln_zero", "bilinear", "adapter")
+FUSIONS = ("hadamard", "concat_mlp", "film", "adaln_zero", "bilinear", "adapter",
+           "gated")  # fmt: skip
 #: The hidden width and the rank of the fusion layers; the adapter's bottleneck.
 FUSION_HIDDEN, ADAPTER_WIDTH = 2 * WIDTH, WIDTH // 2
 #: How a knowledge context changes a gene vector or the pair score (the module
@@ -301,6 +310,13 @@ def _fusion(form: str) -> nn.ModuleDict:
         })  # fmt: skip
     if form == "adapter":
         return nn.ModuleDict({"adapter": _mlp(2 * WIDTH, ADAPTER_WIDTH, WIDTH)})
+    if form == "gated":
+        layers = nn.ModuleDict({
+            "gene": nn.Linear(WIDTH, FUSION_HIDDEN),
+            "state": plain(WIDTH, FUSION_HIDDEN), "out": plain(FUSION_HIDDEN, WIDTH),
+        })  # fmt: skip
+        nn.init.zeros_(layers["out"].weight)
+        return layers
     if form == "hadamard":
         return nn.ModuleDict()
     raise ValueError(f"fusion: one of {FUSIONS}, not {form!r}")
@@ -414,7 +430,10 @@ class GeneLineModel(nn.Module):
     RMSNorm before the basal mean token map and the context token map.
     ``mean_fusion``: None, or the form of the fusion of a line without cells
     (``FUSIONS``; a line with cells keeps ``fusion``). ``state_norm``: the fusion
-    reads the basal state through an RMSNorm with ``eps = 1``."""
+    reads the basal state through an RMSNorm with ``eps = 1``.
+    ``cell_token_zero_start``: the cell token map ends in a zero layer (false: the
+    layer keeps its start weights, so the untrained basal state of a line with cells
+    is not 0 and its first gradients change with the line)."""
 
     def __init__(
         self,
@@ -435,6 +454,7 @@ class GeneLineModel(nn.Module):
         input_norm: bool = False,
         mean_fusion: str | None = None,
         state_norm: bool = False,
+        cell_token_zero_start: bool = True,
     ) -> None:
         super().__init__()
         self.fusion_form = fusion
@@ -475,7 +495,7 @@ class GeneLineModel(nn.Module):
         self.mean_token = _mlp(expression_dim, hidden, WIDTH)
         # without a parameter when off: the checkpoints of the earlier runs load
         self.mean_norm = nn.RMSNorm(expression_dim) if input_norm else nn.Identity()
-        self.cell_token = _zero_last(
+        self.cell_token = (
             nn.Sequential(nn.RMSNorm(cell_dim), nn.Linear(cell_dim, WIDTH))
             if cell_hidden is None
             else nn.Sequential(
@@ -483,6 +503,8 @@ class GeneLineModel(nn.Module):
                 nn.Linear(cell_hidden, WIDTH),
             )
         )  # fmt: skip
+        if cell_token_zero_start:
+            _zero_last(self.cell_token)
         self.query = nn.Linear(WIDTH, WIDTH, bias=False)
         # S: no bias, so a line without spread (one subgroup, or no cell) reads 0
         self.spread = (
@@ -590,6 +612,15 @@ class GeneLineModel(nn.Module):
         heads = {id(p) for p in self.head_parameters()}
         heads |= {id(p) for p in self.line_parameters()}
         return [p for p in self.parameters() if id(p) not in heads]
+
+    def basal_parameters(self) -> list[nn.Parameter]:
+        """The parameters of the basal read: the two token maps, the norm of the
+        basal mean token's input, the cells' query and spread, the norm of the basal
+        state and the fusion."""
+        modules = [self.mean_token, self.mean_norm, self.cell_token, self.query,
+                   self.state_norm, self.fusion]  # fmt: skip
+        modules += [m for m in (self.spread, self.mean_fusion) if m is not None]
+        return [p for module in modules for p in module.parameters()]
 
     def line_parameters(self) -> list[nn.Parameter]:
         """The parameters of the line head and the gene-in-line maps."""
@@ -737,6 +768,8 @@ class GeneLineModel(nn.Module):
             v = u + f["gate"](h) * f["ffn"](inner)
         elif form == "bilinear":
             v = f["out"](f["gene"](u) * f["state"](h))
+        elif form == "gated":
+            v = u + f["out"](F.gelu(f["gene"](u)) * f["state"](h))
         else:
             v = u + f["adapter"](torch.cat([u, h], dim=-1))
         return v * u.ne(0).any(dim=-1, keepdim=True).to(v.dtype)

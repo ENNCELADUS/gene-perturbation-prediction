@@ -25,11 +25,13 @@ CONFIG = {
     "top_k": 20,
     "model": {"hidden": 16, "head_hidden": 16, "head": "full", "fusion": "hadamard",
               "mean_token_fusion": None, "state_norm": False,
+              "cell_token_zero_start": True,
               "input_norm": False, "gene_context_inputs": {},
               "context_inputs": {}, "knowledge_context": None},
     "cells": {"per_step": 6, "dropout": 0.2},
     "stage_one": {"max_epochs": 12, "patience": 3, "learning_rate": 1.0e-2,
-                  "weight_decay": 0.0, "clip_norm": None, "lines_per_step": 16,
+                  "weight_decay": 0.0, "clip_norm": None, "warmup_steps": 0,
+                  "basal_weight_decay": None, "basal_part": None, "lines_per_step": 16,
                   "genes_per_step": 30},
     "stage_two": {"max_epochs": 6, "patience": 3, "steps_per_epoch": 30,
                   "lines_per_step": 4, "rows_per_line": 64, "learning_rate": 1.0e-2,
@@ -197,6 +199,7 @@ def test_the_model_learns_geneeffect_and_ranks_held_out_pairs():
                    "held_rows_seen_only_in_bulk_training_lines": {"val": 0, "test": 0}},
         "sl_line_term": None, "line_term": None,
         "stage_one_no_context": None, "knowledge_history": None,
+        "basal_history": None,
         "stage_one_by_input": None, "alignment": None,
         "line_dependence": {s: {"lines": 4, "spearman": 0.9, "equal_lines": 0}
                             for s in ("val", "test")},
@@ -1243,7 +1246,7 @@ def test_each_fusion_arm_is_the_default_on_its_backbone_with_one_fusion(
         },
     }
     for backbone, change in backbones.items():
-        for fusion in FUSIONS:
+        for fusion in (f for f in FUSIONS if f != "gated"):  # the fusions of §9
             arm = embedding.load_config(
                 Path(f"configs/sl/fusion_{backbone}_{fusion}.yaml")
             )
@@ -1827,21 +1830,114 @@ def test_line_dependence_counts_the_lines_the_score_does_not_read():
     assert out["test"]["equal_lines"] == 0 and out["test"]["spearman"] == 1.0
 
 
-def test_bulk_components_are_fitted_and_scaled_on_the_named_lines():
+def test_principal_components_are_fitted_and_scaled_on_the_named_lines():
     rng = np.random.default_rng(0)
     frame = pd.DataFrame(
         rng.normal(size=(12, 6)) @ rng.normal(size=(6, 6)),
         index=[f"L{i}" for i in range(12)], columns=list("ABCDEF"),
     )  # fmt: skip
     lines = list(frame.index[:8])
-    out = embedding.bulk_components(frame, lines, 3)
+    out = embedding.principal_components(frame, lines, 3)
     assert out.shape == (12, 3) and list(out.index) == list(frame.index)
     assert np.allclose(out.loc[lines].std(axis=0, ddof=0), 1.0)
     assert np.allclose(out.loc[lines].mean(axis=0), 0.0, atol=1e-9)
     # a line outside the named lines does not change the components of the others
     moved = frame.copy()
     moved.loc["L11"] += 100.0
-    again = embedding.bulk_components(moved, lines, 3)
+    again = embedding.principal_components(moved, lines, 3)
     assert np.allclose(again.loc[lines], out.loc[lines])
     with pytest.raises(ValueError, match="components"):
-        embedding.bulk_components(frame, lines, 9)
+        embedding.principal_components(frame, lines, 9)
+
+
+TX1_CONFIG = CONFIG | {
+    "model": CONFIG["model"] | {"head": "linear", "fusion": "gated", "state_norm": True,
+                                "cell_token_zero_start": False},
+    "stage_one": CONFIG["stage_one"] | {"basal_weight_decay": 0.1, "max_epochs": 2},
+}  # fmt: skip
+
+
+def test_the_basal_part_trains_the_basal_read_alone():
+    """SL protocol §15: in its own part of stage one the basal read trains on the
+    gene vectors as they are; the weight decay of the basal read is its own, with
+    none on a bias or a norm gain, in the two stages."""
+    data, *_ = world()
+    torch.manual_seed(0)
+    model = embedding.build_model(TX1_CONFIG, data)
+    before = copy.deepcopy(model.state_dict())
+    basal = {id(p) for p in model.basal_parameters()}
+    history = embedding.fit_dependency(
+        model, data, TX1_CONFIG, torch.Generator().manual_seed(0),
+        model.basal_parameters(), learning_rate=1.0e-2,
+    )  # fmt: skip
+    assert history[-1]["epoch"] >= 1
+    after = model.state_dict()
+    names = {name for name, p in model.named_parameters() if id(p) in basal}
+    moved = {name for name in before if not torch.equal(before[name], after[name])}
+    assert moved and moved <= names
+    assert {"cell_token.1.weight", "fusion.out.weight"} <= moved
+    assert all(p.requires_grad for p in model.parameters())
+    # the groups: the basal read's weights at 0.1, its biases and gains at 0
+    groups = embedding.basal_groups(model, model.backbone(), 0.1, lr=1.0e-4)
+    assert [g.get("weight_decay") for g in groups] == [None, 0.1, 0.0]
+    assert all(g["lr"] == 1.0e-4 for g in groups)
+    assert all(p.ndim > 1 and id(p) in basal for p in groups[1]["params"])
+    assert all(p.ndim <= 1 and id(p) in basal for p in groups[2]["params"])
+    assert not {id(p) for p in groups[0]["params"]} & basal
+    assert len(embedding.basal_groups(model, model.backbone(), None)) == 1
+    stage_two = embedding.pair_groups(model, TX1_CONFIG, True, False)
+    assert [g.get("weight_decay") for g in stage_two] == [None, None, 0.1, 0.0]
+
+
+def test_the_warm_up_raises_the_learning_rate_in_a_line(monkeypatch):
+    data, *_ = world()
+    rates = []
+    step = torch.optim.AdamW.step
+
+    def recorded(self, *args, **kwargs):
+        rates.append(self.param_groups[0]["lr"])
+        return step(self, *args, **kwargs)
+
+    monkeypatch.setattr(torch.optim.AdamW, "step", recorded)
+    stage_one = CONFIG["stage_one"] | {"warmup_steps": 4, "max_epochs": 1}
+    config = CONFIG | {"stage_one": stage_one}
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    embedding.fit_dependency(model, data, config, torch.Generator().manual_seed(0))
+    assert np.allclose(rates[:5], [0.0025, 0.005, 0.0075, 0.01, 0.01])
+    assert set(rates[4:]) == {0.01}
+
+
+def test_each_tx1_arm_is_tx1_alone_with_the_changes_of_the_study(tmp_path: Path):
+    """SL protocol §15: every arm has the same changes of the basal read; the arms
+    differ in the fusion and in the part of the basal read."""
+    load = embedding.load_config
+    parent = load(Path("configs/sl/fusion_cell_mean_adapter.yaml"))
+    common = {
+        "cells": parent["cells"] | {"components": 64},
+        "model": parent["model"] | {"state_norm": True,
+                                    "cell_token_zero_start": False},
+        "stage_one": parent["stage_one"] | {"warmup_steps": 500,
+                                            "basal_weight_decay": 0.1},
+    }  # fmt: skip
+    assert load(Path("configs/sl/tx1_adapter.yaml")) == parent | common
+    for fusion in ("film", "bilinear", "gated"):
+        arm = load(Path(f"configs/sl/tx1_{fusion}.yaml"))
+        assert arm == parent | common | {"model": common["model"] | {"fusion": fusion}}
+    gated = load(Path("configs/sl/tx1_gated.yaml"))
+    for name, rate in (("tx1_gated_basal_part", 3.0e-4),
+                       ("tx1_gated_basal_part_fast", 1.0e-3)):  # fmt: skip
+        part = gated["stage_one"] | {"basal_part": {"learning_rate": rate}}
+        assert load(Path(f"configs/sl/{name}.yaml")) == gated | {"stage_one": part}
+    text = Path("configs/sl/tx1_gated.yaml").read_text()
+    for old, new, message in (
+        ("components: 64", "components: 0", "cells.components"),
+        ("warmup_steps: 500", "warmup_steps: -1", "warmup_steps"),
+        ("basal_weight_decay: 0.1", "basal_weight_decay: -1", "basal_weight_decay"),
+        ("fusion: gated", "fusion: gate", "fusion"),
+        ("cell_token_zero_start: false", "cell_token_zero_start: true", "gated"),
+    ):
+        assert old in text
+        (tmp_path / "bad.yaml").write_text(text.replace(old, new))
+        with pytest.raises(ValueError, match=message):
+            load(tmp_path / "bad.yaml")

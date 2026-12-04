@@ -70,8 +70,8 @@ none) holds the ``weight`` of the alignment loss and ``components``. With it, th
 expression row of a line with cells and bulk RNA is that bulk RNA (its bulk read: the
 line itself never reads the row), and the rows are scaled on the fit lines with bulk
 RNA. ``components`` (``null``: the genes): the rows are read as that number of
-principal components, fitted on the same lines (``bulk_components``): a map from 6,523
-genes learns the lines of the loss and not the map (SL protocol §13). Stage one's loss
+principal components, fitted on the same lines (``principal_components``): a map from
+6,523 genes learns the lines of the loss and not the map (SL protocol §13). Stage one's loss
 adds, on the lines of a block that are in ``Data.paired`` (two or more),
 
     weight * sum || B - T ||^2 / (sum || T ||^2 + sum || sg(B) ||^2)
@@ -89,6 +89,21 @@ are never in the loss, and their two reads show if the alignment holds on a line
 outside it. A weight of 0 gives no loss and keeps the telemetry
 (``alignment_telemetry``, by epoch of stage one and at the chosen model; the
 GeneEffect loss of the bulk-only SL training lines by epoch).
+
+The basal read of a model that reads Tx1 alone (SL protocol §15).
+``cells.components`` (``null``: the embedding; with one subgroup): the line's mean
+cell embedding is read as that number of principal components, fitted on the fit
+lines and scaled on them (``principal_components``). ``model.cell_token_zero_start:
+false``: the cell token map does not end in a zero layer. ``stage_one.warmup_steps``:
+the learning rate of each part of stage one rises in a line over its first steps (0:
+none). ``stage_one.basal_weight_decay`` (``null``: the stage's): the weight decay of
+the basal read (``GeneLineModel.basal_parameters``; none on a bias or a norm gain), in
+stage one and when the whole model trains in stage two. ``stage_one.basal_part``
+(``null``: none): after the backbone, the basal read trains alone on the same
+GeneEffect loss, with every other weight frozen (the gene vectors stay as the
+backbone's part left them, so the loss can fall only by the part of the line), at its
+``learning_rate`` and with the same early stop; a knowledge context that trains after
+the backbone trains after it.
 
 ``model.input_norm`` puts an RMSNorm before the basal mean token map and the context
 token map. ``model.state_norm``: the fusion reads the basal state through an RMSNorm
@@ -206,11 +221,12 @@ log = logging.getLogger(__name__)
 SCORER = "embedding"
 SECTIONS = {
     "model": {"hidden", "head_hidden", "head", "fusion", "mean_token_fusion",
-              "input_norm", "state_norm", "gene_context_inputs", "context_inputs",
-              "knowledge_context"},
-    "cells": {"per_step", "dropout", "mean_token_dropout", "subgroups"},
+              "input_norm", "state_norm", "cell_token_zero_start",
+              "gene_context_inputs", "context_inputs", "knowledge_context"},
+    "cells": {"per_step", "dropout", "mean_token_dropout", "subgroups", "components"},
     "stage_one": {"max_epochs", "patience", "learning_rate", "weight_decay",
-                  "clip_norm", "lines_per_step", "genes_per_step"},
+                  "clip_norm", "warmup_steps", "basal_weight_decay", "basal_part",
+                  "lines_per_step", "genes_per_step"},
     "stage_two": {"max_epochs", "patience", "steps_per_epoch", "lines_per_step",
                   "rows_per_line", "learning_rate", "backbone_learning_rate",
                   "weight_decay", "clip_norm", "ema_decay", "geneeffect_weights"},
@@ -258,7 +274,7 @@ def load_config(path: Path) -> dict[str, Any]:
         raise ValueError(f"model.fusion: one of {FUSIONS}, not {model['fusion']!r}")
     if model["mean_token_fusion"] not in (None, *FUSIONS):
         raise ValueError(f"model.mean_token_fusion: null or one of {FUSIONS}")
-    for key in ("input_norm", "state_norm"):
+    for key in ("input_norm", "state_norm", "cell_token_zero_start"):
         if not isinstance(model[key], bool):
             raise ValueError(f"model.{key}: true or false")
     for stage in ("stage_one", "stage_two"):
@@ -374,6 +390,37 @@ def load_config(path: Path) -> dict[str, Any]:
                 "cells.subgroups needs cell_embeddings, the linear head, no line "
                 "term, and a count from 1 to cells.per_step"
             )
+    if model["fusion"] == "gated" and (
+        model["cell_token_zero_start"] or rate != 1.0
+    ):  # fmt: skip
+        raise ValueError(
+            "model.fusion: gated needs model.cell_token_zero_start: false and "
+            "cells.mean_token_dropout: 1 (a zero basal state gives it no gradient, "
+            "and the basal mean token starts at zero)"
+        )
+    one = config["stage_one"]
+    warm, decay = one["warmup_steps"], one["basal_weight_decay"]
+    part = one["basal_part"]
+    if isinstance(warm, bool) or not isinstance(warm, int) or warm < 0:
+        raise ValueError("stage_one.warmup_steps: a whole number, 0 or above")
+    if decay is not None and (
+        isinstance(decay, bool) or not isinstance(decay, (int, float))
+        or not 0 <= decay < float("inf")
+    ):  # fmt: skip
+        raise ValueError("stage_one.basal_weight_decay: null or a number, 0 or above")
+    if part is not None:
+        require_keys(part, {"learning_rate"}, "stage_one.basal_part")
+        if not 0 < float(part["learning_rate"]) < float("inf"):
+            raise ValueError("stage_one.basal_part.learning_rate: a number above 0")
+    count = config["cells"]["components"]
+    if count is not None and (
+        isinstance(count, bool) or not isinstance(count, int) or count < 1
+        or subgroups is None or int(subgroups["count"]) != 1
+    ):  # fmt: skip
+        raise ValueError(
+            "cells.components: null, or a number of components of the mean cell "
+            "embedding (cells.subgroups.count: 1)"
+        )
     if config["bulk_cell_embeddings"] is not None and (
         config["cell_embeddings"] is None
         or (subgroups is not None and int(subgroups["count"]) != 1)
@@ -470,6 +517,7 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
         mean_fusion=config["model"]["mean_token_fusion"],
         input_norm=config["model"]["input_norm"],
         state_norm=config["model"]["state_norm"],
+        cell_token_zero_start=config["model"]["cell_token_zero_start"],
         knowledge=None if knowledge is None else (
             knowledge["form"],
             None if data.knowledge is None else data.knowledge.shape[1],
@@ -795,6 +843,29 @@ def stop_loss(model: GeneLineModel, data: Data, config: Mapping[str, Any]) -> fl
     return float(masked_mse(z, data.targets[data.stop].cpu()))
 
 
+def basal_groups(
+    model: GeneLineModel,
+    parameters: Sequence[torch.nn.Parameter],
+    decay: float | None,
+    **options: Any,
+) -> list[dict[str, Any]]:
+    """The optimizer's groups of ``parameters`` (each with ``options``): one group
+    without ``decay``; with it, the basal read (``basal_parameters``) has that weight
+    decay, but for a bias or a norm gain (one dimension), which has none, and the
+    other parameters keep the optimizer's."""
+    if decay is None:
+        return [{"params": list(parameters), **options}]
+    basal = {id(p) for p in model.basal_parameters()}
+    own = [p for p in parameters if id(p) in basal]
+    groups = [
+        {"params": [p for p in parameters if id(p) not in basal], **options},
+        {"params": [p for p in own if p.ndim > 1], "weight_decay": float(decay),
+         **options},
+        {"params": [p for p in own if p.ndim <= 1], "weight_decay": 0.0, **options},
+    ]  # fmt: skip
+    return [group for group in groups if group["params"]]
+
+
 def blocks(count: int, size: int, generator: torch.Generator) -> list[Tensor]:
     return list(torch.split(torch.randperm(count, generator=generator), size))
 
@@ -806,20 +877,25 @@ def fit_dependency(
     generator: torch.Generator,
     parameters: Sequence[torch.nn.Parameter] | None = None,
     weight_decay: float | None = None,
+    learning_rate: float | None = None,
 ) -> list[dict[str, Any]]:
     """Stage one. Leaves ``model`` at the epoch with the lowest loss on the SL
     training lines (epoch 0, the model as it comes in, is a candidate).
-    ``parameters``: what trains (default: the backbone), with ``weight_decay``
-    (default: the stage's); every other parameter is frozen."""
+    ``parameters``: what trains (default: the backbone), with ``weight_decay`` and
+    ``learning_rate`` (default: the stage's); every other parameter is frozen. The
+    basal read has ``stage_one.basal_weight_decay`` when it is set (``basal_groups``),
+    and the learning rate rises in a line over ``stage_one.warmup_steps`` steps."""
     train = config["stage_one"]
     parameters = model.backbone() if parameters is None else list(parameters)
     trained = {id(p) for p in parameters}
     for parameter in model.parameters():
         parameter.requires_grad_(id(parameter) in trained)
+    rate = train["learning_rate"] if learning_rate is None else learning_rate
     optimizer = torch.optim.AdamW(
-        parameters, lr=train["learning_rate"],
+        basal_groups(model, parameters, train["basal_weight_decay"]), lr=rate,
         weight_decay=train["weight_decay"] if weight_decay is None else weight_decay,
     )  # fmt: skip
+    warm, done = int(train["warmup_steps"]), 0
     best = stop_loss(model, data, config)
     state, bad = copy.deepcopy(model.state_dict()), 0
     history = [{"epoch": 0, "train_loss": None, "stop_loss": best}
@@ -840,6 +916,10 @@ def fit_dependency(
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             clip(parameters, train["clip_norm"])
+            if done < warm:
+                for group in optimizer.param_groups:
+                    group["lr"] = rate * (done + 1) / warm
+            done += 1
             optimizer.step()
             losses.append(loss.detach())
         held = stop_loss(model, data, config)
@@ -1169,7 +1249,8 @@ def pair_groups(
     """The optimizer's parameter groups of stage two: the pair head (and the line
     term) at the stage's learning rate; with ``joint``, the backbone at
     ``backbone_learning_rate``. A knowledge context with its own ``weight_decay``
-    keeps it: its parameters are a group of their own."""
+    keeps it: its parameters are a group of their own. The basal read keeps
+    ``stage_one.basal_weight_decay`` (``basal_groups``)."""
     train, knowledge = config["stage_two"], config["model"]["knowledge_context"]
     heads = model.head_parameters()
     groups = [{"params": heads + (model.line_parameters() if with_line_term else [])}]
@@ -1182,7 +1263,10 @@ def pair_groups(
         backbone = [p for p in backbone if id(p) not in ids]
         groups.append({"params": own, "lr": train["backbone_learning_rate"],
                        "weight_decay": float(knowledge["weight_decay"])})  # fmt: skip
-    groups.append({"params": backbone, "lr": train["backbone_learning_rate"]})
+    groups += basal_groups(
+        model, backbone, config["stage_one"]["basal_weight_decay"],
+        lr=train["backbone_learning_rate"],
+    )  # fmt: skip
     return groups
 
 
@@ -1478,7 +1562,8 @@ def train(
 ) -> dict[str, Any]:
     """Stage one (in two parts with a knowledge context that trains after the
     backbone: the model without the form, then the context token map and the form
-    alone), then stage two's phases; picks the phase by ``choose_phase``. With
+    alone; with ``stage_one.basal_part``, the basal read alone between the two), then
+    stage two's phases; picks the phase by ``choose_phase``. With
     a ``line_term`` config, the line term then trains on that phase, and ``model`` is
     left at its best epoch. With ``line_term.joint``, the line term trains in each
     whole-model phase instead (the frozen phase is as without it: the untrained line
@@ -1504,6 +1589,14 @@ def train(
         model, data, config, generator(0),
         [p for p in model.backbone() if id(p) not in later],
     )  # fmt: skip
+    # the basal read alone, on the gene vectors that the backbone's part left
+    basal_history, part = None, config["stage_one"]["basal_part"]
+    if part is not None:
+        basal_history = fit_dependency(
+            model, data, config, generator(7),
+            [p for p in model.basal_parameters() if id(p) not in later],
+            learning_rate=float(part["learning_rate"]),
+        )  # fmt: skip
     knowledge_history = None
     if second:
         knowledge_history = fit_dependency(
@@ -1533,6 +1626,7 @@ def train(
     result = {
         "stage_one": stage_one,
         "knowledge_history": knowledge_history,
+        "basal_history": basal_history,
         "phases": phases,
         "chosen": chosen,
         "scores": pair_scores(model, data, pairs, every, config),
@@ -1728,15 +1822,16 @@ def subgroup_tokens(
     )
 
 
-def bulk_components(
+def principal_components(
     expression: pd.DataFrame, lines: Sequence[str], count: int
 ) -> pd.DataFrame:
-    """``expression`` (lines x genes, scaled) as its first ``count`` principal
-    components, fitted on ``lines`` and scaled to an SD of 1 on them (``ddof=0``)."""
+    """A table of the lines (lines x values: the scaled expression, or the mean cell
+    embedding) as its first ``count`` principal components, fitted on ``lines`` and
+    scaled to an SD of 1 on them (``ddof=0``)."""
     if count > min(len(lines), expression.shape[1]):
         raise ValueError(
-            f"alignment.components: {count}, but the components are fitted on "
-            f"{len(lines)} lines of {expression.shape[1]} genes"
+            f"components: {count}, but the components are fitted on "
+            f"{len(lines)} lines of {expression.shape[1]} values"
         )
     pca = PCA(n_components=count, random_state=0).fit(expression.loc[list(lines)])
     scores = pd.DataFrame(
@@ -2088,7 +2183,7 @@ def load_data(
     expression = (expression - centre) / scale.where(scale > 0, 1.0)
     expression_genes = expression.shape[1]
     if aligned and config["alignment"]["components"] is not None:
-        expression = bulk_components(
+        expression = principal_components(
             expression, scaled_on, int(config["alignment"]["components"])
         )
     labelled = base.gene_effect.reindex(index=[*fit, *stop, *bulk_stop], columns=genes)
@@ -2124,6 +2219,13 @@ def load_data(
         cells, prior, tokens, sharp = subgroup_tokens(
             Path(cache), token_lines, cells, counts, int(subgroups["count"])
         )
+    if config["cells"]["components"] is not None:
+        # one subgroup: one row, the mean cell embedding, for each line with cells
+        cells = principal_components(
+            pd.DataFrame(cells.astype(np.float32), index=token_lines),
+            [m for m in token_lines if m in set(fit)],
+            int(config["cells"]["components"]),
+        ).to_numpy(np.float32)
     # a line after the lines with cells has none
     offsets = np.concatenate(
         [[0], np.cumsum(tokens),
@@ -2228,6 +2330,7 @@ def load_data(
         "stop_lines": len(stop),
         **left_out,
         "cells": total,
+        "cell_width": int(cells.shape[1]),
         "lines_with_bulk_cells": len(token_lines) - len(cell_lines),
         "fit_lines_with_both_cell_inputs": both_inputs,
         # with the alignment: the fit lines and the SL training lines with cells
@@ -2391,6 +2494,13 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
         "alignment": telemetry["alignment"] if telemetry else None,
         "stage_one_history": result["stage_one"],
         "knowledge_history": result["knowledge_history"],
+        "basal_history": result["basal_history"],
+        # the score with the line's input replaced: the fit lines' mean input, and
+        # another line's input
+        "sl_controls": {
+            name: sl_metrics(rows, result["controls"][name], top_k, measured)
+            for name in ("mean_input", "other_line")
+        },
         "phases": result["phases"],
         "chosen_phase": result["chosen"],
     }
@@ -2520,6 +2630,17 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
         *(f"| {r['epoch']} | {cell(r['train_loss'])} | {r['stop_loss']:.4f} |"
           for r in metrics["stage_one_history"]),
         "",
+        *([] if metrics["basal_history"] is None else [
+            "**Stage one, the basal read alone:** every other weight is frozen; the "
+            "same loss (lower is better). Epoch 0 is the model of Table 5's best "
+            "epoch.",
+            "",
+            "| Epoch | Training loss | Loss on the SL training lines |",
+            "| ---: | ---: | ---: |",
+            *(f"| {r['epoch']} | {cell(r['train_loss'])} | {r['stop_loss']:.4f} |"
+              for r in metrics["basal_history"]),
+            "",
+        ]),
         *([] if metrics["knowledge_history"] is None else [
             "**Table 6.** Stage one, second part: the context token map and the "
             "knowledge form train alone on the frozen backbone; the same loss "

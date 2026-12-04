@@ -442,10 +442,11 @@ def test_every_fusion_is_the_same_for_both_orders_and_reads_a_zero_anchor(fusion
         assert not torch.allclose(v_b, built.embed(u[b], line)[1], atol=1e-3)
 
 
-@pytest.mark.parametrize("fusion", FUSIONS)
+@pytest.mark.parametrize("fusion", [f for f in FUSIONS if f != "gated"])
 def test_every_fusion_trains_from_the_zero_token_maps(fusion):
     """The untrained basal state is 0 (zero last layers of the token maps): each
-    fusion must still send a gradient to them, or the model never reads the line."""
+    fusion must still send a gradient to them, or the model never reads the line.
+    The ``gated`` form does not: it needs a state at the start (its own test)."""
     torch.manual_seed(0)
     fresh = GeneLineModel(
         {"text": (torch.randn(GENES, 5), torch.ones(GENES, dtype=torch.bool))},
@@ -746,3 +747,32 @@ def test_the_state_norm_bounds_the_basal_state_and_keeps_the_start():
         v_a, _, _ = normed.gene_pair(u[:4], u[4:8], large.one(0))
         assert torch.allclose(v_a, normed.embed(u[:4], large)[0], atol=1e-5)
     assert spread[0] < 1e-6 < spread[1]
+
+
+def test_the_gated_fusion_adds_nothing_without_a_state_and_keeps_the_gene():
+    """SL protocol §15: the term of the ``gated`` fusion is 0 for a zero basal state
+    at every state of its weights; a cell token map without the zero start gives a
+    state at the start, and the untrained ``V`` is still the gene vector."""
+    torch.manual_seed(0)
+    sources = {"text": (torch.randn(GENES, 5), torch.ones(GENES, dtype=torch.bool))}
+    built = GeneLineModel(
+        sources, expression_dim=EXPRESSION, cell_dim=CELL, hidden=16, head_hidden=16,
+        head="linear", gene_context_inputs={}, context_inputs={}, gene_in_line={},
+        line_input="model", pair_in_line=0, fusion="gated", cell_readout=(16, 4),
+        cell_token_zero_start=False,
+    )  # fmt: skip
+    u = built.gene_vectors()[:-1]
+    expression, cells, mask = inputs(lines=3, cells=1)
+    line = built.tokens(expression, cells, mask, prior=torch.ones(3, 1))
+    assert line.cells.abs().sum() > 0  # the state does not start at zero
+    assert torch.equal(built.embed(u, line), u.expand(3, -1, -1))  # W_up is zero
+    for layer in built.fusion.values():
+        torch.nn.init.normal_(layer.weight, std=0.5)
+    zero = Line(torch.zeros(3, WIDTH))
+    assert torch.equal(built.embed(u, zero), u.expand(3, -1, -1))
+    moved = built.embed(u, line)
+    assert not torch.allclose(moved, u.expand(3, -1, -1), atol=1e-3)
+    assert not torch.allclose(moved[0], moved[1], atol=1e-3)  # it reads the line
+    names = {n.split(".")[0] for n, p in built.named_parameters()
+             if any(p is q for q in built.basal_parameters())}  # fmt: skip
+    assert names == {"mean_token", "cell_token", "query", "spread", "fusion"}
