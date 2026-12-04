@@ -25,6 +25,7 @@ cell_embeddings: data/tx1_basal_embeddings/v2_all/real
 # bulk_cell_embeddings: the cache of the bulk-only lines' pseudo-cells, or null (such a line reads no cell); model.fusion:
 # how a gene vector and the basal state it reads are fused (SL protocol §9)
 bulk_cell_embeddings: null
+alignment: null
 top_k: 20
 # head: the pair head's form (src/model/sl_embedding.py, HEADS); gene_context_inputs: values of each gene in the line, which
 # enter the basal state the gene reads; context_inputs: vectors of the line with their merge layer (none here)
@@ -33,6 +34,7 @@ model:
   head_hidden: 64
   head: linear
   fusion: hadamard
+  mean_token_fusion: null
   input_norm: false
   gene_context_inputs: {}
   context_inputs: {context_text: {components: 64, merge: token, table: data/sl_gene_in_line/v2/line_inputs/cellosaurus_text.parquet}}

@@ -62,6 +62,25 @@ that weight decay when the whole model trains in stage two. The pair-level form 
 part of the pair head: it trains in stage two alone (``joint: false``, ``weight_decay:
 null``). A knowledge context needs ``line_term: null``.
 
+Native basal routing (SL protocol §13): with ``cells.mean_token_dropout: 1``, no
+``bulk_cell_embeddings`` and no cell dropout, a line with cells reads its cells alone
+and a bulk-only line its bulk RNA alone. ``model.mean_token_fusion`` (``null``: one
+fusion) gives the bulk-only lines a fusion of their own. ``alignment`` (``null`` for
+none) holds the ``weight`` of the alignment loss. With it, the expression row of a line
+with cells and bulk RNA is that bulk RNA (its bulk read: the line itself never reads
+the row), the rows are scaled on the fit lines with bulk RNA, and stage one's loss
+adds, on the fit lines with the two inputs (``Data.paired``),
+
+    weight * mean over genes and lines of || D_bulk - sg(D_cells) ||^2
+
+``D = V - u_g(c)`` is the part of ``V`` that the line gives (``GeneLineModel.read``).
+``sg`` stops the gradient, and the bulk read's ``u_g(c)`` has none: the loss trains
+the bulk read alone (the basal mean token map and its fusion) to the coordinates of
+the cells' read. The bulk read of such a line has no GeneEffect term. A weight of 0
+gives no loss and keeps the telemetry (``alignment_telemetry``, by epoch of stage one
+and at the chosen model; the GeneEffect loss of the bulk-only SL training lines by
+epoch).
+
 ``model.input_norm`` puts an RMSNorm before the basal mean token map and the context
 token map. ``stage_one.clip_norm`` and ``stage_two.clip_norm`` (``null`` for none)
 limit the gradient norm of each step of the stage (the line term reads stage two's).
@@ -171,8 +190,9 @@ log = logging.getLogger(__name__)
 
 SCORER = "embedding"
 SECTIONS = {
-    "model": {"hidden", "head_hidden", "head", "fusion", "input_norm",
-              "gene_context_inputs", "context_inputs", "knowledge_context"},
+    "model": {"hidden", "head_hidden", "head", "fusion", "mean_token_fusion",
+              "input_norm", "gene_context_inputs", "context_inputs",
+              "knowledge_context"},
     "cells": {"per_step", "dropout", "mean_token_dropout", "subgroups"},
     "stage_one": {"max_epochs", "patience", "learning_rate", "weight_decay",
                   "clip_norm", "lines_per_step", "genes_per_step"},
@@ -194,7 +214,7 @@ def load_config(path: Path) -> dict[str, Any]:
         config,
         {"kind", "seed", "output_root", "task", "linear_model", "labels", "split",
          "gene_sources", "cell_embeddings", "bulk_cell_embeddings", "top_k",
-         "line_term",
+         "line_term", "alignment",
          "space_measured_share", "bulk_training_lines", *SECTIONS},
         "config",
     )  # fmt: skip
@@ -221,6 +241,8 @@ def load_config(path: Path) -> dict[str, Any]:
         raise ValueError(f"model.head: one of {HEADS}, not {model['head']!r}")
     if model["fusion"] not in FUSIONS:
         raise ValueError(f"model.fusion: one of {FUSIONS}, not {model['fusion']!r}")
+    if model["mean_token_fusion"] not in (None, *FUSIONS):
+        raise ValueError(f"model.mean_token_fusion: null or one of {FUSIONS}")
     if not isinstance(model["input_norm"], bool):
         raise ValueError("model.input_norm: true or false")
     for stage in ("stage_one", "stage_two"):
@@ -286,6 +308,26 @@ def load_config(path: Path) -> dict[str, Any]:
             "cells.mean_token_dropout above 0 needs cell_embeddings: only a line "
             "with cells loses its basal mean token"
         )
+    alignment = config["alignment"]
+    if alignment is not None:
+        require_keys(alignment, {"weight"}, "alignment")
+        weight = alignment["weight"]
+        if (
+            isinstance(weight, bool)
+            or not isinstance(weight, (int, float))
+            or not 0 <= weight < float("inf")
+        ):
+            raise ValueError("alignment.weight: a finite number, 0 or above")
+    if (alignment is not None or model["mean_token_fusion"] is not None) and (
+        rate != 1.0
+        or float(config["cells"]["dropout"])
+        or config["bulk_cell_embeddings"] is not None
+    ):
+        raise ValueError(
+            "alignment and model.mean_token_fusion need a model in which a line "
+            "reads one basal input: cells.mean_token_dropout: 1, cells.dropout: 0 "
+            "and no bulk_cell_embeddings"
+        )
     subgroups = config["cells"]["subgroups"]
     if subgroups is not None:
         require_keys(subgroups, {"count", "hidden", "heads"}, "cells.subgroups")
@@ -332,7 +374,11 @@ class Data:
     (``mean_token_kept``). With ``cells.subgroups``, ``cells`` holds each line's
     subgroup centroids and ``prior`` their weights (``subgroup_tokens``).
     ``knowledge`` (lines x width; the last value is the presence flag) is the input of
-    the knowledge context (None: none, or the form reads no input)."""
+    the knowledge context (None: none, or the form reads no input). With the config's
+    ``alignment``: its weight (``alignment``); ``paired``, the fit lines with cells
+    and bulk RNA, and ``paired_check``, the SL training lines with both (never in the
+    loss), whose ``expression`` row is the bulk RNA; ``bulk_stop``, the bulk-only SL
+    training lines with GeneEffect (``targets`` holds theirs too)."""
 
     genes: list[str]
     lines: list[str]
@@ -355,6 +401,10 @@ class Data:
     mean_token_dropout: float = 0.0
     prior: Tensor | None = None
     knowledge: Tensor | None = None
+    alignment: float = 0.0
+    paired: Tensor | None = None
+    paired_check: Tensor | None = None
+    bulk_stop: Tensor | None = None
 
     @property
     def device(self) -> torch.device:
@@ -382,6 +432,7 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
         line_input="model" if term is None else term["input"],
         pair_in_line=0 if data.pair_index is None else PAIR_WIDTH,
         fusion=config["model"]["fusion"],
+        mean_fusion=config["model"]["mean_token_fusion"],
         input_norm=config["model"]["input_norm"],
         knowledge=None if knowledge is None else (
             knowledge["form"],
@@ -508,6 +559,7 @@ def line_tokens(
     dropout: float = 0.0,
     pooled: bool = False,
     with_cells: bool = True,
+    bulk_read: bool = False,
 ) -> Line:
     """What the model reads of the block ``lines``: their tokens, with the line
     inputs merged, and their gene-level context inputs. ``pooled``: the soft
@@ -515,9 +567,12 @@ def line_tokens(
     token map, one subgroup (a control of the pooled input: with a cell token map
     that is not linear, the mapped mean changes with the spread). ``with_cells``
     false: the lines read no cell, and each keeps or loses its basal mean token as
-    it does with its cells (a control)."""
-    cells, mask, prior = cell_batch(data, lines, per_line, generator, dropout)
-    kept = mean_token_kept(mask, data.mean_token_dropout, generator)
+    it does with its cells (a control). ``bulk_read``: the lines read no cell and
+    each keeps its basal mean token (the bulk read of a line with the two inputs)."""
+    cells = mask = prior = kept = None
+    if not bulk_read:
+        cells, mask, prior = cell_batch(data, lines, per_line, generator, dropout)
+        kept = mean_token_kept(mask, data.mean_token_dropout, generator)
     if not with_cells:
         cells = mask = prior = None
     if pooled and prior is not None:
@@ -560,13 +615,99 @@ def dependency_loss(
     config: Mapping[str, Any],
     generator: torch.Generator,
 ) -> Tensor:
-    """The GeneEffect loss of a block of genes by fit lines (it has a label)."""
+    """The GeneEffect loss of a block of genes by fit lines (it has a label); with
+    ``Data.alignment``, plus the alignment loss of the block's lines with the two
+    inputs (the module docstring)."""
     cells = config["cells"]
     tokens = line_tokens(
         model, data, lines, int(cells["per_step"]), generator, float(cells["dropout"])
     )
-    z = model.dependency(model.gene_vectors()[genes], tokens, tokens.of(genes))
-    return masked_mse(z, data.targets[lines][:, genes])
+    u = model.gene_vectors()[genes]
+    gene, v = model.read(u, tokens, tokens.of(genes))
+    loss = masked_mse(v.sum(-1), data.targets[lines][:, genes])
+    if not data.alignment:
+        return loss
+    both = torch.isin(lines, data.paired)
+    if not both.any():
+        return loss
+    bulk = line_tokens(model, data, lines[both], None, None, bulk_read=True)
+    gene_bulk, v_bulk = model.read(u, bulk, bulk.of(genes), fixed=True)
+    gap = (v_bulk - gene_bulk) - (v - gene)[both].detach()
+    return loss + data.alignment * gap.square().sum(-1).mean()
+
+
+#: The genes ``alignment_telemetry`` reads: a fixed draw of at most this many.
+TELEMETRY_GENES = 2048
+
+
+@scoring
+def alignment_telemetry(
+    model: GeneLineModel, data: Data, lines: Tensor
+) -> dict[str, Any] | None:
+    """How near the bulk read of each of ``lines`` (they have cells and bulk RNA) is
+    to the read of its cells, on a fixed draw of genes; None with fewer than two
+    lines. ``D`` is the part of ``V`` that the line gives, as one vector for a line
+    (genes x width). ``cosine``: of the two ``D`` of a line. With the mean over the
+    lines removed from each read: ``own``, the cosine of the two ``D`` of a line;
+    ``other``, of the ``D`` of two different lines; ``nearest``, the share of lines
+    whose own bulk read has the highest cosine. ``z``: the Pearson correlation,
+    over the genes, of the two reads' ``z`` of a line, each less its mean over the
+    lines. Each is the mean over the lines."""
+    if len(lines) < 2:
+        return None
+    draw = torch.Generator().manual_seed(0)
+    genes = torch.randperm(len(data.genes), generator=draw)[:TELEMETRY_GENES]
+    genes = genes.to(data.device)
+    u = model.gene_vectors()[genes]
+    reads = []
+    for bulk_read in (False, True):
+        tokens = line_tokens(model, data, lines, None, None, bulk_read=bulk_read)
+        gene, v = model.read(u, tokens, tokens.of(genes))
+        reads.append(((v - gene).flatten(1), v.sum(-1)))
+    (d_cells, z_cells), (d_bulk, z_bulk) = reads
+
+    def centred(t: Tensor, dim: int = 0) -> Tensor:
+        return t - t.mean(dim=dim, keepdim=True)
+
+    cosine = (
+        F.normalize(centred(d_cells), dim=1) @ F.normalize(centred(d_bulk), dim=1).T
+    )
+    count = len(lines)
+    own = cosine.diagonal()
+    at = torch.arange(count, device=cosine.device)
+    return {
+        "lines": count,
+        "cosine": float(F.cosine_similarity(d_cells, d_bulk, dim=1).mean()),
+        "own": float(own.mean()),
+        "other": float((cosine.sum() - own.sum()) / (count * (count - 1))),
+        "nearest": float((cosine.argmax(dim=1) == at).float().mean()),
+        "z": float(
+            F.cosine_similarity(
+                centred(centred(z_cells), 1), centred(centred(z_bulk), 1), dim=1
+            ).mean()
+        ),
+    }
+
+
+def stage_one_telemetry(
+    model: GeneLineModel, data: Data, config: Mapping[str, Any]
+) -> dict[str, Any]:
+    """With the config's ``alignment``: ``alignment_telemetry`` on the fit lines
+    with the two inputs and on the SL training lines with both, and the GeneEffect
+    loss of the bulk-only SL training lines; else nothing."""
+    if data.paired is None:
+        return {}
+    bulk_loss = None
+    if len(data.bulk_stop):
+        z = predict_dependency(model, data, data.bulk_stop, config)
+        bulk_loss = float(masked_mse(z, data.targets[data.bulk_stop].cpu()))
+    return {
+        "bulk_stop_loss": bulk_loss,
+        "alignment": {
+            "fit": alignment_telemetry(model, data, data.paired),
+            "sl_train": alignment_telemetry(model, data, data.paired_check),
+        },
+    }
 
 
 @scoring
@@ -625,7 +766,8 @@ def fit_dependency(
     )  # fmt: skip
     best = stop_loss(model, data, config)
     state, bad = copy.deepcopy(model.state_dict()), 0
-    history = [{"epoch": 0, "train_loss": None, "stop_loss": best}]
+    history = [{"epoch": 0, "train_loss": None, "stop_loss": best}
+               | stage_one_telemetry(model, data, config)]  # fmt: skip
     for epoch in range(1, int(train["max_epochs"]) + 1):
         losses = []
         lines = [data.fit[b] for b in blocks(len(data.fit), train["lines_per_step"],
@@ -647,7 +789,7 @@ def fit_dependency(
         held = stop_loss(model, data, config)
         history.append(
             {"epoch": epoch, "train_loss": float(torch.stack(losses).mean()),
-             "stop_loss": held}
+             "stop_loss": held} | stage_one_telemetry(model, data, config)
         )  # fmt: skip
         log.info(
             "stage one, epoch %d: training loss %.4f, loss on the SL training lines "
@@ -1799,6 +1941,9 @@ def load_data(
     bulk_sl = [m for m in bulk_sl if m in set(rows["model_id"])]
     _, bridged, _ = bridged_rows(base)
     with_cells = set(bridged.index)
+    aligned = config["alignment"] is not None
+    # the lines with bulk RNA in the linear model's space
+    native = set(base.bridge.bulk.index) if aligned else set()
     fit, stop, left_out = stage_one_lines(
         split,
         [m for m in base.labelled if m not in with_cells],
@@ -1812,7 +1957,21 @@ def load_data(
     bulk_lines = [m for m in fit if m not in with_cells]
     lines = [*cell_lines, *bulk_lines, *bulk_sl]
     position = {m: i for i, m in enumerate(lines)}
-    parts = [bridged.loc[cell_lines], base.bridge.bulk.loc[bulk_lines]]
+    parts = [bridged.loc[cell_lines].copy(), base.bridge.bulk.loc[bulk_lines]]
+    sl_train = set(rows.loc[rows["split"] == "train", "model_id"])
+    paired = [m for m in fit if m in with_cells and m in native]
+    paired_check = [m for m in cell_lines if m in sl_train and m in native]
+    bulk_stop = [
+        m for m in bulk_sl
+        if aligned and m in sl_train and m in base.gene_effect.index
+    ]  # fmt: skip
+    if aligned:
+        if not paired:
+            raise ValueError("alignment: no fit line has cells and bulk RNA")
+        # a line with cells does not read this row (the routing): the row of one
+        # with bulk RNA is that RNA, its bulk read
+        both = [m for m in cell_lines if m in native]
+        parts[0].loc[both] = base.bridge.bulk.loc[both, list(parts[0].columns)]
     if bulk_sl:
         # the linear model's training side leaves some lineages out, so these lines'
         # bulk RNA is read here and normalised as the training side's
@@ -1821,9 +1980,13 @@ def load_data(
             quantile_normalize(bulk.loc[bulk_sl, list(bridged.columns)], base.profile)
         )
     expression = pd.concat(parts)
-    centre, scale = expression.loc[fit].mean(axis=0), expression.loc[fit].std(axis=0)
+    # with the alignment, the rows a line reads are bulk RNA: scaled on the fit
+    # lines that have it
+    scaled_on = [m for m in fit if m in native] if aligned else fit
+    centre = expression.loc[scaled_on].mean(axis=0)
+    scale = expression.loc[scaled_on].std(axis=0)
     expression = (expression - centre) / scale.where(scale > 0, 1.0)
-    labelled = base.gene_effect.reindex(index=[*fit, *stop], columns=genes)
+    labelled = base.gene_effect.reindex(index=[*fit, *stop, *bulk_stop], columns=genes)
     m_g = labelled.loc[fit].mean(axis=0)
     target_centre, target_sd = target_scale(labelled.loc[fit])
     targets = torch.full((len(lines), len(genes)), torch.nan)
@@ -1865,7 +2028,6 @@ def load_data(
     feature_lines = [m for m in lines if m in with_rows]
     in_line = {}
     if config["line_term"] is not None:
-        sl_train = set(rows.loc[rows["split"] == "train", "model_id"])
         train = [m for m in feature_lines if m in sl_train]
         if config["line_term"]["own_expression"]:
             in_line["expression"] = own_expression(expression, feature_lines, genes)
@@ -1928,6 +2090,20 @@ def load_data(
             n: torch.from_numpy(a).to(device) for n, a in context_inputs.items()
         },
         knowledge=None if knowledge is None else torch.from_numpy(knowledge).to(device),
+        **(
+            {
+                "alignment": float(config["alignment"]["weight"]),
+                "paired": torch.tensor([position[m] for m in paired], device=device),
+                "paired_check": torch.tensor(
+                    [position[m] for m in paired_check], device=device
+                ),
+                "bulk_stop": torch.tensor(
+                    [position[m] for m in bulk_stop], device=device
+                ),
+            }
+            if aligned
+            else {}
+        ),
     )
     sides = {"fit": fit} | {
         s: sorted(set(rows.loc[rows["split"] == s, "model_id"]))
@@ -1946,6 +2122,10 @@ def load_data(
         "cells": total,
         "lines_with_bulk_cells": len(token_lines) - len(cell_lines),
         "fit_lines_with_both_cell_inputs": both_inputs,
+        # with the alignment: the fit lines and the SL training lines with cells
+        # and bulk RNA, and the bulk-only SL training lines with GeneEffect
+        "alignment_lines": {"fit": len(paired), "sl_train": len(paired_check),
+                            "bulk_stop": len(bulk_stop)} if aligned else None,
         # telemetry of the soft subgroups: the lines of each side at each number of
         # subgroups, and the mean over lines of a cell's largest responsibility
         "subgroups": None
@@ -2048,6 +2228,17 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
             geneeffect_table(model, data, labelled, config, context=False),
             base.gene_effect, base.definitions, sides,
         )  # fmt: skip
+    # with the alignment: the two reads at the chosen model, and the stage-one numbers
+    # of the SL training lines by the basal input they read
+    telemetry, by_input = stage_one_telemetry(model, data, config), None
+    if telemetry:
+        some = (data.offsets[1:] > data.offsets[:-1]).tolist()
+        cells = {m for m, has in zip(data.lines, some) if has}
+        by_input = stage_one_metrics(
+            predicted, base.gene_effect, base.definitions,
+            {"cells": [m for m in sides["train"] if m in cells],
+             "bulk_only": [m for m in sides["train"] if m not in cells]},
+        )  # fmt: skip
     metrics = {
         "run_id": run_id,
         "counts": counts,
@@ -2062,6 +2253,8 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
             predicted * 0 + data.m_g, base.gene_effect, base.definitions, sides
         ),
         "stage_one_no_context": no_context,
+        "stage_one_by_input": by_input,
+        "alignment": telemetry["alignment"] if telemetry else None,
         "stage_one_history": result["stage_one"],
         "knowledge_history": result["knowledge_history"],
         "phases": result["phases"],
@@ -2076,7 +2269,8 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
     """Table 1, SL on the benchmark; Table 2, the line term; Table 3, the stage-one
     numbers; Table 4, the phases of stage two and the line term; Table 5, the epochs
     of stage one; Table 6, with a knowledge context that trains after the backbone,
-    the epochs of the second part of stage one."""
+    the epochs of the second part of stage one; Tables 7 and 8, with the config's
+    ``alignment``, the two reads of a line with cells and bulk RNA."""
     sl, one, counts = metrics["sl"], metrics["stage_one"], metrics["counts"]
     base = metrics["stage_one_base"]
     line_sl, line_term = metrics["sl_line_term"], metrics["line_term"]
@@ -2203,6 +2397,7 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
               for r in metrics["knowledge_history"]),
             "",
         ]),
+        *alignment_tables(metrics),
         f"Stage-one fit lines: {counts['fit_lines']:,} "
         f"({counts['fit_lines_with_cells']:,} with cells); left out: "
         f"{counts['sl_lines_left_out']} lines with an SL label and "
@@ -2221,6 +2416,60 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
         "",
     ]  # fmt: skip
     return "\n".join(lines) + "\n"
+
+
+def alignment_tables(metrics: Mapping[str, Any]) -> list[str]:
+    """Tables 7 and 8 of ``results_markdown``; nothing without the alignment."""
+    if metrics["alignment"] is None:
+        return []
+    keys = ("own", "other", "nearest", "z", "cosine")
+    sets = (("fit", "Fit lines (in the loss)"),
+            ("sl_train", "SL training lines (never in the loss)"))  # fmt: skip
+
+    def cell(value: Any) -> str:
+        return "—" if value is None else f"{value:.4f}"
+
+    def read(record: Mapping[str, Any] | None, key: str) -> str:
+        return cell(None if record is None else record[key])
+
+    by_input = metrics["stage_one_by_input"]
+    return [
+        "**Table 7.** The two reads of a line with cells and bulk RNA at the chosen "
+        "model. `D` is the part of `V` that the line gives. With the mean over the "
+        "lines removed: the cosine of the two `D` of one line, of two different "
+        "lines, and the share of lines whose own bulk read is the nearest; the "
+        "correlation of the two reads' `z`. Last: the cosine of the two `D` as they "
+        "are. Higher is better, but for the cosine of two different lines. They "
+        "decide nothing.",
+        "",
+        "| Lines | Count | Cosine, own line | Cosine, another line | Own line is "
+        "nearest | Correlation of `z` | Cosine, mean kept |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        *(f"| {name} | "
+          + ("—" if metrics["alignment"][k] is None
+             else str(metrics["alignment"][k]["lines"]))
+          + " | " + " | ".join(read(metrics["alignment"][k], key) for key in keys)
+          + " |" for k, name in sets),
+        "",
+        "Per-line residual Spearman of stage one on the SL training lines with "
+        f"GeneEffect: {cell(by_input['cells'].get('line_spearman'))} on the "
+        f"{by_input['cells']['lines']} with cells, "
+        f"{cell(by_input['bulk_only'].get('line_spearman'))} on the "
+        f"{by_input['bulk_only']['lines']} bulk-only.",
+        "",
+        "**Table 8.** Stage one by epoch: the GeneEffect loss on the bulk-only SL "
+        "training lines (lower is better; the early stop does not read it) and the "
+        "cosines of Table 7, own line / another line.",
+        "",
+        "| Epoch | Loss, bulk-only SL training lines | Fit lines | SL training "
+        "lines |",
+        "| ---: | ---: | ---: | ---: |",
+        *(f"| {r['epoch']} | {cell(r['bulk_stop_loss'])} | "
+          + " | ".join(f"{read(r['alignment'][k], 'own')} / "
+                       f"{read(r['alignment'][k], 'other')}" for k, _ in sets)
+          + " |" for r in metrics["stage_one_history"]),
+        "",
+    ]  # fmt: skip
 
 
 def main(argv: Sequence[str] | None = None) -> int:

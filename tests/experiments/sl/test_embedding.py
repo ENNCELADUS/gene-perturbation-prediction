@@ -24,6 +24,7 @@ CONFIG = {
     "seed": 0,
     "top_k": 20,
     "model": {"hidden": 16, "head_hidden": 16, "head": "full", "fusion": "hadamard",
+              "mean_token_fusion": None,
               "input_norm": False, "gene_context_inputs": {},
               "context_inputs": {}, "knowledge_context": None},
     "cells": {"per_step": 6, "dropout": 0.2},
@@ -195,6 +196,7 @@ def test_the_model_learns_geneeffect_and_ranks_held_out_pairs():
                    "held_rows_seen_only_in_bulk_training_lines": {"val": 0, "test": 0}},
         "sl_line_term": None, "line_term": None,
         "stage_one_no_context": None, "knowledge_history": None,
+        "stage_one_by_input": None, "alignment": None,
     }  # fmt: skip
     report = embedding.results_markdown(report_metrics)
     assert "**Table 1.**" in report and "trained further" in report
@@ -1639,3 +1641,126 @@ def test_context_components_without_variance_are_refused(tmp_path: Path):
     assert np.isfinite(embedding.read_context_input(path, lines, lines, 3)).all()
     with pytest.raises(ValueError, match="have a variance"):
         embedding.read_context_input(path, lines, lines, 4)
+
+
+ROUTED_CONFIG = CONFIG | {
+    "model": CONFIG["model"]
+    | {"head": "linear", "fusion": "adapter", "mean_token_fusion": "film"},
+    "cells": {"per_step": 6, "dropout": 0.0},
+}
+
+
+def routed_world(weight: float) -> embedding.Data:
+    """``world`` with the native routing (a line with cells reads its cells alone)
+    and the alignment: 30 fit lines with cells have the two inputs, the 8 SL
+    training lines are the check lines, and no bulk-only SL training line."""
+    data, *_ = world()
+    return dataclasses.replace(
+        data,
+        mean_token_dropout=1.0,
+        alignment=weight,
+        paired=torch.arange(30),
+        paired_check=data.stop,
+        bulk_stop=torch.tensor([], dtype=torch.long),
+    )
+
+
+def test_the_alignment_loss_starts_at_zero_and_trains_the_bulk_read_alone():
+    """SL protocol §13: the two reads start equal; the loss sends a gradient to the
+    basal mean token map and its fusion, and to nothing the cells' read holds."""
+    lines, genes = torch.arange(20, 50), torch.arange(30)  # 10 lines with both
+    torch.manual_seed(0)
+    model = embedding.build_model(ROUTED_CONFIG, routed_world(1.0))
+
+    def loss(weight: float) -> torch.Tensor:
+        generator = torch.Generator().manual_seed(0)
+        return embedding.dependency_loss(
+            model, routed_world(weight), genes, lines, ROUTED_CONFIG, generator
+        )
+
+    assert torch.equal(loss(1.0), loss(0.0))  # untrained: the part of the line is 0
+    for layer in (model.mean_token[-1], model.cell_token[-1],
+                  model.fusion["adapter"][-1]):  # fmt: skip
+        torch.nn.init.normal_(layer.weight, std=0.5)
+    alignment = loss(1.0) - loss(0.0)
+    assert alignment > 0
+    alignment.backward()
+    moved = {name for name, p in model.named_parameters()
+             if p.grad is not None and p.grad.abs().sum() > 0}  # fmt: skip
+    assert moved and all(
+        name.startswith(("mean_token.", "mean_fusion.")) for name in moved
+    )
+    assert {"mean_token.0.weight", "mean_fusion.scale.weight"} <= moved
+    # a block without a line with the two inputs has no alignment loss
+    bulk_only = torch.arange(56, 96)
+    generator = torch.Generator().manual_seed(0)
+    plain = embedding.dependency_loss(
+        model, routed_world(0.0), genes, bulk_only, ROUTED_CONFIG, generator
+    )
+    generator = torch.Generator().manual_seed(0)
+    assert torch.equal(plain, embedding.dependency_loss(
+        model, routed_world(1.0), genes, bulk_only, ROUTED_CONFIG, generator
+    ))  # fmt: skip
+
+
+def test_the_alignment_loss_moves_the_bulk_read_to_the_read_of_the_cells():
+    """The check lines are never in the loss: with it, the bulk read of such a line
+    is nearer to the read of its own cells than without it."""
+    own = {}
+    for weight in (0.0, 1.0):
+        data = routed_world(weight)
+        torch.manual_seed(0)
+        model = embedding.build_model(ROUTED_CONFIG, data)
+        history = embedding.fit_dependency(
+            model, data, ROUTED_CONFIG, torch.Generator().manual_seed(0)
+        )
+        assert history[0]["alignment"]["fit"]["lines"] == 30
+        assert history[0]["bulk_stop_loss"] is None
+        record = embedding.alignment_telemetry(model, data, data.paired_check)
+        assert record["lines"] == 8 and all(
+            math.isfinite(value) for value in record.values()
+        )
+        own[weight] = record["own"] - record["other"]
+        tables = embedding.alignment_tables(
+            {"alignment": history[-1]["alignment"], "stage_one_history": history,
+             "stage_one_by_input": {"cells": {"lines": 8, "line_spearman": 0.1},
+                                    "bulk_only": {"lines": 0}}}
+        )  # fmt: skip
+        assert any(line.startswith("| Fit lines") for line in tables)
+    assert own[1.0] > own[0.0] + 0.1
+    assert embedding.alignment_telemetry(model, data, data.paired_check[:1]) is None
+    assert embedding.alignment_tables({"alignment": None}) == []
+
+
+def test_each_native_routing_arm_is_the_arm_before_with_one_change(tmp_path: Path):
+    """SL protocol §13: the first arm is Tx1 alone with the adapter, without the
+    pseudo-cells and with the input norm; each next arm changes one key."""
+    load = embedding.load_config
+    parent = load(Path("configs/sl/fusion_cell_mean_adapter.yaml"))
+    shared = load(Path("configs/sl/native_routing_shared_adapter.yaml"))
+    assert shared == parent | {
+        "bulk_cell_embeddings": None,
+        "alignment": {"weight": 0.0},
+        "model": parent["model"] | {"input_norm": True},
+    }
+    plain = load(Path("configs/sl/native_routing_no_alignment.yaml"))
+    film = {"model": shared["model"] | {"mean_token_fusion": "film"}}
+    assert plain == shared | film
+    aligned = load(Path("configs/sl/native_routing.yaml"))
+    assert aligned == plain | {"alignment": {"weight": 1.0}}
+    text = load(Path("configs/sl/native_routing_text.yaml"))
+    knowledge = load(Path("configs/sl/knowledge_adapter.yaml"))["model"]
+    assert text == aligned | {
+        "model": aligned["model"]
+        | {"knowledge_context": knowledge["knowledge_context"]}
+    }
+    source = Path("configs/sl/native_routing.yaml").read_text()
+    for old, new, message in (
+        ("mean_token_dropout: 1.0", "mean_token_dropout: 0.5", "one basal input"),
+        ("weight: 1.0", "weight: -1", "alignment.weight"),
+        ("mean_token_fusion: film", "mean_token_fusion: sum", "mean_token_fusion"),
+    ):
+        assert old in source
+        (tmp_path / "bad.yaml").write_text(source.replace(old, new))
+        with pytest.raises(ValueError, match=message):
+            load(tmp_path / "bad.yaml")

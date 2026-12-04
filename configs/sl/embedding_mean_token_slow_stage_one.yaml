@@ -26,8 +26,9 @@ cell_embeddings: null
 # bulk_cell_embeddings: the cache of the bulk-only lines' pseudo-cells, or null (such a line reads no cell); model.fusion:
 # how a gene vector and the basal state it reads are fused (SL protocol §9)
 bulk_cell_embeddings: null
+alignment: null
 top_k: 20
-model: {hidden: 256, head_hidden: 64, head: full, fusion: hadamard, input_norm: false, gene_context_inputs: {}, context_inputs: {}, knowledge_context: null}
+model: {hidden: 256, head_hidden: 64, head: full, fusion: hadamard, mean_token_fusion: null, input_norm: false, gene_context_inputs: {}, context_inputs: {}, knowledge_context: null}
 # not read without cells
 cells: {per_step: 256, dropout: 0.25, mean_token_dropout: 0.0, subgroups: null}
 stage_one:

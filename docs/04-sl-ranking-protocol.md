@@ -549,3 +549,62 @@ that is not finite, so no finished result changes).
   test lines with an interval that holds zero, and lower on the 5 test lines without measured GeneEffect. Thus the
   lower SL of the arms above is not an effect of the limit in stage two alone. (3) Two seeds of the arm with the
   limit agree more (0.80 against 0.70) and score lower: the spikes are not the cause of the seed effect on the score.
+
+## 13. Native basal routing with a paired alignment (2026-12-04)
+
+Design: [spec](specs/2026-12-02-sl-architecture-review-design.md), section "Native basal routing with a paired
+alignment" (the user's approval of 2026-12-04). Each line reads its measured basal input and no made input: a line
+with cells reads the mean Tx1-3B cell embedding (no bridged pseudo-bulk $t_0$), a bulk-only line reads its bulk RNA
+$t_0$ (no pseudo-cells). Does this model rank SL in held-out lines (all with cells) better than the default and than
+Tx1 alone with pseudo-cells (§9)? Does a loss that aligns the two reads move what the bulk-only lines teach to the
+lines with cells?
+
+- **Lines** (run records of §9): stage one has 928 fit lines, 366 with cells and 562 bulk-only; stage two has 44
+  training lines with cells and 37 bulk-only; 87 fit lines have cells and bulk RNA.
+- **Model** (`cells.mean_token_dropout: 1.0`, one subgroup, no `bulk_cell_embeddings`; `model.mean_token_fusion`;
+  `model.input_norm: true`). $D = V - u$ is the part of $V$ that the line gives; $u_g$, $z$ and $w$ are shared.
+
+  ```text
+  line with cells   h_sc = T_cell(mean Tx1 embedding)     D_sc(g,c) = A([u_g ; h_sc])          conditional adapter (§9)
+  bulk-only line    h_b  = T_mean(RMSNorm(bulk RNA))      D_b(g,c)  = γ(h_b) ⊙ u_g + β(h_b)    FiLM (§9)
+  each line         V = u_g + D     z = Σ_k V_k     s = w · [V_A + V_B ; V_A ⊙ V_B ; flag]
+  ```
+
+  The two fusions start at $V = u$. Trained parameters of a read: cells 667,984 ($T_\text{cell}$ 666,400, adapter
+  1,584); bulk RNA 1,686,939 (RMSNorm 6,523, $T_\text{mean}$ 1,678,368, FiLM 2,048).
+- **Alignment loss** (`alignment: {weight}`; `dependency_loss` in `src.experiments.sl.embedding`). With `alignment`
+  the expression row of a line with cells and bulk RNA is that bulk RNA (the line never reads the row as its own
+  input), scaled as every row on the fit lines with bulk RNA. In a step with the gene block $G$ and the fit lines $P$
+  of the line block that have the two inputs:
+
+  ```text
+  L = L_GeneEffect (each line by its own read) + λ · mean over g in G, c in P of ‖ D_b(sg(u_g), bulk RNA of c) − sg(D_sc(g, c)) ‖²
+  ```
+
+  `sg` stops the gradient: the read that scores the held-out lines sets the coordinates and the loss trains the bulk
+  read alone, so it cannot lower itself by $D \to 0$ on the two reads. $V_{sc} - V_b = D_{sc} - D_b$, so this is the
+  squared error of $V$. The bulk read of such a line has no GeneEffect term: the control differs by $\lambda$ alone.
+  $\lambda = 1$, one value, no sweep. The term stays when the whole model trains in stage two; in the second part of
+  stage one of the text arm it has no gradient (the bulk read is frozen there). No gradient norm limit (§12).
+- **Arms** (each is the arm before with one change; 80 training lines, linear head):
+
+  | Config | Change |
+  | --- | --- |
+  | `native_routing_shared_adapter` | `fusion_cell_mean_adapter` without the pseudo-cells, with the input norm: one adapter for the two reads, no loss |
+  | `native_routing_no_alignment` | FiLM for the bulk read |
+  | `native_routing` | the alignment loss, $\lambda = 1$ |
+  | `native_routing_text` | the knowledge context of `knowledge_adapter` (§11); its 64 text components pass the input norm, which §11's arm did not have |
+
+- **Telemetry** (`alignment_telemetry`, on 2,048 genes; `metrics.json` keys `alignment`, `stage_one_by_input` and the
+  rows of `stage_one_history`; Tables 7 and 8 of `results.md`; no selection reads it). On the fit lines with the two
+  inputs and on the SL training lines with both (never in the loss), with the mean over the lines removed from each
+  read: the cosine of the two $D$ of one line and of two different lines, the share of lines whose own bulk read is
+  the nearest, the correlation of the two reads' $z$. The stage-one table for the SL training lines with cells and
+  for the bulk-only ones; the GeneEffect loss of the bulk-only SL training lines by epoch.
+- **Runs** (run ids `<config>_seed<N>_routing`, seeds 0 to 2): the four arms, and at the same code `head_linear` and
+  `fusion_cell_mean_adapter`; 18 runs. Report: `configs/sl/late_fusion_native_routing.yaml` (three-seed means, each arm
+  minus the default by line). The text reference is §11's stored mean (0.537 / 0.533 / 0.503, code `961e48f`).
+- **Result:** not yet (the runs were started on 2026-12-04).
+- **Limits, declared.** The line enters $D$ through 32 values, so the loss fits 87 points from a 6,523-value input.
+  §10: $t_0$ alone and Tx1 alone make the same errors, and each line reads one of them; a difference under 0.01 is
+  inside the interval of three seeds.

@@ -668,3 +668,44 @@ def test_the_line_head_reads_the_pair_in_line_features():
         )  # fmt: skip
 
     assert not torch.allclose(term(pair), term(pair + 1.0))
+
+
+def test_a_line_without_cells_takes_the_fusion_of_the_mean_token():
+    """SL protocol §13: with ``mean_fusion`` a line with cells keeps ``fusion`` and
+    a line without cells takes the other, in a block and in a pair; ``read`` gives
+    the gene vector beside ``V``, without a gradient into it when ``fixed``."""
+    torch.manual_seed(0)
+    present = torch.ones(GENES, dtype=torch.bool)
+    built = GeneLineModel(
+        {"text": (torch.randn(GENES, 5), present)},
+        expression_dim=EXPRESSION, cell_dim=CELL, hidden=16, head_hidden=16,
+        head="linear", gene_context_inputs={}, context_inputs={}, gene_in_line={},
+        line_input="model", pair_in_line=0, fusion="adapter", mean_fusion="film",
+    )  # fmt: skip
+    for parameter in (built.mean_token[-1].weight, built.cell_token[-1].weight,
+                      built.fusion["adapter"][-1].weight, built.deviation):  # fmt: skip
+        torch.nn.init.normal_(parameter, std=0.5)
+    expression, cells, mask = inputs()
+    mask[1] = False  # the second line has no cell
+    line = built.tokens(expression, cells, mask)
+    u = built.gene_vectors()[:-1]
+    gene, v = built.read(u, line)
+    assert torch.equal(gene[0], u) and torch.equal(v, built.embed(u, line))
+    h = line.mean[1]
+    film = (1 + built.mean_fusion["scale"](h)) * u + built.mean_fusion["shift"](h)
+    assert torch.allclose(v[1], film, atol=1e-5)
+    adapter = built._fused(built.fusion, "adapter", u, h)
+    assert not torch.allclose(v[1], adapter, atol=1e-3)
+    # a block without any cell: every line takes the mean token's fusion
+    assert torch.allclose(built.embed(u, Line(line.mean))[1], v[1], atol=1e-6)
+    for i in (0, 1):  # the pair read takes the same fusion as the block
+        v_a, v_b, _ = built.gene_pair(u[:4], u[4:8], line.one(i))
+        assert torch.allclose(v_a, v[i, :4], atol=1e-5)
+        assert torch.allclose(v_b, v[i, 4:8], atol=1e-5)
+    _, fixed = built.read(u, Line(line.mean), fixed=True)
+    built.zero_grad()
+    fixed.sum().backward()
+    assert built.deviation.grad is None or not built.deviation.grad.any()
+    assert built.mean_token[-1].weight.grad.abs().sum() > 0
+    # without the option the model has no parameter more than before
+    assert not any(k.startswith("mean_fusion") for k in model().state_dict())

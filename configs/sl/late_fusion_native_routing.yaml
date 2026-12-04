@@ -1,0 +1,39 @@
+# Native basal routing at three seeds (SL protocol §13): the four arms, Tx1 alone with the pseudo-cells of the bulk-only
+# lines, and the default trained again at the same code, each at seeds 0 to 2. The report rows without `+` are the
+# three-seed means; each arm is compared with the default by line. No model is trained.
+# `.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_native_routing.yaml --run-id late_fusion_native_routing_seeds012` (CPU)
+kind: sl_late_fusion
+seed: 0
+output_root: outputs/sl
+task: late_fusion
+# the held-out rows and their labels: the scores table of the knowledge study's harness run
+rows: outputs/sl/benchmark_baselines/benchmark_knowledge_seed0_review/scores.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+top_k: 20
+bootstrap: 1000
+reference: default
+runs:
+  native routing, one adapter for the two reads:
+    - outputs/sl/embedding/native_routing_shared_adapter_seed0_routing/scores/embedding.parquet
+    - outputs/sl/embedding/native_routing_shared_adapter_seed1_routing/scores/embedding.parquet
+    - outputs/sl/embedding/native_routing_shared_adapter_seed2_routing/scores/embedding.parquet
+  native routing, a fusion for each read:
+    - outputs/sl/embedding/native_routing_no_alignment_seed0_routing/scores/embedding.parquet
+    - outputs/sl/embedding/native_routing_no_alignment_seed1_routing/scores/embedding.parquet
+    - outputs/sl/embedding/native_routing_no_alignment_seed2_routing/scores/embedding.parquet
+  native routing with the alignment loss:
+    - outputs/sl/embedding/native_routing_seed0_routing/scores/embedding.parquet
+    - outputs/sl/embedding/native_routing_seed1_routing/scores/embedding.parquet
+    - outputs/sl/embedding/native_routing_seed2_routing/scores/embedding.parquet
+  native routing with the alignment loss and the text:
+    - outputs/sl/embedding/native_routing_text_seed0_routing/scores/embedding.parquet
+    - outputs/sl/embedding/native_routing_text_seed1_routing/scores/embedding.parquet
+    - outputs/sl/embedding/native_routing_text_seed2_routing/scores/embedding.parquet
+  Tx1 alone, pseudo-cells for the bulk-only lines:
+    - outputs/sl/embedding/fusion_cell_mean_adapter_seed0_routing/scores/embedding.parquet
+    - outputs/sl/embedding/fusion_cell_mean_adapter_seed1_routing/scores/embedding.parquet
+    - outputs/sl/embedding/fusion_cell_mean_adapter_seed2_routing/scores/embedding.parquet
+  default:
+    - outputs/sl/embedding/head_linear_seed0_routing/scores/embedding.parquet
+    - outputs/sl/embedding/head_linear_seed1_routing/scores/embedding.parquet
+    - outputs/sl/embedding/head_linear_seed2_routing/scores/embedding.parquet

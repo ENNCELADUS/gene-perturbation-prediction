@@ -566,6 +566,16 @@ for s in 0 1 2; do (setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1 --seed
 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_review_stage_one.yaml --run-id late_fusion_review_stage_one_seeds012
 ```
 
+Native basal routing (SL protocol §13): the four arms, Tx1 alone with pseudo-cells and the default at the same code,
+at seeds 0 to 2 (one seed on each queue); then the three-seed report (CPU):
+
+```bash
+for s in 0 1 2; do (setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag routing \
+  configs/sl/native_routing*.yaml configs/sl/head_linear.yaml configs/sl/fusion_cell_mean_adapter.yaml \
+  > outputs/launches/sl_embedding_routing_seed$s.log 2>&1 < /dev/null &); done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_native_routing.yaml --run-id late_fusion_native_routing_seeds012
+```
+
 The runs of 2026-11-26 chose the phase of stage two by the rule of that date (line specificity within one
 standard error of the best validation recall; since 2026-12-01 the phase has the highest validation recall, SL
 protocol §3). The eleven runs of the 2026-11-24/25 cross-line studies (archived `a2bdeca` §20–§21) were

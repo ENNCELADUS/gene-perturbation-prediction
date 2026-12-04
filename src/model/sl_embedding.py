@@ -76,6 +76,12 @@ reads the mean cell embedding.
     bilinear     W_o((P_u u) * (P_h h))
     adapter      u + W_up(GELU(W_down([u ; h]))), a zero W_up
 
+With ``mean_fusion`` a line that reads its basal mean token alone (a line without
+cells) has a fusion of its own, in one of the same forms, and a line with cells keeps
+``fusion``: each basal input of a model in which a line reads one of the two has its
+fusion (SL protocol §13). ``read`` gives ``u_g(c)`` beside ``V``: ``V - u_g(c)`` is the
+part of ``V`` that the line gives.
+
 ``gamma``, ``beta`` and ``alpha`` are linear without a bias, and not zero layers: the
 token maps end in a zero layer, so the untrained ``h`` is 0 and they give 0; a zero
 layer on a zero input would not train. Thus ``film``, ``adaln_zero`` and ``adapter``
@@ -398,7 +404,9 @@ class GeneLineModel(nn.Module):
     form of the knowledge context (``KNOWLEDGE_FORMS``) and the width of its input
     (None: no input, the context token is the block's own type embedding, the same in
     every line; a trained control of the two attention forms). ``input_norm``: an
-    RMSNorm before the basal mean token map and the context token map."""
+    RMSNorm before the basal mean token map and the context token map.
+    ``mean_fusion``: None, or the form of the fusion of a line without cells
+    (``FUSIONS``; a line with cells keeps ``fusion``)."""
 
     def __init__(
         self,
@@ -417,6 +425,7 @@ class GeneLineModel(nn.Module):
         fusion: str = "hadamard",
         knowledge: tuple[str, int | None] | None = None,
         input_norm: bool = False,
+        mean_fusion: str | None = None,
     ) -> None:
         super().__init__()
         self.fusion_form = fusion
@@ -544,6 +553,9 @@ class GeneLineModel(nn.Module):
             nn.RMSNorm(width - 1) if input_norm and width is not None
             else nn.Identity()
         )  # fmt: skip
+        # built after every other layer, which thus starts as in the model without it
+        self.mean_fusion_form = mean_fusion
+        self.mean_fusion = None if mean_fusion is None else _fusion(mean_fusion)
 
     def head_parameters(self) -> list[nn.Parameter]:
         """The parameters of the pair head and of the context inputs that enter it: what
@@ -689,10 +701,19 @@ class GeneLineModel(nn.Module):
         a = a * some[:, None, None].to(a.dtype)
         return a + self.spread(torch.cat([v, x], dim=-1)).unsqueeze(1), mu, v
 
-    def fuse(self, u: Tensor, h: Tensor) -> Tensor:
+    def fuse(self, u: Tensor, h: Tensor, cells: Tensor | None = None) -> Tensor:
         """``V`` of the gene vectors ``u`` and the basal states ``h`` they read, which
-        broadcast to one shape (..., width); zero where ``u`` is zero (no gene)."""
-        f, form = self.fusion, self.fusion_form
+        broadcast to one shape (..., width); zero where ``u`` is zero (no gene).
+        ``cells`` (bool, it broadcasts to (..., 1)): the lines that read cells (None:
+        no line does); with ``mean_fusion`` every other line takes that fusion."""
+        v = self._fused(self.fusion, self.fusion_form, u, h)
+        if self.mean_fusion is None:
+            return v
+        own = self._fused(self.mean_fusion, self.mean_fusion_form, u, h)
+        return own if cells is None else torch.where(cells, v, own)
+
+    @staticmethod
+    def _fused(f: nn.ModuleDict, form: str, u: Tensor, h: Tensor) -> Tensor:
         if form == "hadamard":
             return u * h
         u, h = torch.broadcast_tensors(u, h)
@@ -748,19 +769,34 @@ class GeneLineModel(nn.Module):
         """``V`` (lines, genes, width) of the genes ``u`` in a block of lines; ``x``:
         the gene-level context inputs of these genes in these lines (lines, genes, width
         of each)."""
+        return self.read(u, line, x)[1]
+
+    def read(
+        self,
+        u: Tensor,
+        line: Line,
+        x: Mapping[str, Tensor] | None = None,
+        fixed: bool = False,
+    ) -> tuple[Tensor, Tensor]:
+        """``u_g(c)``, the gene vector the fusion reads (1 or lines, genes, width),
+        and ``V`` (``embed``); their difference is the part of ``V`` that the line
+        gives. ``fixed``: no gradient into ``u_g(c)``, so the gradient of ``V`` of
+        a line without cells reaches only its basal mean token and the fusion."""
         u, tokens = u[..., :WIDTH], u[..., WIDTH:]
-        h = line.mean.unsqueeze(1)
+        h, cells = line.mean.unsqueeze(1), None
         if line.cells is not None:
             if self.subgroups:
                 part = self.subgroup_part(u, line)[0]
             else:
                 part = self.weights(u, line.cells, line.mask) @ line.cells
             h = h + (part if line.scale is None else part * line.scale.unsqueeze(1))
+            cells = line.mask.any(dim=1)[:, None, None]
         context = None if line.context is None else line.context.unsqueeze(1)
         u = u.unsqueeze(0)
-        return self.fuse(
-            u + self.change(u, tokens.unsqueeze(0), context), self._read(h, x)
-        )
+        gene = u + self.change(u, tokens.unsqueeze(0), context)
+        if fixed:
+            gene = gene.detach()
+        return gene, self.fuse(gene, self._read(h, x), cells)
 
     def dependency(
         self, u: Tensor, line: Line, x: Mapping[str, Tensor] | None = None
@@ -786,7 +822,10 @@ class GeneLineModel(nn.Module):
         h_a = h_b = line.mean.unsqueeze(0)
         cell = u_a.new_zeros(len(u_a), (2 if self.subgroups else 1) * WIDTH)
         cells, mask = line.cells, line.mask
-        if cells is not None and bool(mask.any()) and self.subgroups:
+        has = cells is not None and bool(mask.any())
+        # the line reads cells: with ``mean_fusion``, the fusion it takes
+        some = torch.tensor(has, device=u_a.device)
+        if has and self.subgroups:
             scale = 1.0 if line.scale is None else line.scale
             block = line.block()
             part_a, mu, v = self.subgroup_part(u_a, block)
@@ -795,7 +834,7 @@ class GeneLineModel(nn.Module):
             both = u_a * u_b
             top = (both.unsqueeze(1) * cells[mask].square()).amax(dim=1)
             cell = torch.cat([both * v[0], top - both * mu[0].square()], dim=-1)
-        elif cells is not None and bool(mask.any()):
+        elif has:
             scale = 1.0 if line.scale is None else line.scale
             alpha_a = self.weights(u_a, cells[None], mask[None])[0]  # (rows, k)
             alpha_b = self.weights(u_b, cells[None], mask[None])[0]
@@ -806,8 +845,12 @@ class GeneLineModel(nn.Module):
             both = self.weights(u_a + u_b, cells[None], mask[None])[0]
             cell = u_a * u_b * (both @ cells.square())
         return (
-            self.fuse(u_a + self.change(u_a, k_a, line.context), self._read(h_a, x_a)),
-            self.fuse(u_b + self.change(u_b, k_b, line.context), self._read(h_b, x_b)),
+            self.fuse(
+                u_a + self.change(u_a, k_a, line.context), self._read(h_a, x_a), some
+            ),
+            self.fuse(
+                u_b + self.change(u_b, k_b, line.context), self._read(h_b, x_b), some
+            ),
             cell,
         )
 
