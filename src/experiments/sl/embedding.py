@@ -138,6 +138,21 @@ line term changes with the line only through the gene-in-line features. With
 lines of one study for one pair, one with the SL call and one without it:
 ``softplus(-(s(c+) - s(c-)))``. A score that is the same in every line gives log 2.
 
+The pair head in two parts and the stage-two objective (SL protocol §16).
+``model.head: decoupled``: the score is the linear head on the reference input (the
+fit lines' mean expression, no cells, no context input; ``reference_line``) plus a
+line part with weights of its own (``src.model.sl_embedding``). The
+``mean_input`` control of such a run is the first part exactly. ``stage_two.cross_line``
+(``null`` for none; ``weight``, ``examples_per_step``): the pair loss of stage two
+adds ``weight`` times the cross-line loss above on the model's own score
+(``cross_line_loss``); with the head in two parts the first part is the same in the
+two lines, so the loss trains the line part alone. ``model.pair_features`` (``null``
+for none; ``wide_expression``, that gene-in-line cache): the score adds a linear term
+on the pair-in-line features of the line minus the same features on the reference
+input (``line_features``: there the scaled expression is 0, no gene is silenced and
+the predicted dependency is the model's on the reference input). Both need
+``line_term: null``.
+
 Three options widen what the model reads of a line (design
 docs/specs/2026-11-24-context-specific-sl-architecture-design.md, §5.4 and §6).
 ``space_measured_share``: the basal mean token reads the bulk genes that at least that
@@ -222,16 +237,20 @@ SCORER = "embedding"
 SECTIONS = {
     "model": {"hidden", "head_hidden", "head", "fusion", "mean_token_fusion",
               "input_norm", "state_norm", "cell_token_zero_start",
-              "gene_context_inputs", "context_inputs", "knowledge_context"},
+              "gene_context_inputs", "context_inputs", "knowledge_context",
+              "pair_features"},
     "cells": {"per_step", "dropout", "mean_token_dropout", "subgroups", "components"},
     "stage_one": {"max_epochs", "patience", "learning_rate", "weight_decay",
                   "clip_norm", "warmup_steps", "basal_weight_decay", "basal_part",
                   "lines_per_step", "genes_per_step"},
     "stage_two": {"max_epochs", "patience", "steps_per_epoch", "lines_per_step",
                   "rows_per_line", "learning_rate", "backbone_learning_rate",
-                  "weight_decay", "clip_norm", "ema_decay", "geneeffect_weights"},
+                  "weight_decay", "clip_norm", "ema_decay", "cross_line",
+                  "geneeffect_weights"},
     "eval": {"rows_per_chunk", "genes_per_chunk", "other_lines"},
 }  # fmt: skip
+#: The name of the wide expression among a line's gene-level tables (``Line.genes``).
+WIDE = "wide_expression"
 #: The cells of one soft subgroup, on average, at the least (``subgroup_tokens``).
 SUBGROUP_CELLS = 25
 LINE_TERM = {"reference_lines", "max_epochs", "patience", "learning_rate",
@@ -290,6 +309,16 @@ def load_config(path: Path) -> dict[str, Any]:
         isinstance(decay, float) and 0 < decay < 1
     ):  # fmt: skip
         raise ValueError("stage_two.ema_decay: null or a number between 0 and 1")
+    cross, features = config["stage_two"]["cross_line"], model["pair_features"]
+    if cross is not None:
+        require_keys(cross, {"weight", "examples_per_step"}, "stage_two.cross_line")
+    if features is not None:
+        require_keys(features, {WIDE}, "model.pair_features")
+    if term is not None and (cross is not None or features is not None):
+        raise ValueError(
+            "stage_two.cross_line and model.pair_features need line_term: null (the "
+            "line term has its own cross-line loss and pair-in-line features)"
+        )
     for name, spec in model["gene_context_inputs"].items():
         require_keys(spec, {"cache", "merge"}, f"model.gene_context_inputs.{name}")
         if spec["merge"] not in GENE_MERGES:
@@ -383,12 +412,12 @@ def load_config(path: Path) -> dict[str, Any]:
         if (
             config["cell_embeddings"] is None
             or term is not None
-            or model["head"] != "linear"
+            or model["head"] not in ("linear", "decoupled")
             or not 1 <= int(subgroups["count"]) <= int(config["cells"]["per_step"])
         ):
             raise ValueError(
-                "cells.subgroups needs cell_embeddings, the linear head, no line "
-                "term, and a count from 1 to cells.per_step"
+                "cells.subgroups needs cell_embeddings, the linear or the decoupled "
+                "head, no line term, and a count from 1 to cells.per_step"
             )
     if model["fusion"] in ("gated", "loading") and (
         model["cell_token_zero_start"] or rate != 1.0
@@ -448,8 +477,11 @@ class Data:
     genes + 1 x width, float16; the last column is the presence flag, the last gene row
     is zero); the feature lines are the lines with benchmark rows, and ``in_line_at``
     gives each line's row in them (-1 for a line without rows). ``pair_index``
-    (``pair_index``; None without ``line_term.pair_in_line``) holds the paralog and
-    partner tables on the gene axis. ``gene_context_inputs`` holds each gene input of
+    (``pair_index``; None without ``line_term.pair_in_line`` and without
+    ``model.pair_features``) holds the paralog and partner tables on the gene axis.
+    ``pair_wide`` (None without ``model.pair_features``) holds the wide expression of
+    the feature lines, as an entry of ``in_line``.
+    ``gene_context_inputs`` holds each gene input of
     the model (lines x genes + 1 x width, float16, as ``in_line`` but for every line);
     ``context_inputs`` each context input (lines x width; the last value is the presence
     flag). ``mean_token_dropout`` is the config's ``cells.mean_token_dropout``
@@ -479,6 +511,7 @@ class Data:
     in_line: dict[str, Tensor]
     in_line_at: Tensor
     pair_index: dict[str, Tensor] | None = None
+    pair_wide: Tensor | None = None
     gene_context_inputs: dict[str, Tensor] = field(default_factory=dict)
     context_inputs: dict[str, Tensor] = field(default_factory=dict)
     mean_token_dropout: float = 0.0
@@ -514,7 +547,8 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
         },
         gene_in_line={name: t.shape[2] for name, t in data.in_line.items()},
         line_input="model" if term is None else term["input"],
-        pair_in_line=0 if data.pair_index is None else PAIR_WIDTH,
+        pair_in_line=PAIR_WIDTH if term is not None and term["pair_in_line"] else 0,
+        pair_features=data.pair_wide is not None,
         fusion=config["model"]["fusion"],
         mean_fusion=config["model"]["mean_token_fusion"],
         input_norm=config["model"]["input_norm"],
@@ -591,9 +625,7 @@ def clip(parameters: Sequence[torch.nn.Parameter], norm: float | None) -> None:
     norm that is not finite (a NaN or infinite entry, or a norm that overflows) is
     an error: a clipped step from it would be 0 or NaN."""
     if norm is not None:
-        torch.nn.utils.clip_grad_norm_(
-            parameters, float(norm), error_if_nonfinite=True
-        )
+        torch.nn.utils.clip_grad_norm_(parameters, float(norm), error_if_nonfinite=True)
 
 
 def finite_loss(loss: Tensor, where: str) -> Tensor:
@@ -686,11 +718,99 @@ def one_line(
     pooled: bool = False,
     with_cells: bool = True,
 ) -> Line:
-    """What the model reads of one line."""
-    return line_tokens(
+    """What the model reads of one line; with ``model.pair_features``, also its wide
+    expression (among the gene-level tables); with the head in two parts, also the
+    reference input."""
+    tokens = line_tokens(
         model, data, torch.tensor([line]), per_line, generator, dropout, pooled,
         with_cells,
     ).one(0)  # fmt: skip
+    if data.pair_wide is not None:
+        at = int(data.in_line_at[line])
+        if at < 0:
+            raise ValueError(f"line {data.lines[line]} has no wide expression")
+        tokens = tokens._replace(genes={**tokens.genes, WIDE: data.pair_wide[at]})
+    if model.head_form == "decoupled":
+        tokens = tokens._replace(reference=reference_line(model, data))
+    return tokens
+
+
+def reference_line(model: GeneLineModel, data: Data) -> Line:
+    """The reference input: the fit lines' mean expression (a zero row of the scaled
+    expression), no cells, and no context input, gene-level input or wide expression
+    (zeros with a presence flag of 0). The score on it reads the genes alone. With
+    the head in two parts it is its own reference."""
+
+    def absent(tables: Mapping[str, Tensor]) -> dict[str, Tensor]:
+        return {name: torch.zeros_like(table[:1]) for name, table in tables.items()}
+
+    line = model.tokens(
+        torch.zeros_like(data.expression[:1]), None, None, absent(data.context_inputs)
+    )
+    genes = absent(data.gene_context_inputs)
+    if data.pair_wide is not None:
+        genes[WIDE] = torch.zeros_like(data.pair_wide[:1])
+    line = line._replace(genes=genes).one(0)
+    return line._replace(reference=line) if model.head_form == "decoupled" else line
+
+
+def line_features(
+    model: GeneLineModel,
+    data: Data,
+    u: Tensor,
+    tokens: Line,
+    config: Mapping[str, Any],
+) -> Callable[[Tensor, Tensor, Tensor], Tensor] | None:
+    """With ``model.pair_features``: the function of rows (``a``, ``b``: gene
+    positions; ``combinatorial``) that gives ``pair_in_line`` of the line of
+    ``tokens`` minus ``pair_in_line`` on the reference input (rows, ``PAIR_WIDTH``).
+    On the reference the scaled expression is 0, no gene is silenced, the presence
+    flags are the line's own and the predicted dependency is the model's on
+    ``reference_line``; so the difference is zero for the reference input itself.
+    The predicted dependency (on the rows ``u`` of ``gene_vectors``) has no
+    gradient. None without the features."""
+    if data.pair_wide is None:
+        return None
+    wide = tokens.genes[WIDE].float()
+    # value, silenced flag (the scaled flag is above 0 only where it is 1), presence
+    value, silenced, present = wide[:, 0], (wide[:, 1] > 0).float(), wide[:, -1].bool()
+    chunk = int(config["eval"]["genes_per_chunk"])
+
+    def dependency(line: Line) -> Tensor:
+        block = line.block()
+        with torch.no_grad():
+            return torch.cat([
+                model.dependency(u[part], block, block.of(part))[0]
+                for part in torch.arange(len(u), device=u.device).split(chunk)
+            ])  # fmt: skip
+
+    own, base = dependency(tokens), dependency(reference_line(model, data))
+    none = torch.zeros_like(value)
+
+    def features(a: Tensor, b: Tensor, combinatorial: Tensor) -> Tensor:
+        return pair_in_line(
+            a, b, combinatorial, value, silenced, present, own, **data.pair_index
+        ) - pair_in_line(a, b, combinatorial, none, none, present, base,
+                         **data.pair_index)  # fmt: skip
+
+    return features
+
+
+def row_scores(
+    model: GeneLineModel,
+    pairs: PairRows,
+    u: Tensor,
+    at: Tensor,
+    tokens: Line,
+    features: Callable[[Tensor, Tensor, Tensor], Tensor] | None,
+) -> Tensor:
+    """The SL logit of the row positions ``at`` read on ``tokens``; ``features``:
+    ``line_features`` of those tokens."""
+    a, b, flag = pairs.a[at], pairs.b[at], pairs.combinatorial[at]
+    return model.pair(
+        u[a], u[b], flag, tokens, tokens.of(a), tokens.of(b),
+        None if features is None else features(a, b, flag),
+    )  # fmt: skip
 
 
 def dependency_loss(
@@ -968,7 +1088,7 @@ def cross_line_examples(rows: pd.DataFrame) -> list[tuple[np.ndarray, np.ndarray
 class PairRows:
     """Row-level tensors on the device, each training line's rows with the
     benchmark's weights as draw rates, and each study's cross-line examples
-    (``cross_line_examples``; empty without ``line_term.cross_line``)."""
+    (``cross_line_examples``; empty without a cross-line loss)."""
 
     line: Tensor
     a: Tensor
@@ -983,14 +1103,16 @@ def pair_rows(data: Data, config: Mapping[str, Any]) -> PairRows:
     rows, device = data.rows, data.device
     term = config["line_term"]
     cross = []
-    if term is not None and term["cross_line"] is not None:
+    if config["stage_two"]["cross_line"] is not None or (
+        term is not None and term["cross_line"] is not None
+    ):
         cross = [
             (torch.from_numpy(p), torch.from_numpy(n))
             for p, n in cross_line_examples(rows)
         ]
         if not cross:
             raise ValueError(
-                "line_term.cross_line is set, but no study has two training lines "
+                "a cross_line loss is set, but no study has two training lines "
                 "that differ on a pair: no cross-line example"
             )
     keep = training_rows(rows)
@@ -1040,21 +1162,33 @@ def pair_loss(
     config: Mapping[str, Any],
     generator: torch.Generator,
 ) -> Tensor:
-    """Binary cross-entropy of one step (``step_rows``), each line equal."""
+    """Binary cross-entropy of one step (``step_rows``), each line equal. With
+    ``stage_two.cross_line``, plus its ``weight`` times ``cross_line_loss`` of the
+    model's score."""
     cells = config["cells"]
     u = model.gene_vectors()
+
+    def score(at: Tensor, tokens: Line) -> Tensor:
+        features = line_features(model, data, u, tokens, config)
+        return row_scores(model, pairs, u, at, tokens, features)
+
     losses = []
     for line, at in step_rows(data, pairs, config, generator):
         tokens = one_line(
             model, data, line, int(cells["per_step"]), generator,
             float(cells["dropout"]),
         )  # fmt: skip
-        a, b = pairs.a[at], pairs.b[at]
-        logits = model.pair(
-            u[a], u[b], pairs.combinatorial[at], tokens, tokens.of(a), tokens.of(b)
+        losses.append(
+            F.binary_cross_entropy_with_logits(score(at, tokens), pairs.label[at])
         )
-        losses.append(F.binary_cross_entropy_with_logits(logits, pairs.label[at]))
-    return torch.stack(losses).mean()
+    loss = torch.stack(losses).mean()
+    cross = config["stage_two"]["cross_line"]
+    if cross is None:
+        return loss
+    return loss + float(cross["weight"]) * cross_line_loss(
+        model, data, pairs, config, generator, int(cross["examples_per_step"]),
+        lambda at, line, tokens: score(at, tokens),
+    )  # fmt: skip
 
 
 @scoring
@@ -1079,14 +1213,13 @@ def pair_scores(
 
     for line in line_of.unique().tolist():
         tokens = (tokens_of or own)(line)
+        features = line_features(model, data, u, tokens, config)
         mine = torch.nonzero(line_of == line).squeeze(1)
         for start in range(0, len(mine), chunk):
             part = at[mine[start : start + chunk]]
-            a, b = pairs.a[part], pairs.b[part]
-            out[mine[start : start + chunk].cpu()] = model.pair(
-                u[a], u[b], pairs.combinatorial[part], tokens, tokens.of(a),
-                tokens.of(b),
-            ).cpu()  # fmt: skip
+            out[mine[start : start + chunk].cpu()] = row_scores(
+                model, pairs, u, part, tokens, features
+            ).cpu()
     lines = np.asarray(data.lines)[line_of.cpu().numpy()]
     return finite_scores(out.numpy().astype(np.float64), lines, "the SL score")
     return out.numpy().astype(np.float64)
@@ -1121,7 +1254,8 @@ def basal_input_controls(
 ) -> dict[str, np.ndarray]:
     """The SL logit of every row with the line's input replaced (no refit):
     ``mean_input``, the fit lines' mean expression, no cells and no line or gene
-    input, so the score reads the genes alone; ``other_line``, ``other_line_2``, ...:
+    input (``reference_line``), so the score reads the genes alone (with the head in
+    two parts: its first part); ``other_line``, ``other_line_2``, ...:
     everything the model reads of another benchmark line, one for each map of
     ``other_lines``; ``no_cells``, the line's own input without its cells (a line that
     reads its cells alone keeps a zero basal mean token), so the difference from the
@@ -1133,14 +1267,7 @@ def basal_input_controls(
     context, ``no_context``, the line's own input without its context token, so the
     difference from the score is what the knowledge context adds."""
     every = np.arange(len(data.rows))
-
-    def absent(tables: Mapping[str, Tensor]) -> dict[str, Tensor]:
-        return {name: torch.zeros_like(table[:1]) for name, table in tables.items()}
-
-    mean = model.tokens(
-        torch.zeros_like(data.expression[:1]), None, None, absent(data.context_inputs)
-    )
-    mean = mean._replace(genes=absent(data.gene_context_inputs)).one(0)
+    mean = reference_line(model, data)
     out = {
         "mean_input": pair_scores(model, data, pairs, every, config, lambda line: mean)
     }
@@ -1486,8 +1613,12 @@ def line_term_loss(
     if cross is None:
         return loss
     return loss + float(cross["weight"]) * cross_line_loss(
-        model, data, pairs, config, generator, train_f
-    )
+        model, data, pairs, config, generator, int(cross["examples_per_step"]),
+        lambda rows, line, tokens: line_score(
+            model, data, u, line_u, pairs.a[rows], pairs.b[rows],
+            pairs.combinatorial[rows], line, tokens, train_f,
+        ),
+    )  # fmt: skip
 
 
 def cross_line_loss(
@@ -1496,33 +1627,30 @@ def cross_line_loss(
     pairs: PairRows,
     config: Mapping[str, Any],
     generator: torch.Generator,
-    train_f: bool,
+    count: int,
+    score: Callable[[Tensor, int, Line], Tensor],
 ) -> Tensor:
-    """The cross-line loss of one step: ``line_term.cross_line.examples_per_step``
-    examples, each from a study drawn evenly and then one of its examples drawn
-    evenly; the mean of ``softplus(-(g+ - g-))``, with ``g = f + D`` of a row in its
-    line. The mean of ``D`` over ``R`` is the same in the two lines, so it is left
-    out. The rows of one line read one draw of its tokens."""
+    """The cross-line loss of one step: ``count`` examples, each from a study drawn
+    evenly and then one of its examples drawn evenly; the mean of
+    ``softplus(-(g+ - g-))``, with ``g = score(rows, line, tokens)`` of the row
+    positions ``rows`` of ``line`` on its ``tokens``: the model's score
+    (``pair_loss``), or ``f + D`` with the line term (the mean of ``D`` over ``R``
+    is the same in the two lines, so it is left out). The rows of one line read one
+    draw of its tokens."""
     cells = config["cells"]
     per_line, dropout = int(cells["per_step"]), float(cells["dropout"])
-    count = int(config["line_term"]["cross_line"]["examples_per_step"])
     picked = []
     for study in torch.randint(len(pairs.cross), (count,), generator=generator):
         positive, negative = pairs.cross[int(study)]
         k = int(torch.randint(len(positive), (), generator=generator))
         picked.append((int(positive[k]), int(negative[k])))
     at = torch.tensor(picked).T.reshape(-1).to(data.device)  # with the call first
-    u, line_u = model.gene_vectors(), model.line_vectors()
     line_of = pairs.line[at]
     g = torch.zeros(len(at), device=data.device)
     for line in line_of.unique().tolist():
         mine = torch.nonzero(line_of == line).squeeze(1)
-        rows = at[mine]
         tokens = one_line(model, data, line, per_line, generator, dropout)
-        g = g.index_put((mine,), line_score(
-            model, data, u, line_u, pairs.a[rows], pairs.b[rows],
-            pairs.combinatorial[rows], line, tokens, train_f,
-        ))  # fmt: skip
+        g = g.index_put((mine,), score(at[mine], line, tokens))
     return F.softplus(-(g[:count] - g[count:])).mean()
 
 
@@ -1606,9 +1734,7 @@ def train(
             float(knowledge["weight_decay"]),
         )  # fmt: skip
     phases = []
-    frozen, score, history = fit_pairs(
-        model, data, pairs, config, generator(2), None
-    )
+    frozen, score, history = fit_pairs(model, data, pairs, config, generator(2), None)
     model.load_state_dict(frozen)
     phases.append({"phase": "frozen", "geneeffect_weight": None,
                    f"val_{SELECT}": score, "history": history})  # fmt: skip
@@ -1754,8 +1880,10 @@ def without_covariates(values: np.ndarray, covariates: np.ndarray) -> np.ndarray
     constant or a repeated covariate removes nothing more."""
     centred = covariates - covariates.mean(axis=0)
     u, size, _ = np.linalg.svd(centred, full_matrices=False)
-    floor = max(centred.shape) * np.finfo(size.dtype).eps * max(
-        float(np.abs(covariates).max(initial=0.0)), 1.0
+    floor = (
+        max(centred.shape)
+        * np.finfo(size.dtype).eps
+        * max(float(np.abs(covariates).max(initial=0.0)), 1.0)
     )
     q = u[:, size > floor]
     return values - q @ (q.T @ values)
@@ -2258,8 +2386,15 @@ def load_data(
         knowledge = read_context_input(
             Path(spec["table"]), lines, fit, spec["components"]
         )
-    pairs = None
-    if config["line_term"] is not None and config["line_term"]["pair_in_line"]:
+    pairs = wide = None
+    if config["model"]["pair_features"] is not None:
+        wide = read_in_line(
+            Path(config["model"]["pair_features"][WIDE]), feature_lines, genes,
+            [m for m in feature_lines if m in sl_train],
+        )  # fmt: skip
+    if wide is not None or (
+        config["line_term"] is not None and config["line_term"]["pair_in_line"]
+    ):
         pairs = {
             name: torch.from_numpy(table).to(device)
             for name, table in pair_index(genes, base.reference).items()
@@ -2292,6 +2427,7 @@ def load_data(
         in_line={n: torch.from_numpy(a).to(device) for n, a in in_line.items()},
         in_line_at=in_line_at.to(device),
         pair_index=pairs,
+        pair_wide=None if wide is None else torch.from_numpy(wide).to(device),
         gene_context_inputs={
             n: torch.from_numpy(a).to(device) for n, a in gene_context_inputs.items()
         },
@@ -2337,9 +2473,14 @@ def load_data(
         "fit_lines_with_both_cell_inputs": both_inputs,
         # with the alignment: the fit lines and the SL training lines with cells
         # and bulk RNA, and the bulk-only SL training lines with GeneEffect
-        "alignment_lines": {"fit": len(paired), "held": len(paired_held),
-                            "sl_train": len(paired_check),
-                            "bulk_stop": len(bulk_stop)} if aligned else None,
+        "alignment_lines": {
+            "fit": len(paired),
+            "held": len(paired_held),
+            "sl_train": len(paired_check),
+            "bulk_stop": len(bulk_stop),
+        }
+        if aligned
+        else None,
         # telemetry of the soft subgroups: the lines of each side at each number of
         # subgroups, and the mean over lines of a cell's largest responsibility
         "subgroups": None
@@ -2411,6 +2552,26 @@ def line_dependence(
             rho.append(1.0 if same else line["own"].corr(line["other"], "spearman"))
         out[side] = {"lines": len(rho), "spearman": float(np.nanmean(rho)),
                      "equal_lines": equal}  # fmt: skip
+    return out
+
+
+def head_parts(model: GeneLineModel) -> dict[str, float] | None:
+    """The two weight vectors of the head in two parts (None for another head):
+    ``w_p``, on the sum and the product of the reference input, and ``w_d``, on the
+    line part. ``line_part_ratio``: the norm of ``w_d`` over the norm of ``w_p``
+    (near 0: the score does not read the line part). ``cosine``: of ``w_d`` with
+    ``w_p`` (1 with a ratio of 1: one weight vector, the linear head). With pair
+    features, ``pair_features``: their weights."""
+    if model.head_form != "decoupled":
+        return None
+    w_d = model.head[1].weight.detach()[0]
+    w_p = model.head[0].weight.detach()[0, : len(w_d)]
+    out = {
+        "line_part_ratio": float(w_d.norm() / w_p.norm()),
+        "cosine": float(F.cosine_similarity(w_d, w_p, dim=0)),
+    }
+    if model.pair_term is not None:
+        out["pair_features"] = model.pair_term.weight.detach()[0].tolist()
     return out
 
 
@@ -2505,6 +2666,7 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
         },
         "phases": result["phases"],
         "chosen_phase": result["chosen"],
+        "head_parts": head_parts(model),
     }
     write_json(run_dir / "metrics.json", jsonable(metrics))
     write_text(run_dir / "results.md", results_markdown(metrics))

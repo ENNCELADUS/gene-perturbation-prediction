@@ -24,12 +24,33 @@ change with the line only through the gene-in-line features. ``p`` holds the
 pair-in-line features (``pair_in_line``; none when the model is built without them):
 what the line holds for the pair, not for each gene alone.
 
-The pair head has one of five forms (``HEADS``; ``head`` above is ``full``):
+The pair head has one of six forms (``HEADS``; ``head`` above is ``full``):
 
     linear          w . [V_A + V_B ; V_A * V_B ; combinatorial]
     factorization   w . [V_A + V_B ; P V_A * P V_B ; combinatorial]
     mlp             MLP([V_A + V_B ; V_A * V_B ; combinatorial])
     set             MLP([g(V_A) + g(V_B) ; combinatorial]),  g one layer
+    decoupled       w_p . [phi2(Vr_A, Vr_B) ; combinatorial]
+                    + w_d . (phi2(V_A, V_B) - phi2(Vr_A, Vr_B)),
+                    phi2(x, y) = [x + y ; x * y]
+
+The ``decoupled`` head has two parts, each with its own weights (SL protocol §16).
+``Vr_g`` is ``V`` of the gene on the reference input (``Line.reference``: the fit
+lines' mean expression, no cells, no context input), so it is the same in every line:
+
+    s        = s_prior(A, B) + ds(A, B, c)
+    s_prior  = w_p . [phi2(Vr_A, Vr_B) ; combinatorial]     the linear head on Vr
+    ds       = w_d . (phi2(V_A, V_B) - phi2(Vr_A, Vr_B))
+
+``w_d`` starts as a copy of ``w_p``, so the untrained head is the linear head. ``ds``
+is zero on the reference input at every state of its weights: the score on that
+input is ``s_prior``. The difference of the scores of one pair in two lines is the
+difference of ``ds``, so a loss on that difference does not reach ``w_p``. (With the
+subgroup readout, the two spread terms of the line keep the linear head's weights;
+they are zero on the reference input.)
+With ``pair_features`` the score adds ``w_x . x``, ``x`` the pair features of the line
+that ``pair`` is given (``pair_in_line``, as a difference from the reference input);
+``w_x`` starts at zero.
 
 Two kinds of input widen what the model reads of a line. Every one enters through a zero
 layer, so the untrained model is the model without it.
@@ -163,7 +184,7 @@ WIDTH = VIABILITY_WIDTH
 #: The width of ``pair_in_line``.
 PAIR_WIDTH = 12
 #: The forms of the pair head.
-HEADS = ("full", "linear", "factorization", "mlp", "set")
+HEADS = ("full", "linear", "factorization", "mlp", "set", "decoupled")
 #: How a context input and a gene-level context input enter (the module docstring).
 CONTEXT_MERGES = ("token", "film", "attention", "gate", "head_film")
 GENE_MERGES = ("add", "scale")
@@ -187,7 +208,9 @@ class Line(NamedTuple):
     input's table of the line (genes + 1, width; the last row is "no gene");
     ``prior`` (k,), the weights of the cells when they are soft subgroups (0 at a
     pad); ``context`` (width + 1,), the context token of the knowledge context and its
-    presence flag (None: the line reads no knowledge context)."""
+    presence flag (None: the line reads no knowledge context); ``reference``, the
+    ``Line`` of the reference input, which the ``decoupled`` head reads (``one`` and
+    ``block`` do not keep it)."""
 
     mean: Tensor
     cells: Tensor | None = None
@@ -197,6 +220,7 @@ class Line(NamedTuple):
     genes: Mapping[str, Tensor] | None = None
     prior: Tensor | None = None
     context: Tensor | None = None
+    reference: Line | None = None
 
     def of(self, index: Tensor) -> dict[str, Tensor]:
         """The gene-level context inputs of the genes at ``index``."""
@@ -401,6 +425,14 @@ def _knowledge(form: str, sources: int) -> nn.ModuleDict:
     return layers
 
 
+def _zero_term(inputs: int) -> nn.Linear:
+    """A linear term without a bias that starts at zero. It takes no random draw,
+    so every other layer of the model starts as in the model without it."""
+    layer = nn.utils.skip_init(nn.Linear, inputs, 1, bias=False)
+    nn.init.zeros_(layer.weight)
+    return layer
+
+
 def _head(form: str, hidden: int, pair: int) -> nn.Sequential:
     """The layers of the pair head ``form``, in the order ``GeneLineModel.pair`` calls
     them. ``pair``: the width of the ``linear`` and ``mlp`` heads' input."""
@@ -412,6 +444,12 @@ def _head(form: str, hidden: int, pair: int) -> nn.Sequential:
         return nn.Sequential(nn.Linear(pair, hidden), nn.GELU(), nn.Linear(hidden, 1))
     if form == "linear":
         return nn.Sequential(nn.Linear(pair, 1))
+    if form == "decoupled":
+        # w_d: a copy of w_p on the sum and the product
+        prior, part = nn.Linear(pair, 1), _zero_term(2 * WIDTH)
+        with torch.no_grad():
+            part.weight.copy_(prior.weight[:, : 2 * WIDTH])
+        return nn.Sequential(prior, part)
     if form == "factorization":
         return nn.Sequential(
             nn.Linear(WIDTH, hidden, bias=False), nn.Linear(WIDTH + hidden + 1, 1)
@@ -443,7 +481,8 @@ class GeneLineModel(nn.Module):
     reads the basal state through an RMSNorm with ``eps = 1``.
     ``cell_token_zero_start``: the cell token map ends in a zero layer (false: the
     layer keeps its start weights, so the untrained basal state of a line with cells
-    is not 0 and its first gradients change with the line)."""
+    is not 0 and its first gradients change with the line). ``pair_features``: the
+    score adds a linear term on the pair features that ``pair`` is given."""
 
     def __init__(
         self,
@@ -465,6 +504,7 @@ class GeneLineModel(nn.Module):
         mean_fusion: str | None = None,
         state_norm: bool = False,
         cell_token_zero_start: bool = True,
+        pair_features: bool = False,
     ) -> None:
         super().__init__()
         self.fusion_form = fusion
@@ -472,13 +512,13 @@ class GeneLineModel(nn.Module):
         self.subgroups = cell_readout is not None
         cell_hidden, self.cell_heads = cell_readout or (None, 1)
         if self.subgroups and (
-            head != "linear"
+            head not in ("linear", "decoupled")
             or WIDTH % self.cell_heads
             or any(merge == "attention" for _, merge in context_inputs.values())
         ):
             raise ValueError(
-                "cell_readout: the linear head, a number of heads that divides "
-                f"{WIDTH}, and no context input with the attention merge"
+                "cell_readout: the linear or the decoupled head, a number of heads "
+                f"that divides {WIDTH}, and no context input with the attention merge"
             )
         if line_input not in ("model", "genes"):
             raise ValueError(f"line_input: model or genes, not {line_input!r}")
@@ -556,7 +596,7 @@ class GeneLineModel(nn.Module):
             nn.init.zeros_(layer.weight)
             nn.init.zeros_(layer.bias)
         # what the head's FiLM scales: the first layer's output; the linear head's input
-        filmed = pair if head == "linear" else head_hidden
+        filmed = pair if head in ("linear", "decoupled") else head_hidden
         outputs = {"token": WIDTH, "attention": WIDTH, "gate": WIDTH,
                    "film": 2 * WIDTH, "head_film": 2 * filmed}  # fmt: skip
         # line_token, line_gate and gene_input keep their names: the checkpoints hold
@@ -605,6 +645,7 @@ class GeneLineModel(nn.Module):
         self.mean_fusion = None if mean_fusion is None else _fusion(mean_fusion)
         # eps = 1: the identity near a zero state, a bounded state far from it
         self.state_norm = nn.RMSNorm(WIDTH, eps=1.0) if state_norm else nn.Identity()
+        self.pair_term = _zero_term(PAIR_WIDTH) if pair_features else None
 
     def head_parameters(self) -> list[nn.Parameter]:
         """The parameters of the pair head and of the context inputs that enter it: what
@@ -615,6 +656,7 @@ class GeneLineModel(nn.Module):
               for p in self.line_token[name].parameters()),
             *(self.knowledge_parameters()
               if self.knowledge_form == "pair_attention" else []),
+            *([] if self.pair_term is None else self.pair_term.parameters()),
         ]  # fmt: skip
 
     def knowledge_parameters(self) -> list[nn.Parameter]:
@@ -924,11 +966,15 @@ class GeneLineModel(nn.Module):
         return (
             self.fuse(
                 u_a + self.change(u_a, k_a, line.context),
-                self.state_norm(self._read(h_a, x_a)), some, k_a,
+                self.state_norm(self._read(h_a, x_a)),
+                some,
+                k_a,
             ),
             self.fuse(
                 u_b + self.change(u_b, k_b, line.context),
-                self.state_norm(self._read(h_b, x_b)), some, k_b,
+                self.state_norm(self._read(h_b, x_b)),
+                some,
+                k_b,
             ),
             cell,
         )
@@ -960,11 +1006,19 @@ class GeneLineModel(nn.Module):
         line: Line,
         x_a: Mapping[str, Tensor] | None = None,
         x_b: Mapping[str, Tensor] | None = None,
+        features: Tensor | None = None,
     ) -> Tensor:
-        """SL logits (rows,) of rows (A, B) of one line: ``head_score`` and, with
-        the pair-level knowledge form, its pair term. The same for (A, B) and
-        (B, A)."""
+        """SL logits (rows,) of rows (A, B) of one line: ``head_score``; with
+        ``pair_features``, plus the linear term on ``features`` (rows,
+        ``PAIR_WIDTH``), which a model without that term refuses; and, with the
+        pair-level knowledge form, its pair term. The same for (A, B) and (B, A)."""
         score = self.head_score(u_a, u_b, combinatorial, line, x_a, x_b)
+        if (features is None) != (self.pair_term is None):
+            raise ValueError(
+                "pair features: a model with pair_features reads them, no other does"
+            )
+        if features is not None:
+            score = score + self.pair_term(features).squeeze(-1)
         if self.knowledge_form != "pair_attention" or line.context is None:
             return score
         tokens = torch.cat([u_a[..., WIDTH:], u_b[..., WIDTH:]], dim=-1)
@@ -1008,6 +1062,20 @@ class GeneLineModel(nn.Module):
         phi = torch.cat(parts, dim=-1)
         if form == "linear":
             return f[0](film(phi)).squeeze(-1)
+        if form == "decoupled":
+            if line.reference is None:
+                raise ValueError("the decoupled head reads Line.reference")
+
+            def absent(x: Mapping[str, Tensor] | None) -> dict[str, Tensor] | None:
+                return x and {n: torch.zeros_like(t) for n, t in x.items()}
+
+            r_a, r_b, _ = self.gene_pair(
+                u_a, u_b, line.reference, absent(x_a), absent(x_b)
+            )
+            parts[:2] = [r_a + r_b, r_a * r_b]
+            part = torch.cat([v_a + v_b - r_a - r_b, v_a * v_b - r_a * r_b], dim=-1)
+            prior = f[0](film(torch.cat(parts, dim=-1)))
+            return prior.squeeze(-1) + f[1](part).squeeze(-1)
         return f[2](f[1](film(f[0](phi)))).squeeze(-1)
 
     def line_term(

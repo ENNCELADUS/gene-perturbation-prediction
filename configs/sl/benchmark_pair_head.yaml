@@ -1,0 +1,99 @@
+# The pair head in two parts and the cross-line loss (SL protocol §16; architecture review, Gate 4), seed 0. Six runs
+# at the study's code: the default again, the head in two parts, the same with the cross-line loss and with the pair
+# features of the line, and the head in two parts on two other backbones (Tx1 alone; the default with the norm on the
+# basal state), each beside the finished run of that backbone with the linear head. Each run has two controls, scored
+# from its weights without a refit: `<run>_mean_input`, the score on the reference input (with the head in two parts:
+# the part of the score that is the same in every line), and `<run>_other_lines`, the mean over four other lines'
+# inputs. Arms are compared by the validation mean of the four ranking metrics with a paired line bootstrap (SL
+# protocol §3; Tables 5 and 8 of the report).
+#   hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag pairhead configs/sl/head_linear.yaml configs/sl/head_decoupled*.yaml
+#   hpc/run.sh sl-baselines configs/sl/benchmark_pair_head.yaml --run-id benchmark_pair_head_seed0  (CPU)
+kind: sl_benchmark_baselines
+seed: 0
+output_root: outputs/sl
+task: benchmark_baselines
+labels: data/sl_studies/benchmark_v2/labels.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+gene_effect: data/sl_dependency_v0/raw/depmap/CRISPRGeneEffect.csv
+model: data/sl_dependency_v0/raw/depmap/Model.csv
+# the linear expression model's GeneEffect (configs/sl/conditional_buffer.yaml): it also sets the genes of the
+# scored rows
+stage_one: outputs/sl/conditional/conditional_buffer_seed0/predictions.parquet
+extra_scores:
+  head_linear: outputs/sl/embedding/head_linear_seed0_pairhead/scores/embedding.parquet
+  head_decoupled: outputs/sl/embedding/head_decoupled_seed0_pairhead/scores/embedding.parquet
+  head_decoupled_cross_line: outputs/sl/embedding/head_decoupled_cross_line_seed0_pairhead/scores/embedding.parquet
+  head_decoupled_pair_features: outputs/sl/embedding/head_decoupled_pair_features_seed0_pairhead/scores/embedding.parquet
+  head_decoupled_tx1: outputs/sl/embedding/head_decoupled_tx1_seed0_pairhead/scores/embedding.parquet
+  head_decoupled_state_norm: outputs/sl/embedding/head_decoupled_state_norm_seed0_pairhead/scores/embedding.parquet
+  # the finished runs of the two other backbones with the linear head (SL protocol §9, §13)
+  fusion_cell_mean_adapter: outputs/sl/embedding/fusion_cell_mean_adapter_seed0_fusion/scores/embedding.parquet
+  head_linear_state_norm: outputs/sl/embedding/head_linear_state_norm_seed0_align/scores/embedding.parquet
+  head_linear_mean_input: outputs/sl/embedding/head_linear_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_linear_other_line: outputs/sl/embedding/head_linear_seed0_pairhead/scores/embedding_other_line.parquet
+  head_linear_other_line_2: outputs/sl/embedding/head_linear_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_linear_other_line_3: outputs/sl/embedding/head_linear_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_linear_other_line_4: outputs/sl/embedding/head_linear_seed0_pairhead/scores/embedding_other_line_4.parquet
+  head_decoupled_mean_input: outputs/sl/embedding/head_decoupled_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_decoupled_other_line: outputs/sl/embedding/head_decoupled_seed0_pairhead/scores/embedding_other_line.parquet
+  head_decoupled_other_line_2: outputs/sl/embedding/head_decoupled_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_decoupled_other_line_3: outputs/sl/embedding/head_decoupled_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_decoupled_other_line_4: outputs/sl/embedding/head_decoupled_seed0_pairhead/scores/embedding_other_line_4.parquet
+  head_decoupled_cross_line_mean_input: outputs/sl/embedding/head_decoupled_cross_line_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_decoupled_cross_line_other_line: outputs/sl/embedding/head_decoupled_cross_line_seed0_pairhead/scores/embedding_other_line.parquet
+  head_decoupled_cross_line_other_line_2: outputs/sl/embedding/head_decoupled_cross_line_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_decoupled_cross_line_other_line_3: outputs/sl/embedding/head_decoupled_cross_line_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_decoupled_cross_line_other_line_4: outputs/sl/embedding/head_decoupled_cross_line_seed0_pairhead/scores/embedding_other_line_4.parquet
+  head_decoupled_pair_features_mean_input: outputs/sl/embedding/head_decoupled_pair_features_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_decoupled_pair_features_other_line: outputs/sl/embedding/head_decoupled_pair_features_seed0_pairhead/scores/embedding_other_line.parquet
+  head_decoupled_pair_features_other_line_2: outputs/sl/embedding/head_decoupled_pair_features_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_decoupled_pair_features_other_line_3: outputs/sl/embedding/head_decoupled_pair_features_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_decoupled_pair_features_other_line_4: outputs/sl/embedding/head_decoupled_pair_features_seed0_pairhead/scores/embedding_other_line_4.parquet
+  head_decoupled_tx1_mean_input: outputs/sl/embedding/head_decoupled_tx1_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_decoupled_tx1_other_line: outputs/sl/embedding/head_decoupled_tx1_seed0_pairhead/scores/embedding_other_line.parquet
+  head_decoupled_tx1_other_line_2: outputs/sl/embedding/head_decoupled_tx1_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_decoupled_tx1_other_line_3: outputs/sl/embedding/head_decoupled_tx1_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_decoupled_tx1_other_line_4: outputs/sl/embedding/head_decoupled_tx1_seed0_pairhead/scores/embedding_other_line_4.parquet
+  head_decoupled_state_norm_mean_input: outputs/sl/embedding/head_decoupled_state_norm_seed0_pairhead/scores/embedding_mean_input.parquet
+  head_decoupled_state_norm_other_line: outputs/sl/embedding/head_decoupled_state_norm_seed0_pairhead/scores/embedding_other_line.parquet
+  head_decoupled_state_norm_other_line_2: outputs/sl/embedding/head_decoupled_state_norm_seed0_pairhead/scores/embedding_other_line_2.parquet
+  head_decoupled_state_norm_other_line_3: outputs/sl/embedding/head_decoupled_state_norm_seed0_pairhead/scores/embedding_other_line_3.parquet
+  head_decoupled_state_norm_other_line_4: outputs/sl/embedding/head_decoupled_state_norm_seed0_pairhead/scores/embedding_other_line_4.parquet
+top_k: 20
+bootstrap: 1000
+paired_differences:
+  # each arm minus the default
+  - [head_decoupled, head_linear]
+  - [head_decoupled_cross_line, head_linear]
+  - [head_decoupled_pair_features, head_linear]
+  # the cross-line loss and the pair features against the head in two parts alone
+  - [head_decoupled_cross_line, head_decoupled]
+  - [head_decoupled_pair_features, head_decoupled]
+  # the head in two parts on each other backbone against the linear head on it
+  - [head_decoupled_tx1, fusion_cell_mean_adapter]
+  - [head_decoupled_state_norm, head_linear_state_norm]
+  - [head_decoupled_state_norm, head_linear]
+  # the gain of the line part: each run minus its score on the reference input
+  - [head_linear, head_linear_mean_input]
+  - [head_decoupled, head_decoupled_mean_input]
+  - [head_decoupled_cross_line, head_decoupled_cross_line_mean_input]
+  - [head_decoupled_pair_features, head_decoupled_pair_features_mean_input]
+  - [head_decoupled_tx1, head_decoupled_tx1_mean_input]
+  - [head_decoupled_state_norm, head_decoupled_state_norm_mean_input]
+  # does the score read the line: its score on another line's input minus the own score
+  - [head_linear_other_lines, head_linear]
+  - [head_decoupled_other_lines, head_decoupled]
+  - [head_decoupled_cross_line_other_lines, head_decoupled_cross_line]
+  - [head_decoupled_pair_features_other_lines, head_decoupled_pair_features]
+  - [head_decoupled_tx1_other_lines, head_decoupled_tx1]
+  - [head_decoupled_state_norm_other_lines, head_decoupled_state_norm]
+scorer_means:
+  head_linear_other_lines: [head_linear_other_line, head_linear_other_line_2, head_linear_other_line_3, head_linear_other_line_4]
+  head_decoupled_other_lines: [head_decoupled_other_line, head_decoupled_other_line_2, head_decoupled_other_line_3, head_decoupled_other_line_4]
+  head_decoupled_cross_line_other_lines: [head_decoupled_cross_line_other_line, head_decoupled_cross_line_other_line_2, head_decoupled_cross_line_other_line_3, head_decoupled_cross_line_other_line_4]
+  head_decoupled_pair_features_other_lines: [head_decoupled_pair_features_other_line, head_decoupled_pair_features_other_line_2, head_decoupled_pair_features_other_line_3, head_decoupled_pair_features_other_line_4]
+  head_decoupled_tx1_other_lines: [head_decoupled_tx1_other_line, head_decoupled_tx1_other_line_2, head_decoupled_tx1_other_line_3, head_decoupled_tx1_other_line_4]
+  head_decoupled_state_norm_other_lines: [head_decoupled_state_norm_other_line, head_decoupled_state_norm_other_line_2, head_decoupled_state_norm_other_line_3, head_decoupled_state_norm_other_line_4]
+# the share of (SL line, not-SL line) examples of one study and pair that the score orders correctly
+cross_line_ordering: [head_linear, head_decoupled, head_decoupled_cross_line, head_decoupled_pair_features, head_decoupled_tx1, head_decoupled_state_norm]
+bulk_training_lines: true

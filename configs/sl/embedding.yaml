@@ -30,7 +30,7 @@ cell_embeddings: data/tx1_basal_embeddings/v2_all/real
 bulk_cell_embeddings: null
 alignment: null
 top_k: 20
-model: {hidden: 256, head_hidden: 64, head: full, fusion: hadamard, mean_token_fusion: null, input_norm: false, state_norm: false, cell_token_zero_start: true, gene_context_inputs: {}, context_inputs: {}, knowledge_context: null}
+model: {hidden: 256, head_hidden: 64, head: full, fusion: hadamard, mean_token_fusion: null, input_norm: false, state_norm: false, cell_token_zero_start: true, pair_features: null, gene_context_inputs: {}, context_inputs: {}, knowledge_context: null}
 # basal cells of a line at one training step, the rate at which a line reads its basal mean token alone, and the
 # rate at which a line with cells reads its cells alone (mean_token_dropout; SL protocol §25); subgroups: null, or the
 # soft subgroups that replace the cells of a line and their readout (count, hidden, heads; SL protocol §27)
@@ -57,6 +57,7 @@ stage_two:
   weight_decay: 0.01
   clip_norm: null
   ema_decay: null
+  cross_line: null
   # the GeneEffect loss's weight when the whole model trains; one phase for each
   geneeffect_weights: [1.0]
 # other_lines: the number of other benchmark lines whose input each line's score is read on (a control)

@@ -25,7 +25,7 @@ CONFIG = {
     "top_k": 20,
     "model": {"hidden": 16, "head_hidden": 16, "head": "full", "fusion": "hadamard",
               "mean_token_fusion": None, "state_norm": False,
-              "cell_token_zero_start": True,
+              "cell_token_zero_start": True, "pair_features": None,
               "input_norm": False, "gene_context_inputs": {},
               "context_inputs": {}, "knowledge_context": None},
     "cells": {"per_step": 6, "dropout": 0.2},
@@ -36,7 +36,7 @@ CONFIG = {
     "stage_two": {"max_epochs": 6, "patience": 3, "steps_per_epoch": 30,
                   "lines_per_step": 4, "rows_per_line": 64, "learning_rate": 1.0e-2,
                   "backbone_learning_rate": 1.0e-3, "weight_decay": 0.0,
-                  "clip_norm": None, "ema_decay": None,
+                  "clip_norm": None, "ema_decay": None, "cross_line": None,
                   "geneeffect_weights": [1.0]},
     "eval": {"rows_per_chunk": 64, "genes_per_chunk": 16, "other_lines": 1},
     "line_term": None,
@@ -501,9 +501,14 @@ def test_a_score_that_ignores_the_line_gives_log_two():
     model = embedding.build_model(CROSS_CONFIG, data)  # untrained
     pairs = embedding.pair_rows(data, CROSS_CONFIG)
     assert pairs.cross and all(p.dtype == torch.long for p, _ in pairs.cross)
+    u, line_u = model.gene_vectors(), model.line_vectors()
     loss = embedding.cross_line_loss(
-        model, data, pairs, CROSS_CONFIG, torch.Generator().manual_seed(0), False
-    )
+        model, data, pairs, CROSS_CONFIG, torch.Generator().manual_seed(0), 32,
+        lambda rows, line, tokens: embedding.line_score(
+            model, data, u, line_u, pairs.a[rows], pairs.b[rows],
+            pairs.combinatorial[rows], line, tokens,
+        ),
+    )  # fmt: skip
     assert abs(float(loss.detach()) - math.log(2)) < 1e-6
 
 
@@ -1168,7 +1173,7 @@ def test_the_head_study_changes_the_head_and_drops_the_line_term():
 
     default = embedding.load_config(Path("configs/sl/embedding_direct_bulk_lines.yaml"))
     own = {"expression": {"cache": None, "merge": "add"}}
-    for head in HEADS:
+    for head in set(HEADS) - {"decoupled"}:  # the head in two parts: SL protocol §16
         for suffix, gene_context_inputs in (("", {}), ("_own_expression", own)):
             arm = embedding.load_config(Path(f"configs/sl/head_{head}{suffix}.yaml"))
             expected = copy.deepcopy(default) | {"line_term": None}
@@ -1805,8 +1810,10 @@ def test_the_averaged_weights_are_scored_and_kept(tmp_path: Path):
     val = np.flatnonzero((data.rows["split"] == "val").to_numpy())
     scores = embedding.pair_scores(model, data, pairs, val, config)
     held = sl_metrics(data.rows.iloc[val], scores, 20)["val"]
-    assert held[embedding.SELECT] == best == max(
-        r[f"val_{embedding.SELECT}"] for r in history
+    assert (
+        held[embedding.SELECT]
+        == best
+        == max(r[f"val_{embedding.SELECT}"] for r in history)
     )
     # the arm is the default with the one key; a decay of 1 or more is refused
     base = embedding.load_config(Path("configs/sl/head_linear.yaml"))
@@ -1939,5 +1946,177 @@ def test_each_tx1_arm_is_tx1_alone_with_the_changes_of_the_study(tmp_path: Path)
     ):
         assert old in text
         (tmp_path / "bad.yaml").write_text(text.replace(old, new))
+        with pytest.raises(ValueError, match=message):
+            load(tmp_path / "bad.yaml")
+
+
+TWO_PART_CONFIG = CONFIG | {"model": CONFIG["model"] | {"head": "decoupled"}}
+TWO_PART_CROSS_CONFIG = TWO_PART_CONFIG | {
+    "stage_two": CONFIG["stage_two"]
+    | {"cross_line": {"weight": 0.1, "examples_per_step": 32}}
+}
+
+
+def test_the_head_in_two_parts_scores_the_pair_alone_on_the_mean_input():
+    """SL protocol §16: the untrained head in two parts is the linear head; after a
+    training, the ``mean_input`` control is one score for each pair in every line,
+    and the score itself changes with the line."""
+    data, *_ = world()
+    linear = CONFIG | {"model": CONFIG["model"] | {"head": "linear"}}
+    pairs = embedding.pair_rows(data, TWO_PART_CONFIG)
+    every = np.arange(len(data.rows))
+    scores = []
+    for config in (linear, TWO_PART_CONFIG):
+        torch.manual_seed(0)
+        model = embedding.build_model(config, data)
+        torch.nn.init.normal_(model.mean_token[-1].weight, std=0.5)
+        scores.append(embedding.pair_scores(model, data, pairs, every, config))
+    assert np.allclose(scores[0], scores[1], atol=1e-5)
+    assert embedding.head_parts(model) == pytest.approx(
+        {"line_part_ratio": 1.0, "cosine": 1.0}
+    )
+    assert embedding.head_parts(embedding.build_model(linear, data)) is None
+    result = embedding.train(model, data, TWO_PART_CONFIG)
+    rows = data.rows.assign(
+        own=result["scores"], prior=result["controls"]["mean_input"]
+    )
+    by_pair = rows.groupby(["a", "b"])
+    assert (by_pair["model_id"].nunique() > 1).any()
+    spread = by_pair["prior"].agg(lambda x: x.max() - x.min())
+    assert spread.max() < 1e-4
+    assert by_pair["own"].agg(lambda x: x.max() - x.min()).max() > 1e-2
+    metrics = sl_metrics(rows, result["scores"], 20)
+    assert metrics["test"]["auroc"] > 0.6
+
+
+def test_the_cross_line_loss_of_stage_two_reads_the_line_part_alone():
+    """With the head in two parts, the cross-line loss is log 2 for a model that
+    does not read the line, and its gradient does not reach the first part."""
+    data, *_ = world()
+    torch.manual_seed(0)
+    model = embedding.build_model(TWO_PART_CROSS_CONFIG, data)  # untrained: V = 0
+    pairs = embedding.pair_rows(data, TWO_PART_CROSS_CONFIG)
+    assert pairs.cross and not embedding.pair_rows(data, TWO_PART_CONFIG).cross
+
+    def loss(config: dict) -> torch.Tensor:
+        return embedding.pair_loss(
+            model, data, pairs, config, torch.Generator().manual_seed(0)
+        )
+
+    gap = float(loss(TWO_PART_CROSS_CONFIG) - loss(TWO_PART_CONFIG))
+    assert abs(gap - 0.1 * math.log(2)) < 1e-6
+    torch.nn.init.normal_(model.mean_token[-1].weight, std=0.5)
+    (loss(TWO_PART_CROSS_CONFIG) - loss(TWO_PART_CONFIG)).backward()
+    # the two binary cross-entropy terms cancel but for the rounding
+    assert model.head[0].weight.grad.abs().max() < 1e-6
+    assert model.head[1].weight.grad.abs().max() > 1e-4
+    state, _, history = embedding.fit_pairs(
+        model, data, pairs, TWO_PART_CROSS_CONFIG, torch.Generator().manual_seed(1),
+        None,
+    )  # fmt: skip
+    assert history and all(torch.isfinite(v).all() for v in state.values())
+
+
+def test_the_pair_features_are_a_difference_from_the_reference_input():
+    """SL protocol §16: the features are zero on the reference input, change with
+    the line's expression of a paralog, and train a term that starts at zero."""
+    from types import SimpleNamespace
+
+    data, *_ = world()
+    rng = np.random.default_rng(0)
+    wide = np.concatenate([rng.normal(size=(16, 30, 2)), np.ones((16, 30, 1))], axis=2)
+    wide = np.concatenate([wide, np.zeros((16, 1, 3))], axis=1)
+    reference = SimpleNamespace(
+        paralogs=pd.DataFrame({"gene": ["G0"], "paralog": ["G2"], "identity": [50.0]}),
+        complexes=pd.DataFrame({"complex_id": [1, 1], "gene": ["G0", "G1"]}),
+    )
+    data = dataclasses.replace(
+        data,
+        pair_wide=torch.tensor(wide, dtype=torch.float16),
+        pair_index={k: torch.from_numpy(v) for k, v in
+                    embedding.pair_index(data.genes, reference).items()},
+    )  # fmt: skip
+    config = TWO_PART_CONFIG | {
+        "model": TWO_PART_CONFIG["model"] | {"pair_features": {"wide_expression": "-"}}
+    }
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    torch.manual_seed(0)
+    plain = embedding.build_model(TWO_PART_CONFIG, data)
+    for name, value in plain.state_dict().items():  # no layer starts another way
+        assert torch.equal(value, model.state_dict()[name]), name
+    assert not model.pair_term.weight.any()
+    torch.nn.init.normal_(model.mean_token[-1].weight, std=0.5)
+    line = data.lines.index("train0")
+    a, b, flag = torch.tensor([0, 3]), torch.tensor([1, 4]), torch.tensor([True, True])
+
+    def features(tokens) -> torch.Tensor:
+        with torch.no_grad():
+            u = model.gene_vectors()
+            return embedding.line_features(model, data, u, tokens, config)(a, b, flag)
+
+    own = embedding.one_line(model, data, line, None, None)
+    assert own.reference is not None and "wide_expression" in own.genes
+    assert not features(embedding.reference_line(model, data)).any()
+    before = features(own)
+    data.pair_wide[int(data.in_line_at[line]), 2, 0] += 3.0  # G2, a paralog of G0
+    after = features(embedding.one_line(model, data, line, None, None))
+    assert (before[0] != after[0]).any() and torch.equal(before[1], after[1])
+    with pytest.raises(ValueError, match="wide expression"):
+        embedding.one_line(model, data, data.lines.index("C0"), None, None)
+    pairs = embedding.pair_rows(data, config)
+    every = np.arange(len(data.rows))
+    start = embedding.pair_scores(model, data, pairs, every, config)
+    controls = embedding.basal_input_controls(model, data, pairs, config)
+    torch.nn.init.normal_(model.pair_term.weight, std=0.5)
+    moved = embedding.pair_scores(model, data, pairs, every, config)
+    assert not np.allclose(start, moved, atol=1e-3)
+    # the reference input reads no feature: its score does not change with w_x
+    again = embedding.basal_input_controls(model, data, pairs, config)
+    assert np.allclose(controls["mean_input"], again["mean_input"], atol=1e-6)
+    state, _, history = embedding.fit_pairs(
+        model, data, pairs, config, torch.Generator().manual_seed(1), None
+    )
+    assert history and not torch.equal(
+        state["pair_term.weight"], model.pair_term.weight * 0
+    )
+
+
+def test_each_pair_head_arm_is_its_parent_with_the_stated_change(tmp_path: Path):
+    """SL protocol §16: the head in two parts on three backbones, and on the default
+    with the cross-line loss or with the pair features."""
+    load = embedding.load_config
+
+    def two_parts(config: dict) -> dict:
+        return config | {"model": config["model"] | {"head": "decoupled"}}
+
+    base = two_parts(load(Path("configs/sl/head_linear.yaml")))
+    assert load(Path("configs/sl/head_decoupled.yaml")) == base
+    assert load(Path("configs/sl/head_decoupled_cross_line.yaml")) == base | {
+        "stage_two": base["stage_two"]
+        | {"cross_line": {"weight": 0.1, "examples_per_step": 256}}
+    }
+    wide = {"wide_expression": "data/sl_gene_in_line/v2/wide_expression"}
+    assert load(Path("configs/sl/head_decoupled_pair_features.yaml")) == base | {
+        "model": base["model"] | {"pair_features": wide}
+    }
+    for arm, parent in (("tx1", "fusion_cell_mean_adapter"),
+                        ("state_norm", "head_linear_state_norm")):  # fmt: skip
+        assert load(Path(f"configs/sl/head_decoupled_{arm}.yaml")) == two_parts(
+            load(Path(f"configs/sl/{parent}.yaml"))
+        )
+    text = Path("configs/sl/head_decoupled_cross_line.yaml").read_text()
+    line_term = Path("configs/sl/embedding_direct.yaml").read_text()
+    for source, old, new, message in (
+        (text, "{weight: 0.1, examples_per_step: 256}", "{weight: 0.1}", "cross_line"),
+        (text, "  pair_features: null\n", "", "pair_features"),
+        (text, "  pair_features: null", "  pair_features: {cache: x}",
+         "pair_features"),
+        (line_term, "  ema_decay: null\n  cross_line: null",
+         "  ema_decay: null\n  cross_line: {weight: 0.1, examples_per_step: 8}",
+         "line_term: null"),
+    ):  # fmt: skip
+        assert old in source
+        (tmp_path / "bad.yaml").write_text(source.replace(old, new, 1))
         with pytest.raises(ValueError, match=message):
             load(tmp_path / "bad.yaml")

@@ -297,6 +297,33 @@ NAMES |= {
         ("", ""), ("_no_context", ", scored without the context token (control)"),
     )
 }  # fmt: skip
+# the pair head in two parts (SL protocol §16): *_mean_input is that run's score on the
+# reference input (with the head in two parts: its first part, the same in every
+# line), *_other_line and on its score on another line's input (controls, no refit),
+# *_other_lines their mean over the four lines
+NAMES |= {
+    f"{run}{suffix}": f"Gene-knowledge model, {model}{control}"
+    for run, model in (
+        ("head_linear", "linear head"),
+        ("head_linear_state_norm", "linear head, norm on the basal state"),
+        ("head_decoupled", "pair head in two parts"),
+        ("head_decoupled_cross_line", "pair head in two parts, cross-line loss"),
+        ("head_decoupled_pair_features",
+         "pair head in two parts, pair features of the line"),
+        ("head_decoupled_tx1",
+         "pair head in two parts, mean cell embedding alone, conditional adapter"),
+        ("head_decoupled_state_norm",
+         "pair head in two parts, norm on the basal state"),
+    )
+    for suffix, control in (
+        ("", ""),
+        ("_mean_input", ", scored on the reference input (control)"),
+        *((f"_other_line{k}", ", scored on another line's input (control)")
+          for k in ("", "_2", "_3", "_4")),
+        ("_other_lines", ", scored on another line's input, mean of four (control)"),
+    )
+    if f"{run}{suffix}" not in NAMES
+}  # fmt: skip
 # the stored runs of the baselines that the fidelity fixes changed (SL protocol §6)
 NAMES |= {
     f"{name}_before_fixes": f"{NAMES[name]}, before the fidelity fixes"
@@ -310,7 +337,8 @@ NOT_MODELS = {
     "measured_geneeffect", "kebabci_paralog", "labels", "random",
     *(name for name in NAMES
       if name.endswith(("_no_cells", "_before_fixes", "_pooled_cells",
-                        "_no_context"))),
+                        "_no_context", "_mean_input", "_other_lines"))
+      or "_other_line" in name),
 }  # fmt: skip
 #: Scorers ranked beside each partial scorer on the rows it covers (Table 4).
 COVERED_WITH = ("pair_identity", "labels", "random")

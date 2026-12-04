@@ -938,3 +938,25 @@ library size of the non-targeting cells in the Nadig Jurkat and HepG2 sources. R
 sampling seed 42 is a preparation setting. Training
 only opens prepared caches and never rebuilds raw inputs; a prepared root
 from before the expression-space change is refused for lacking `expression_space`.
+
+The pair head in two parts (SL protocol §16; architecture review, Gate 4): six runs at seed 0 (the default at this
+code, the head in two parts, the same with the cross-line loss and with the pair features of the line, and the head in
+two parts on Tx1 alone and on the default with the norm on the basal state), then the report (CPU). The pair
+features read `data/sl_gene_in_line/v2/wide_expression`:
+
+```bash
+(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag pairhead configs/sl/head_linear.yaml \
+  configs/sl/head_decoupled*.yaml > outputs/launches/sl_embedding_pairhead.log 2>&1 < /dev/null &)
+hpc/run.sh sl-baselines configs/sl/benchmark_pair_head.yaml --run-id benchmark_pair_head_seed0
+```
+
+The runs of 2026-12-04 were trained under the inspection scripts in place of the queue (H20 `outputs/inspect/code/`,
+not in the repo; the same training, with step and epoch logs and an nnsight record of the finished head; one run on
+each GPU of the two ports):
+
+```bash
+PYTHONPATH=.:/2023533015/.inspect-pkgs CUDA_VISIBLE_DEVICES=$i setsid nohup sh -c ".venv-tx1/bin/python \
+  outputs/inspect/code/inspect_train_head.py configs/sl/$NAME.yaml ${NAME}_seed0_pairhead outputs/sl && \
+  .venv-tx1/bin/python outputs/inspect/code/inspect_nnsight_head.py outputs/sl/embedding/${NAME}_seed0_pairhead" \
+  > outputs/inspect/pairhead/$NAME.log 2>&1 < /dev/null &
+```

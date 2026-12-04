@@ -39,6 +39,7 @@ def model(
     fusion: str = "hadamard",
     knowledge: tuple[str, int | None] | None = None,
     input_norm: bool = False,
+    pair_features: bool = False,
 ) -> GeneLineModel:
     torch.manual_seed(seed)
     present = torch.ones(GENES, dtype=torch.bool)
@@ -59,6 +60,7 @@ def model(
         fusion=fusion,
         knowledge=knowledge,
         input_norm=input_norm,
+        pair_features=pair_features,
     )
     # a trained state: the zero layers and the deviation are no longer zero
     for parameter in (built.mean_token[-1].weight, built.cell_token[-1].weight,
@@ -255,7 +257,18 @@ def test_every_head_form_is_the_same_for_both_orders_and_reads_a_zero_anchor(hea
     a, b = torch.tensor([0, 2, -1, 5]), torch.tensor([1, 4, 3, 5])
     flag = torch.tensor([True, True, False, True])
     text = {"text": torch.randn(1, 4)}
-    line = built.tokens(expression, cells, mask, text).one(0)
+
+    def read() -> Line:
+        line = built.tokens(expression, cells, mask, text).one(0)
+        if head != "decoupled":
+            return line
+        # the reference input of the head in two parts: no cells, no text
+        none = {"text": torch.zeros(1, 4)}
+        return line._replace(
+            reference=built.tokens(torch.zeros(1, EXPRESSION), inputs=none).one(0)
+        )
+
+    line = read()
     forward = built.pair(u[a], u[b], flag, line)
     assert forward.shape == (4,) and torch.isfinite(forward).all()
     assert torch.allclose(forward, built.pair(u[b], u[a], flag, line), atol=1e-5)
@@ -265,7 +278,7 @@ def test_every_head_form_is_the_same_for_both_orders_and_reads_a_zero_anchor(hea
     plain = built.pair(u[a], u[b], flag, line._replace(head=None))
     assert torch.equal(forward, plain)
     torch.nn.init.normal_(built.line_token["text"][-1].weight, std=0.5)
-    line = built.tokens(expression, cells, mask, text).one(0)
+    line = read()
     filmed = built.pair(u[a], u[b], flag, line)
     assert not torch.allclose(filmed, plain)
     assert torch.allclose(filmed, built.pair(u[b], u[a], flag, line), atol=1e-5)
@@ -811,3 +824,69 @@ def test_the_loading_fusion_gives_each_gene_its_own_weights_on_the_state():
     other = built.pair(rows[b], rows[a], flag, line.one(1))
     assert torch.allclose(one, other, atol=1e-5)
     assert any(p is built.loading for p in built.backbone())
+
+
+def test_the_decoupled_head_starts_as_the_linear_head_and_has_two_parts():
+    """SL protocol §16: the untrained head in two parts is the linear head; on the
+    reference input the score is the first part; two lines differ by the line part,
+    which reads its own weights."""
+    linear, built = model(head="linear"), model(head="decoupled")
+    for name, value in linear.state_dict().items():  # no layer starts another way
+        assert torch.equal(value, built.state_dict()[name]), name
+    expression, cells, mask = inputs()
+    block = built.tokens(expression, cells, mask)
+    reference = built.tokens(torch.zeros(1, EXPRESSION)).one(0)
+    one, two = (block.one(i)._replace(reference=reference) for i in (0, 1))
+    u = built.gene_vectors()
+    a, b = u[:4], u[4:8]
+    flag = torch.tensor([True, False, True, False])
+    with torch.no_grad():
+        start = built.pair(a, b, flag, one)
+        assert torch.allclose(start, linear.pair(a, b, flag, block.one(0)), atol=1e-6)
+        torch.nn.init.normal_(built.head[1].weight, std=0.5)
+        assert not torch.allclose(built.pair(a, b, flag, one), start, atol=1e-3)
+        assert torch.allclose(
+            built.pair(a, b, flag, one), built.pair(b, a, flag, one), atol=1e-6
+        )
+        # the reference input: the linear head's score there, whatever w_d holds
+        own = reference._replace(reference=reference)
+        assert torch.allclose(
+            built.pair(a, b, flag, own), linear.pair(a, b, flag, reference), atol=1e-6
+        )
+
+        def phi(line: Line) -> torch.Tensor:
+            v_a, v_b, _ = built.gene_pair(a, b, line)
+            return torch.cat([v_a + v_b, v_a * v_b], dim=-1)
+
+        gap = built.pair(a, b, flag, one) - built.pair(a, b, flag, two)
+        assert torch.allclose(
+            gap, (phi(one) - phi(two)) @ built.head[1].weight[0], atol=1e-5
+        )
+    # that difference trains the line part and the embeddings, not the first part
+    (built.pair(a, b, flag, one) - built.pair(a, b, flag, two)).sum().backward()
+    assert built.head[0].weight.grad is None or not built.head[0].weight.grad.any()
+    assert built.head[1].weight.grad.any()
+    with pytest.raises(ValueError, match="reference"):
+        built.pair(a, b, flag, block.one(0))
+
+
+def test_the_pair_feature_term_starts_at_zero_and_needs_its_features():
+    built, plain = model(head="linear", pair_features=True), model(head="linear")
+    expression, cells, mask = inputs()
+    line = built.tokens(expression, cells, mask).one(0)
+    u = built.gene_vectors()
+    a, b, flag = u[:4], u[4:8], torch.ones(4, dtype=torch.bool)
+    features = torch.randn(4, PAIR_WIDTH)
+    with torch.no_grad():
+        start = built.pair(a, b, flag, line, features=features)
+        assert torch.allclose(start, plain.pair(a, b, flag, line), atol=1e-6)
+        torch.nn.init.normal_(built.pair_term.weight, std=0.5)
+        assert torch.allclose(
+            built.pair(a, b, flag, line, features=features),
+            start + features @ built.pair_term.weight[0], atol=1e-5,
+        )  # fmt: skip
+    assert any(p is built.pair_term.weight for p in built.head_parameters())
+    with pytest.raises(ValueError, match="pair features"):
+        built.pair(a, b, flag, line)
+    with pytest.raises(ValueError, match="pair features"):
+        plain.pair(a, b, flag, line, features=features)

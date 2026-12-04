@@ -899,3 +899,54 @@ of the queue runs):
 - **Not shown.** Why the default with the state norm learns the line part and no Tx1 arm does (it differs in the
   input, the fusion and the length of stage one); which of the five changes lowered the bilinear form's line part
   (0.082 on validation in §9's run without them, 0.036 with them). One seed.
+
+## 16. Pair head in two parts and the cross-line loss on its line part (Gate 4, 2026-12-04)
+
+The question: does a head that holds the part of the score that is the same in every line apart from the part that
+the line gives make the score more specific to the line, and higher, in held-out lines? The design is in the
+[spec](specs/2026-12-02-sl-architecture-review-design.md), Gate 4 (approved 2026-12-04). The earlier form of these
+three parts (`line_term`: an MLP on a vector of the line, the pair-in-line features in it, a cross-line loss at
+weight 0.5; `git show a2bdeca:docs/04-sl-ranking-protocol.md` §19–§21) added +0.001 to +0.013.
+
+- **Head in two parts** (`model.head: decoupled`). With $\phi(x, y) = [x + y ; x \odot y]$ and $\bar V_g$ the
+  embedding of gene $g$ on the reference input (the fit lines' mean expression, no cells, no context input: the
+  `mean_input` control, the same in every line):
+
+  $$s(A, B, c) = \underbrace{w_p \cdot [\phi(\bar V_A, \bar V_B) ; \text{flag}] + b}_{s_\text{prior}(A, B)}
+  + \underbrace{w_d \cdot \big(\phi(V_A(c), V_B(c)) - \phi(\bar V_A, \bar V_B)\big)}_{\Delta s(A, B, c)}$$
+
+  130 weights (the linear head has 66; $w_d$ adds 64). $w_d$ starts as a copy of $w_p$, so the untrained head is the
+  linear head and stage one is the default's. $\Delta s$ is zero on the reference input at every state of the
+  weights, so the `mean_input` control of a run is $s_\text{prior}$. The difference of the scores of one pair in two
+  lines is the difference of $\Delta s$. No MLP and no vector of the line outside $V$.
+- **Cross-line loss on the model's score** (`stage_two.cross_line: {weight: 0.1, examples_per_step: 256}`): for a
+  pair that one study calls SL in training line $c^+$ and not SL in training line $c^-$,
+  $L = \text{BCE}(s) + 0.1 \cdot \text{mean softplus}\big(-[s(c^+) - s(c^-)]\big)$. $s_\text{prior}$ cancels, so the
+  loss reaches $w_d$ and $V$ and not $w_p$.
+- **Pair features of the line** (`model.pair_features: {wide_expression: data/sl_gene_in_line/v2/wide_expression}`):
+  $+\, w_x \cdot (x(A, B, c) - x(A, B, \text{reference}))$, $x$ the 12 `pair_in_line` values (the line's expression
+  of the paralogs and complex partners of the two genes, the silenced flags, the predicted dependency of the
+  partners); $w_x$ has 12 weights from zero, and the term is zero on the reference input.
+- **Runs** (seed 0, `--tag pairhead`, run ids `<config>_seed0_pairhead`): `head_linear` (the default at this code),
+  `head_decoupled`, `head_decoupled_cross_line`, `head_decoupled_pair_features`, and the head in two parts on two
+  other backbones, each beside the finished run of that backbone with the linear head: `head_decoupled_tx1` (Tx1
+  alone, `fusion_cell_mean_adapter`, blind to the line with the linear head, §15) and `head_decoupled_state_norm`
+  (the default with the norm on the basal state, §13, which holds the line part of GeneEffect).
+- **Checks, in this order** (harness `configs/sl/benchmark_pair_head.yaml`, Tables 5 and 8; §3):
+  1. *Does the score read the line?* The score on another line's input minus the own score (mean of four maps) is
+     below zero on validation, and `line_dependence` in `metrics.json` is below 0.99.
+  2. *Does the line part help in held-out lines?* The score minus the `mean_input` control ($s$ minus
+     $s_\text{prior}$) is above zero on validation. A gain on the training lines alone is a memory of the lines.
+  3. *Is the model above the default?* Arm minus `head_linear_seed0_pairhead` in the validation mean of the four
+     metrics, paired line bootstrap. Seeds 1 and 2 only for an arm that passes 1 to 3.
+  The 5 test lines without measured GeneEffect are reported and decide nothing.
+- **Record of the head** (`metrics.json` `head_parts`): the norm of $w_d$ over the norm of $w_p$ and their cosine
+  (1 and 1: one weight vector, the linear head; a ratio near 0: the line part of $V$ is not used for SL); with the
+  pair features, $w_x$.
+- **Inspection** (H20 `outputs/inspect/code/`, not in the repo; no change of the training): each run trains under
+  `inspect_train_head.py` (the step telemetry of §15, and at each epoch of stage two on the validation lines: the
+  two weight vectors, the share of the score's spread inside a line that $\Delta s$ gives, the rank correlation of
+  $s$ with $s_\text{prior}$, the four metrics of $s_\text{prior}$ alone). `inspect_nnsight_head.py` then reads the
+  finished model with nnsight: the score with the cell token, the state the fusion reads, the fused term or
+  $\Delta s$ replaced by the same site of another line, and the gradient of the line's SL loss at these sites.
+- **Results.** Launched 2026-12-04; not finished.

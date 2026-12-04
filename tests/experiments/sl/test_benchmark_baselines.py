@@ -665,3 +665,30 @@ def test_a_comparisons_interval_does_not_depend_on_the_other_rows():
         lines, [("b", "control"), ("a", "control")], groups, reps=200, seed=0
     )
     assert alone == [row for row in beside if row["scorer"] == "a"]
+
+
+def test_the_pair_head_config_names_only_scorers_the_harness_knows():
+    """SL protocol §16: every table and pair of configs/sl/benchmark_pair_head.yaml
+    resolves; six runs of the study, each with its score on the reference input
+    and on four other lines' inputs, and two finished runs with the linear head."""
+    from src.experiments.run_dir import REPO_ROOT
+
+    config = load_config(REPO_ROOT / "configs/sl/benchmark_pair_head.yaml")
+    tables, means = set(config["extra_scores"]), config["scorer_means"]
+    assert len(tables) == 38 and tables | set(means) <= set(benchmark_baselines.NAMES)
+    runs = {n for n in tables if n == "head_linear" or n.startswith("head_decoupled")}
+    runs = {n for n in runs if "_other_line" not in n and "_mean_input" not in n}
+    assert len(runs) == 6 and set(config["cross_line_ordering"]) == runs
+    assert set(means) == {f"{name}_other_lines" for name in runs}
+    assert {n for pair in config["paired_differences"] for n in pair} <= (
+        tables | set(means)
+    )
+    controls = (tables | set(means)) - runs
+    controls -= {"fusion_cell_mean_adapter", "head_linear_state_norm"}
+    assert len(controls) == 36 and controls <= benchmark_baselines.NOT_MODELS
+    assert not runs & benchmark_baselines.NOT_MODELS
+    for name in runs:
+        assert f"/{name}_seed0_pairhead/" in config["extra_scores"][name]
+        assert config["extra_scores"][f"{name}_mean_input"].endswith(
+            f"/{name}_seed0_pairhead/scores/embedding_mean_input.parquet"
+        )
