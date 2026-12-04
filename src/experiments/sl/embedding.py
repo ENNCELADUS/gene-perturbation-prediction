@@ -71,8 +71,8 @@ expression row of a line with cells and bulk RNA is that bulk RNA (its bulk read
 line itself never reads the row), and the rows are scaled on the fit lines with bulk
 RNA. ``components`` (``null``: the genes): the rows are read as that number of
 principal components, fitted on the same lines (``principal_components``): a map from
-6,523 genes learns the lines of the loss and not the map (SL protocol §13). Stage one's loss
-adds, on the lines of a block that are in ``Data.paired`` (two or more),
+6,523 genes learns the lines of the loss and not the map (SL protocol §13). Stage
+one's loss adds, on the lines of a block that are in ``Data.paired`` (two or more),
 
     weight * sum || B - T ||^2 / (sum || T ||^2 + sum || sg(B) ||^2)
     T = sg(D_cells) - its mean over those lines      B = D_bulk - its mean over them
