@@ -1,0 +1,27 @@
+# The knowledge stream at three seeds (architecture review, Gate 3; SL protocol §11): the two arms nearest a validation
+# gain at seed 0 (attention over the gene's knowledge tokens; the conditional adapter; both after the backbone) against
+# the default, each at seeds 0 to 2, at one run and at the mean of two seeds. No model is trained.
+# `.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_knowledge.yaml --run-id late_fusion_knowledge_seeds012` (CPU)
+kind: sl_late_fusion
+seed: 0
+output_root: outputs/sl
+task: late_fusion
+# the held-out rows and their labels: the scores table of the knowledge study's harness run
+rows: outputs/sl/benchmark_baselines/benchmark_knowledge_seed0/scores.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+top_k: 20
+bootstrap: 1000
+reference: default
+runs:
+  text, attention over the knowledge tokens:
+    - outputs/sl/embedding/knowledge_attention_seed0_knowledge/scores/embedding.parquet
+    - outputs/sl/embedding/knowledge_attention_seed1_knowledge/scores/embedding.parquet
+    - outputs/sl/embedding/knowledge_attention_seed2_knowledge/scores/embedding.parquet
+  text, conditional adapter:
+    - outputs/sl/embedding/knowledge_adapter_seed0_knowledge/scores/embedding.parquet
+    - outputs/sl/embedding/knowledge_adapter_seed1_knowledge/scores/embedding.parquet
+    - outputs/sl/embedding/knowledge_adapter_seed2_knowledge/scores/embedding.parquet
+  default:
+    - outputs/sl/embedding/head_linear_seed0_fusion/scores/embedding.parquet
+    - outputs/sl/embedding/head_linear_seed1_fusion/scores/embedding.parquet
+    - outputs/sl/embedding/head_linear_seed2_fusion/scores/embedding.parquet

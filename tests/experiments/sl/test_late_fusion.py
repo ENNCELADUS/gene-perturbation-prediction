@@ -64,4 +64,5 @@ def test_the_report_has_each_run_each_mean_of_two_and_their_difference(tmp_path)
     rows = {(d["row"], d["control"]) for d in metrics["differences"]}
     assert ("right + other", "right + right and other + other") in rows
     assert ("right + other", "right") in rows
+    assert {("other", "right"), ("other + other", "right + right")} <= rows
     assert "Table 5" in (out / "results.md").read_text()

@@ -7,7 +7,8 @@ mean of two scaled scores. For each arm of ``runs`` (its runs at several seeds):
 single runs, and the mean of each two of its seeds. For each two arms: the mean of
 each run of the one with each run of the other. A row of the report is the mean, over
 those members, of each line's metrics (the harness's ``line_records``: screens, then
-studies, then lines). Differences are per line, with the harness's line bootstrap.
+studies, then lines). Differences are per line, with the harness's line bootstrap; each arm is also
+compared with the ``reference`` arm, at one run and at the mean of two seeds.
 The agreement of two runs is the Spearman correlation of their scores in a line.
 
 ``rows``: a harness run's ``scores.parquet`` (it gives the held-out rows and labels).
@@ -144,6 +145,8 @@ def run(config: Mapping[str, Any], run_id: str) -> Path:
     arms = list(config["runs"])
     reference = config["reference"]
     contrasts = [(f"{a} + {a}", a) for a in arms]
+    for a in arms:  # an arm against the reference: one run, then the mean of two seeds
+        contrasts += [(a, reference), (f"{a} + {a}", f"{reference} + {reference}")]
     for a, b in combinations(arms, 2):
         cross = f"{a} + {b}"
         contrasts += [
