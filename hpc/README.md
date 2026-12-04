@@ -570,9 +570,12 @@ Native basal routing (SL protocol §13): the four arms, Tx1 alone with pseudo-ce
 at seeds 0 to 2 (one seed on each queue); then the three-seed report (CPU):
 
 ```bash
-for s in 0 1 2; do (setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag routing \
-  configs/sl/native_routing*.yaml configs/sl/head_linear.yaml configs/sl/fusion_cell_mean_adapter.yaml \
-  > outputs/launches/sl_embedding_routing_seed$s.log 2>&1 < /dev/null &); done
+CONFIGS="configs/sl/native_routing*.yaml configs/sl/head_linear.yaml configs/sl/fusion_cell_mean_adapter.yaml"
+# seed 0 on port 30757, seed 1 on port 30838; seed 2 in two shards (0/2 on port 30757, 1/2 on port 30838)
+(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed 0 --tag routing $CONFIGS \
+  > outputs/launches/sl_embedding_routing_seed0.log 2>&1 < /dev/null &)
+(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2 --seed 2 --shard 0/2 --tag routing $CONFIGS \
+  > outputs/launches/sl_embedding_routing_seed2_shard0.log 2>&1 < /dev/null &)
 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_native_routing.yaml --run-id late_fusion_native_routing_seeds012
 ```
 

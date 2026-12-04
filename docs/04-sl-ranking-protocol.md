@@ -560,7 +560,9 @@ Tx1 alone with pseudo-cells (§9)? Does a loss that aligns the two reads move wh
 lines with cells?
 
 - **Lines** (run records of §9): stage one has 928 fit lines, 366 with cells and 562 bulk-only; stage two has 44
-  training lines with cells and 37 bulk-only; 87 fit lines have cells and bulk RNA.
+  training lines with cells and 37 bulk-only. 341 fit lines have cells and bulk RNA (`counts.alignment_lines` of a
+  run; the 87 of §9's records are those of a check sample in the pseudo-cell cache); 39 SL training lines have
+  both; 27 bulk-only SL training lines have GeneEffect.
 - **Model** (`cells.mean_token_dropout: 1.0`, one subgroup, no `bulk_cell_embeddings`; `model.mean_token_fusion`;
   `model.input_norm: true`). $D = V - u$ is the part of $V$ that the line gives; $u_g$, $z$ and $w$ are shared.
 
@@ -605,6 +607,6 @@ lines with cells?
   `fusion_cell_mean_adapter`; 18 runs. Report: `configs/sl/late_fusion_native_routing.yaml` (three-seed means, each arm
   minus the default by line). The text reference is §11's stored mean (0.537 / 0.533 / 0.503, code `961e48f`).
 - **Result:** not yet (the runs were started on 2026-12-04).
-- **Limits, declared.** The line enters $D$ through 32 values, so the loss fits 87 points from a 6,523-value input.
+- **Limits, declared.** The line enters $D$ through 32 values, so the loss fits 341 points from a 6,523-value input.
   §10: $t_0$ alone and Tx1 alone make the same errors, and each line reads one of them; a difference under 0.01 is
   inside the interval of three seeds.
