@@ -606,10 +606,72 @@ lines with cells?
 - **Runs** (run ids `<config>_seed<N>_routing`, seeds 0 to 2): the four arms, and at the same code `head_linear` and
   `fusion_cell_mean_adapter`; 18 runs. Report: `configs/sl/late_fusion_native_routing.yaml` (three-seed means, each arm
   minus the default by line). The text reference is §11's stored mean (0.537 / 0.533 / 0.503, code `961e48f`).
-- **Result:** not yet (the runs were started on 2026-12-04).
-- **Limits, declared.** The line enters $D$ through 32 values, so the loss fits 341 points from a 6,523-value input.
-  §10: $t_0$ alone and Tx1 alone make the same errors, and each line reads one of them; a difference under 0.01 is
-  inside the interval of three seeds.
+- **Result, first run** (no `model.state_norm`; code `45f3d03`, H20 ports 30757 and 30838, 18 runs, none failed;
+  report run `late_fusion_native_routing_seeds012`; [record](../results/sl_native_routing_seed0/summary.html)). Mean
+  of three seeds; mean of the four metrics, then each arm minus the default by line (95% line bootstrap interval):
+
+  | Model | Val (17) | Test (16) | Test-5 | Arm − default, test | Arm − default, test-5 |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | Default, trained again at this code | **0.536** | **0.533** | **0.512** | | |
+  | Tx1 alone, pseudo-cells for the bulk-only lines (§9) | 0.532 | 0.529 | 0.489 | −0.004 [−0.019, +0.010] | −0.023 [−0.041, −0.004] |
+  | Native routing, one adapter for the two reads | 0.534 | **0.533** | 0.482 | −0.000 [−0.015, +0.014] | −0.030 [−0.055, −0.002] |
+  | Native routing, a fusion for each read | 0.529 | 0.528 | 0.483 | −0.005 [−0.018, +0.007] | −0.029 [−0.044, −0.012] |
+  | Native routing with the alignment loss | 0.533 | 0.527 | 0.488 | −0.006 [−0.017, +0.004] | −0.024 [−0.036, −0.013] |
+  | Native routing with the alignment loss and the text | 0.531 | 0.526 | 0.484 | −0.007 [−0.020, +0.004] | −0.029 [−0.042, −0.016] |
+
+  Every metric on the 16 test lines, then on the 5 (normalized AUPRC / AUROC / recall @ 10% / NDCG @ 10%): default
+  0.314 / 0.804 / 0.531 / 0.484 and 0.302 / 0.808 / 0.481 / 0.458; Tx1 alone 0.318 / 0.795 / 0.522 / 0.480 and 0.287 /
+  0.787 / 0.457 / 0.427; one adapter 0.321 / 0.794 / 0.532 / 0.485 and 0.282 / 0.779 / 0.451 / 0.417; a fusion for
+  each read 0.323 / 0.795 / 0.516 / 0.478 and 0.290 / 0.785 / 0.440 / 0.418; alignment 0.324 / 0.790 / 0.515 / 0.479
+  and 0.296 / 0.783 / 0.448 / 0.427; alignment and text 0.318 / 0.789 / 0.520 / 0.478 and 0.286 / 0.778 / 0.447 /
+  0.423.
+- **The defect the first run showed: a fusion that gives a line nothing.** In 7 of the 9 routing runs without the
+  text, the conditional adapter gives most lines one constant in the read of the cells (a fusion for each read:
+  seeds 1 and 2; alignment: seeds 0 and 2) or in the bulk read (one adapter: seeds 0 and 2): 200 to 336 of the 341
+  fit lines with the two inputs have no part of the line in $V$ (`host/checks_first_run.jsonl`). Cause, measured on
+  the checkpoints: the basal state has a norm of 110 to 280 (4 in a run without the defect); its term in each of the
+  16 hidden units is far below zero (median −16 to −47; the gene's term is within ±3), GELU gives exactly 0, and the
+  adapter's output is its bias. A unit at zero has no gradient, so the state does not come back. At the score level,
+  9 to 14 of the 16 test lines have the same score on another line's input. The gradient norm limit in stage one
+  does not prevent it (10 runs of the four arms with `stage_one.clip_norm: 1.0`, stopped by the user's decision: 284
+  and 177 of 341 lines in two of them). The alignment loss was thus not tested by the first run: in two of three
+  seeds its target was a constant. No selection saw the defect: the mean of the four metrics of the alignment arm
+  at its seed with 14 equal test lines is 0.527.
+- **Fix** (the user's decision of 2026-12-04): `model.state_norm`, an RMSNorm on the basal state before the fusion,
+  with `eps = 1`: $N(h) = g \odot h / \sqrt{\text{mean}(h^2) + 1}$. It is $h$ near zero, so the zero start of the
+  token maps holds (an RMSNorm with a small `eps` has a slope near 2,900 at $h = 0$), and its RMS is at most the gain.
+  On in the four routing arms; off in every other config. A run now records if its score reads the line
+  (`metrics.json` key `line_dependence`: the Spearman correlation of a line's score with its score on another line's
+  input, and the lines whose two scores are equal) and the share of lines without a line part in each read
+  (`cells_constant`, `bulk_constant` of `alignment`).
+- **Result with the fix, seed 0, development** (run ids `<config>_seed0_norm`, code `75dbf4e`; mean of the four
+  metrics; the default is `head_linear_seed0_routing`):
+
+  | Model (seed 0) | Val (17) | Test (16) | Test-5 | Lines without a line part | Largest training loss of a stage-one epoch | Score against the score on another line's input, test | Cosine of the two reads, own line / another line: fit lines | The same, SL training lines |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Default | **0.531** | 0.531 | **0.509** | | 2.01 | 0.921 | | |
+  | Tx1 alone, pseudo-cells, with the norm | 0.533 | **0.533** | 0.499 | | 0.27 | 0.998 | | |
+  | Native routing, one adapter, with the norm | 0.528 | 0.522 | 0.488 | 0 | 0.27 | 0.997 | 0.136 / 0.003 | −0.227 / −0.001 |
+  | Native routing, a fusion for each read, with the norm | 0.525 | 0.523 | 0.465 | 0 | 0.28 | 0.971 | −0.013 / 0.000 | 0.006 / 0.000 |
+  | Native routing with the alignment loss, with the norm | 0.528 | 0.526 | 0.478 | 0 | 0.28 | 0.991 | 0.764 / 0.000 | 0.074 / −0.000 |
+  | The same with the text | 0.529 | 0.529 | 0.479 | 0 | 0.28 | 0.958 | 0.768 / 0.000 | 0.072 / −0.003 |
+
+- **Reading.** (1) Over three seeds no routing arm is above the default; on the 5 test lines without measured
+  GeneEffect each is lower (−0.024 to −0.030, the intervals do not hold zero), as Tx1 alone is (−0.023). (2) The
+  first run is not a test of the alignment: the adapter gave most lines a constant (above). (3) With the norm no
+  line loses its part, stage one has no loss spike (0.27 to 0.28 against 1.9 to 5.1 in the arms with FiLM) and
+  trains 8 to 14 epochs. (4) With the norm the alignment loss does its work on the lines in the loss (cosine 0.764
+  for the own line against 0.000 for another line) and not on the SL training lines, which are never in it (0.074):
+  the bulk read learned the 341 lines, not the map (the declared limit). (5) At seed 0 no arm with the norm is
+  above the default (one seed: development, inside the seed effect). (6) A model that reads Tx1 through the adapter
+  gives nearly one ranking for every line: its score in a test line has a rank correlation of 0.99 to 1.00 with its
+  score on another line's input, with or without the norm; the default has 0.67 to 0.92. The four metrics do not
+  show this.
+- **Limits, declared.** One seed with the norm. The line enters $D$ through 32 values, so the loss fits 341 points
+  from a 6,523-value input. §10: $t_0$ alone and Tx1 alone make the same errors, and each line reads one of them.
+- **Open.** The alignment needs a form that holds on lines outside the loss (a smaller bulk map, a part of the paired
+  lines held out to stop on, or the loss on $h$ with one fusion). Seeds 1 and 2 of the arms with the norm are not run
+  (the user's decision: one seed first).
 
 ## 14. Weight averaging in stage two (2026-12-04)
 
@@ -627,4 +689,15 @@ nearer to that mean when it keeps an average of its weights and not the weights 
 - **Runs** (run ids `<config>_seed<N>_ema`, seeds 0 to 2): `ema_stage_two` (decay 0.999, about 5 epochs of 200 steps)
   and `head_linear` at the same code; report `configs/sl/late_fusion_ema.yaml` (the three-seed means, the arm minus
   the default by line, the agreement of two seeds).
-- **Result:** not yet (the runs were started on 2026-12-04).
+- **Result** (code `c4ccaf1`; the runs of seeds 0 and 1 finished, seed 2 was stopped by the user's decision of
+  2026-12-04, so this is two seeds and development only; mean of the four metrics, val / test / test-5):
+
+  | Model | Seed 0 | Seed 1 | Mean of the two seeds | Agreement of the two seeds, val / test |
+  | --- | ---: | ---: | ---: | ---: |
+  | Default | 0.531 / 0.531 / 0.509 | 0.547 / 0.540 / 0.515 | 0.539 / 0.536 / 0.512 | 0.723 / 0.751 |
+  | Default with averaged stage-two weights | 0.536 / 0.533 / 0.518 | 0.549 / 0.537 / 0.510 | 0.542 / 0.535 / 0.514 | 0.705 / 0.743 |
+
+- **Reading.** The average of the stage-two weights does not move the score (+0.003 / −0.001 / +0.002) and does not
+  raise the agreement of two seeds (0.705 / 0.743 against 0.723 / 0.751). Stage one of the two arms is the same run
+  for a seed, so the seed effect is not the noise of the steps of stage two or the choice of its epoch: it comes
+  from stage one and the start weights. The option stays off. *Limit:* two seeds, one decay.
