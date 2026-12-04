@@ -625,14 +625,15 @@ lines with cells?
   each read 0.323 / 0.795 / 0.516 / 0.478 and 0.290 / 0.785 / 0.440 / 0.418; alignment 0.324 / 0.790 / 0.515 / 0.479
   and 0.296 / 0.783 / 0.448 / 0.427; alignment and text 0.318 / 0.789 / 0.520 / 0.478 and 0.286 / 0.778 / 0.447 /
   0.423.
-- **The defect the first run showed: a fusion that gives a line nothing.** In 7 of the 9 routing runs without the
+- **The defect the first run showed: a fusion that gives a line nothing.** In 6 of the 9 routing runs without the
   text, the conditional adapter gives most lines one constant in the read of the cells (a fusion for each read:
   seeds 1 and 2; alignment: seeds 0 and 2) or in the bulk read (one adapter: seeds 0 and 2): 200 to 336 of the 341
   fit lines with the two inputs have no part of the line in $V$ (`host/checks_first_run.jsonl`). Cause, measured on
   the checkpoints: the basal state has a norm of 110 to 280 (4 in a run without the defect); its term in each of the
   16 hidden units is far below zero (median −16 to −47; the gene's term is within ±3), GELU gives exactly 0, and the
   adapter's output is its bias. A unit at zero has no gradient, so the state does not come back. At the score level,
-  9 to 14 of the 16 test lines have the same score on another line's input. The gradient norm limit in stage one
+  5 to 14 of the 16 test lines have the same score on another line's input in the four runs whose read of the
+  cells has the defect. The gradient norm limit in stage one
   does not prevent it (10 runs of the four arms with `stage_one.clip_norm: 1.0`, stopped by the user's decision: 284
   and 177 of 341 lines in two of them). The alignment loss was thus not tested by the first run: in two of three
   seeds its target was a constant. No selection saw the defect: the mean of the four metrics of the alignment arm
@@ -664,8 +665,8 @@ lines with cells?
   for the own line against 0.000 for another line) and not on the SL training lines, which are never in it (0.074):
   the bulk read learned the 341 lines, not the map (the declared limit). (5) At seed 0 no arm with the norm is
   above the default (one seed: development, inside the seed effect). (6) A model that reads Tx1 through the adapter
-  gives nearly one ranking for every line: its score in a test line has a rank correlation of 0.99 to 1.00 with its
-  score on another line's input, with or without the norm; the default has 0.67 to 0.92. The four metrics do not
+  gives nearly one ranking for every line: its score in a test line has a rank correlation of 0.97 to 1.00 with its
+  score on another line's input, with or without the norm (0.96 with the text); the default has 0.67 to 0.92. The four metrics do not
   show this.
 - **Limits, declared.** One seed with the norm. The line enters $D$ through 32 values, so the loss fits 341 points
   from a 6,523-value input. §10: $t_0$ alone and Tx1 alone make the same errors, and each line reads one of them.
