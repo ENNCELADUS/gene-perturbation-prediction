@@ -5,7 +5,7 @@
 # hidden units went to zero for most lines in a part of the seeds, and the score did not change with the line).
 # This arm: configs/sl/native_routing.yaml with the knowledge context of configs/sl/knowledge_adapter.yaml: the
 # Cellosaurus text changes the gene vector by the conditional adapter, trained after the backbone.
-# `hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed N --tag norm configs/sl/head_linear.yaml configs/sl/fusion_cell_mean_adapter.yaml configs/sl/native_routing*.yaml`
+# `hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed N --tag align configs/sl/head_linear.yaml configs/sl/fusion_cell_mean_adapter.yaml configs/sl/native_routing*.yaml`
 # (seeds 0 to 2; the default trained again at the same code is the reference).
 kind: sl_embedding
 seed: 0
@@ -30,8 +30,9 @@ cell_embeddings: data/tx1_basal_embeddings/v2_all/real
 # bulk_cell_embeddings: the cache of the bulk-only lines' pseudo-cells, or null (such a line reads no cell); model.fusion:
 # how a gene vector and the basal state it reads are fused (SL protocol §9)
 bulk_cell_embeddings: null
-# alignment: null, or the weight of the alignment loss of the two reads (0: none, the telemetry alone)
-alignment: {weight: 1.0}
+# alignment: null, or the weight of the alignment loss of the two reads (0: none, the telemetry alone) and the
+# number of principal components the bulk RNA is read as (null: its genes)
+alignment: {weight: 1.0, components: 64}
 top_k: 20
 # head: the pair head's form (src/model/sl_embedding.py, HEADS); gene_context_inputs: values of each gene in the line, which
 # enter the basal state the gene reads; context_inputs: vectors of the line with their merge layer (none here)

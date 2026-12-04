@@ -1656,13 +1656,15 @@ ROUTED_CONFIG = CONFIG | {
 def routed_world(weight: float) -> embedding.Data:
     """``world`` with the native routing (a line with cells reads its cells alone)
     and the alignment: 30 fit lines with cells have the two inputs, the 8 SL
-    training lines are the check lines, and no bulk-only SL training line."""
+    training lines are the check lines, 10 more fit lines with cells are held out
+    of the loss, and no bulk-only SL training line."""
     data, *_ = world()
     return dataclasses.replace(
         data,
         mean_token_dropout=1.0,
         alignment=weight,
         paired=torch.arange(30),
+        paired_held=torch.arange(30, 40),
         paired_check=data.stop,
         bulk_stop=torch.tensor([], dtype=torch.long),
     )
@@ -1686,7 +1688,7 @@ def test_the_alignment_loss_starts_at_zero_and_trains_the_bulk_read_alone():
                   model.fusion["adapter"][-1]):  # fmt: skip
         torch.nn.init.normal_(layer.weight, std=0.5)
     alignment = loss(1.0) - loss(0.0)
-    assert alignment > 0
+    assert 0 < alignment < 2  # the loss has no unit: from 0 to 2
     alignment.backward()
     moved = {name for name, p in model.named_parameters()
              if p.grad is not None and p.grad.abs().sum() > 0}  # fmt: skip
@@ -1718,6 +1720,7 @@ def test_the_alignment_loss_moves_the_bulk_read_to_the_read_of_the_cells():
             model, data, ROUTED_CONFIG, torch.Generator().manual_seed(0)
         )
         assert history[0]["alignment"]["fit"]["lines"] == 30
+        assert history[0]["alignment"]["held"]["lines"] == 10
         assert history[0]["bulk_stop_loss"] is None
         record = embedding.alignment_telemetry(model, data, data.paired_check)
         assert record["lines"] == 8 and all(
@@ -1744,8 +1747,14 @@ def test_each_native_routing_arm_is_the_arm_before_with_one_change(tmp_path: Pat
     shared = load(Path("configs/sl/native_routing_shared_adapter.yaml"))
     assert shared == parent | {
         "bulk_cell_embeddings": None,
-        "alignment": {"weight": 0.0},
+        "alignment": {"weight": 0.0, "components": 64},
         "model": parent["model"] | {"input_norm": True, "state_norm": True},
+    }
+    both = load(Path("configs/sl/native_routing_shared_adapter_alignment.yaml"))
+    assert both == shared | {"alignment": {"weight": 1.0, "components": 64}}
+    default = load(Path("configs/sl/head_linear.yaml"))
+    assert load(Path("configs/sl/head_linear_state_norm.yaml")) == default | {
+        "model": default["model"] | {"state_norm": True}
     }
     normed = load(Path("configs/sl/fusion_cell_mean_adapter_state_norm.yaml"))
     assert normed == parent | {"model": parent["model"] | {"state_norm": True}}
@@ -1753,7 +1762,7 @@ def test_each_native_routing_arm_is_the_arm_before_with_one_change(tmp_path: Pat
     film = {"model": shared["model"] | {"mean_token_fusion": "film"}}
     assert plain == shared | film
     aligned = load(Path("configs/sl/native_routing.yaml"))
-    assert aligned == plain | {"alignment": {"weight": 1.0}}
+    assert aligned == plain | {"alignment": {"weight": 1.0, "components": 64}}
     text = load(Path("configs/sl/native_routing_text.yaml"))
     knowledge = load(Path("configs/sl/knowledge_adapter.yaml"))["model"]
     assert text == aligned | {
@@ -1764,6 +1773,7 @@ def test_each_native_routing_arm_is_the_arm_before_with_one_change(tmp_path: Pat
     for old, new, message in (
         ("mean_token_dropout: 1.0", "mean_token_dropout: 0.5", "one basal input"),
         ("weight: 1.0", "weight: -1", "alignment.weight"),
+        ("components: 64", "components: 0", "alignment.components"),
         ("mean_token_fusion: film", "mean_token_fusion: sum", "mean_token_fusion"),
     ):
         assert old in source
@@ -1815,3 +1825,23 @@ def test_line_dependence_counts_the_lines_the_score_does_not_read():
     out = embedding.line_dependence(rows, own, other)
     assert out["val"] == {"lines": 2, "spearman": 0.0, "equal_lines": 1}
     assert out["test"]["equal_lines"] == 0 and out["test"]["spearman"] == 1.0
+
+
+def test_bulk_components_are_fitted_and_scaled_on_the_named_lines():
+    rng = np.random.default_rng(0)
+    frame = pd.DataFrame(
+        rng.normal(size=(12, 6)) @ rng.normal(size=(6, 6)),
+        index=[f"L{i}" for i in range(12)], columns=list("ABCDEF"),
+    )  # fmt: skip
+    lines = list(frame.index[:8])
+    out = embedding.bulk_components(frame, lines, 3)
+    assert out.shape == (12, 3) and list(out.index) == list(frame.index)
+    assert np.allclose(out.loc[lines].std(axis=0, ddof=0), 1.0)
+    assert np.allclose(out.loc[lines].mean(axis=0), 0.0, atol=1e-9)
+    # a line outside the named lines does not change the components of the others
+    moved = frame.copy()
+    moved.loc["L11"] += 100.0
+    again = embedding.bulk_components(moved, lines, 3)
+    assert np.allclose(again.loc[lines], out.loc[lines])
+    with pytest.raises(ValueError, match="components"):
+        embedding.bulk_components(frame, lines, 9)

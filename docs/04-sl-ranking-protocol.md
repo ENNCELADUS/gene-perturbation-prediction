@@ -673,6 +673,29 @@ lines with cells?
   gives nearly one ranking for every line: its score in a test line has a rank correlation of 0.97 to 1.00 with its
   score on another line's input, with or without the norm (0.96 with the text); the default has 0.67 to 0.92. The four metrics do not
   show this.
+- **Health of the models with the norm** (seed 0, `host/health.jsonl` of the record; probe code not in the repo). No
+  GELU unit gives 0 for every input, in any layer of any of the five runs; the adapter has no output at 0 (in the
+  first run's alignment arm at seed 0: 33% of its outputs). Every trained module has a gradient, and stage one has no
+  loss spike. *Not healthy:* the token maps still give a state with a norm of 70 to 310 before the norm (the default:
+  6), so the norm reads its direction alone and the gradient into the two token maps is 15 to 60 times smaller than
+  in the default (cell token map 0.004 to 0.014 against 0.22). No further norm layer is indicated; the arm
+  `head_linear_state_norm` tests the norm on the default.
+- **Can the alignment hold outside the loss? Yes** (the same record): a ridge map from the bulk RNA to the mean Tx1
+  cell embedding, fitted on four fifths of the 341 lines, gives on the fifth left out a cosine of 0.51 for the own
+  line and 0.00 for another line, and the own line is the nearest of its fold (about 68 lines) for 62% (all genes,
+  ridge strength 7,265) to 67% (128 components); 64 components give 0.49 and 65%. The model's bulk read had 0.07.
+- **Second fix: the alignment** (code after `75dbf4e`; `alignment: {weight, components}`). (1) *A loss without a
+  unit.* The first loss was a squared error of $D$, whose mean square is $10^{-5}$ to $10^{-3}$: against a GeneEffect
+  loss of 0.18 it had almost no weight in stage one (cosine 0.02 to 0.06 on its own lines at the end of stage one).
+  Now, on the lines of a block in the loss (two or more), with $T = \text{sg}(D_{sc})$ and $B = D_b$, each less its
+  mean over those lines: $\lambda \sum \lVert B - T \rVert^2 / (\sum \lVert T \rVert^2 + \sum \lVert \text{sg}(B) \rVert^2)$,
+  0 for equal parts and 1 when one read gives the lines nothing. (2) *Bulk RNA as 64 principal components*
+  (`bulk_components`, fitted on the fit lines with bulk RNA): the basal mean token map has 25,120 parameters in
+  place of 1,678,368. (3) *Lines held out of the loss:* every fifth fit line with the two inputs (68 of 341) is never
+  in the loss, and the telemetry reads it (`held`). (4) One more arm, `native_routing_shared_adapter_alignment`: one
+  adapter for the two reads with the loss; FiLM cannot give the part of the line that the adapter gives (it is linear
+  in the gene vector), one fusion can.
+- **Result of the second fix:** not yet (seed 0, run ids `<config>_seed0_align`).
 - **Limits, declared.** One seed with the norm. The line enters $D$ through 32 values, so the loss fits 341 points
   from a 6,523-value input. §10: $t_0$ alone and Tx1 alone make the same errors, and each line reads one of them.
 - **Open.** The alignment needs a form that holds on lines outside the loss (a smaller bulk map, a part of the paired
