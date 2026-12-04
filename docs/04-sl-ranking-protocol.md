@@ -256,7 +256,7 @@ all 80 SL training lines?
   ```
 
 - **Runs** (run ids `<config>_seed<N>_fusion`, code `b110bff`, H20; harness `configs/sl/benchmark_fusion.yaml`, run
-  `benchmark_fusion_seed0`): 13 runs at seed 0; seeds 1 and 2 for the default, the Hadamard arm of each backbone,
+  `benchmark_fusion_seed0`, [record](../results/sl_fusion_seed0/summary.html)): 13 runs at seed 0; seeds 1 and 2 for the default, the Hadamard arm of each backbone,
   `fusion_token_film` and `fusion_cell_mean_adapter`.
 - **Result at seed 0** (validation 17 lines: four metrics + mean; test 16 lines: normalized AUPRC + mean of the four;
   the 5 test lines without measured GeneEffect: mean of the four):
@@ -293,9 +293,9 @@ all 80 SL training lines?
   | Run | Val mean | Test norm. AUPRC | Test mean (range) | Test-5 mean |
   | --- | ---: | ---: | ---: | ---: |
   | `head_linear` | 0.533 | 0.317 | **0.532** (0.525–0.543) | **0.511** |
-  | `fusion_token_hadamard` | 0.537 | 0.307 | 0.519 (0.507–0.533) | 0.487 |
+  | `fusion_token_hadamard` | 0.537 | 0.306 | 0.519 (0.507–0.533) | 0.487 |
   | `fusion_token_film` | **0.540** | 0.310 | 0.525 (0.521–0.531) | 0.492 |
-  | `fusion_cell_mean_hadamard` | 0.527 | 0.306 | 0.521 (0.513–0.526) | 0.488 |
+  | `fusion_cell_mean_hadamard` | 0.527 | 0.306 | 0.521 (0.513–0.526) | 0.489 |
   | `fusion_cell_mean_adapter` | 0.532 | **0.321** | 0.531 (0.524–0.538) | 0.491 |
 
 - **Reading.** (1) No arm with one basal input beats the default over three seeds. (2) On $t_0$ alone no fusion beats
@@ -315,7 +315,8 @@ counts (pseudo-bulk and Tx1 of the same cells; on a bulk-only line, pseudo-cells
   of one arm (3 pairs); one run of each of two arms (9 pairs). A row is the mean over its members of each line's
   metrics. Agreement is the Spearman correlation of two runs' scores in a line. Runs: §9's `fusion_token_film`,
   `fusion_cell_mean_adapter` and `head_linear` at seeds 0 to 2.
-- **Result** (run `late_fusion_seeds012`, code `53aab9c`, H20 `outputs/sl/late_fusion/`; mean of the four metrics):
+- **Result** (run `late_fusion_seeds012`, code `53aab9c`, H20 `outputs/sl/late_fusion/`,
+  [record](../results/sl_fusion_seed0/summary.html); mean of the four metrics):
 
   | Score | Val (17) | Test (16) | Test-5 | Agreement, val / test |
   | --- | ---: | ---: | ---: | ---: |
