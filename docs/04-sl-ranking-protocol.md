@@ -224,3 +224,125 @@ second-order read (soft subgroups keeping their spread) above the first-order re
   test). (3) The wider map on the mean beats the narrow raw-cell readout on validation (0.518 vs 0.508) and stage one
   (0.068 vs 0.018), not on test. No arm beats $t_0$, so no seeds 1–2 run; next is Gate 2 Track B (Tx1-3B embeddings for
   bulk-only lines and fusion layers on two 80-line backbones).
+
+## 9. Fusion of a gene vector with the basal state (Gate 2, Track B)
+
+Architecture review Gate 2, Track B ([spec](specs/2026-12-02-sl-architecture-review-design.md)): does a fusion layer
+other than $V(g, c) = u_g \odot h_g(c)$ make the Tx1 read useful, when the bulk-like read and the Tx1 read both train on
+all 80 SL training lines?
+
+- **Tx1-3B for the bulk-only lines** (`bulk_cell_embeddings`; cache `data/tx1_basal_embeddings/v2_bulk/real`, step
+  `bulk_tx1` of `hpc/run.sh sl-gene-in-line`, [card](data/gene-in-line-features.md)): a bulk-only line reads the mean
+  Tx1-3B embedding of 32 pseudo-cells, each a multinomial draw of 12,500 counts from the line's DepMap TPM. TPM, not
+  raw read counts (user decision of 2026-12-03: the raw-count draw has the larger offset from the single-cell
+  embeddings). The loader moves the pseudo-cells by the offset between the two inputs, fitted on stage one's fit lines
+  that have both (`bulk_cell_centre`). Check on 110 lines with both inputs (`report.json`, telemetry): the correlation
+  of a line's pseudo-cell mean with its own single-cell mean is 0.54, with another line −0.00; the own line is the
+  nearest for 77%.
+- **Backbones** (each is `head_linear` with the stated change; 80 training lines; linear pair head):
+  - Basal mean token alone (`fusion_token_*`): `cell_embeddings: null`, $h_g(c) = t_0$.
+  - Mean cell embedding alone (`fusion_cell_mean_*`): one subgroup through the wider map
+    (`RMSNorm → 2560 → 256 → GELU → 32`), `mean_token_dropout: 1.0`, `bulk_cell_embeddings`; no $t_0$ on any line.
+- **Fusions** (`model.fusion`, `fuse` in `src/model/sl_embedding.py`; hidden width and rank 64, adapter bottleneck 16;
+  $z = \sum_k V_k$ in every form; a gene without a vector keeps $V = 0$):
+
+  ```text
+  hadamard     u ⊙ h                                             (the base)
+  concat_mlp   MLP([u ; h]), one hidden layer, zero last layer
+  film         (1 + γ(h)) ⊙ u + β(h)
+  adaln_zero   u + α(h) ⊙ FFN((1 + γ(h)) ⊙ LN(u) + β(h))
+  bilinear     W_o((P_u u) ⊙ (P_h h))
+  adapter      u + W_up(GELU(W_down([u ; h]))), zero W_up
+  ```
+
+- **Runs** (run ids `<config>_seed<N>_fusion`, code `b110bff`, H20; harness `configs/sl/benchmark_fusion.yaml`, run
+  `benchmark_fusion_seed0`): 13 runs at seed 0; seeds 1 and 2 for the default, the Hadamard arm of each backbone,
+  `fusion_token_film` and `fusion_cell_mean_adapter`.
+- **Result at seed 0** (validation 17 lines: four metrics + mean; test 16 lines: normalized AUPRC + mean of the four;
+  the 5 test lines without measured GeneEffect: mean of the four):
+
+  | Run | Norm. AUPRC | AUROC | Recall @ 10% | NDCG @ 10% | Val mean | Test norm. AUPRC | Test mean | Test-5 mean |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | `head_linear` ($t_0$ and raw Tx1 cells, narrow map, Hadamard) | 0.298 | 0.808 | 0.538 | 0.486 | 0.533 | **0.335** | **0.543** | **0.517** |
+  | `fusion_token_hadamard` | **0.312** | 0.813 | 0.536 | **0.494** | **0.539** | 0.323 | 0.533 | 0.499 |
+  | `fusion_token_concat_mlp` | 0.239 | 0.810 | 0.527 | 0.451 | 0.507 | 0.242 | 0.487 | 0.499 |
+  | `fusion_token_film` | 0.300 | 0.811 | 0.540 | 0.491 | 0.536 | 0.307 | 0.521 | 0.491 |
+  | `fusion_token_adaln_zero` | 0.295 | 0.799 | 0.517 | 0.468 | 0.520 | 0.329 | 0.533 | 0.500 |
+  | `fusion_token_bilinear` | 0.270 | **0.816** | 0.542 | 0.462 | 0.523 | 0.289 | 0.513 | 0.477 |
+  | `fusion_token_adapter` | 0.301 | 0.804 | 0.528 | 0.488 | 0.530 | 0.316 | 0.519 | 0.492 |
+  | `fusion_cell_mean_hadamard` | 0.266 | 0.809 | 0.515 | 0.460 | 0.513 | 0.290 | 0.513 | 0.487 |
+  | `fusion_cell_mean_concat_mlp` | 0.277 | 0.812 | 0.533 | 0.475 | 0.524 | 0.278 | 0.515 | 0.485 |
+  | `fusion_cell_mean_film` | 0.290 | 0.802 | 0.528 | 0.477 | 0.524 | 0.315 | 0.522 | 0.488 |
+  | `fusion_cell_mean_adaln_zero` | 0.284 | 0.791 | 0.499 | 0.459 | 0.508 | 0.302 | 0.513 | 0.502 |
+  | `fusion_cell_mean_bilinear` | 0.277 | 0.811 | 0.536 | 0.470 | 0.524 | 0.285 | 0.521 | 0.485 |
+  | `fusion_cell_mean_adapter` | 0.299 | 0.815 | **0.545** | 0.490 | 0.537 | 0.318 | 0.524 | 0.480 |
+
+- **Paired differences in `four_metric_mean` at seed 0 (val / test):**
+  - Token backbone, each fusion minus Hadamard: concat and MLP −0.032 [−0.063, −0.003] / −0.046 [−0.084, −0.005]; FiLM
+    −0.003 [−0.020, +0.015] / −0.012 [−0.023, +0.000]; AdaLN-Zero −0.019 [−0.041, −0.000] / +0.000 [−0.016, +0.018];
+    bilinear −0.016 [−0.034, +0.002] / −0.020 [−0.037, −0.004]; adapter −0.009 [−0.025, +0.005] / −0.013 [−0.029, +0.002].
+  - Cell-mean backbone, each fusion minus Hadamard: concat and MLP +0.011 [−0.014, +0.042] / +0.002 [−0.022, +0.030];
+    FiLM +0.012 [−0.019, +0.047] / +0.010 [−0.014, +0.034]; AdaLN-Zero −0.004 [−0.035, +0.030] / +0.000 [−0.025, +0.025];
+    bilinear +0.011 [−0.010, +0.037] / +0.008 [−0.012, +0.038]; adapter +0.025 [+0.001, +0.053] / +0.012 [−0.010, +0.035].
+  - Backbones: cell-mean Hadamard minus token Hadamard −0.026 [−0.052, −0.003] / −0.020 [−0.042, −0.001]; cell-mean
+    adapter minus token adapter +0.007 [−0.003, +0.019] / +0.005 [−0.011, +0.022]; token Hadamard minus `head_linear`
+    +0.006 [−0.008, +0.018] / −0.010 [−0.024, +0.003]; cell-mean Hadamard minus `head_linear` −0.020 [−0.042, +0.001] /
+    −0.030 [−0.053, −0.008].
+- **Three seeds** (mean of seeds 0 to 2, from each run's `metrics.json`; the range is over the seeds):
+
+  | Run | Val mean | Test norm. AUPRC | Test mean (range) | Test-5 mean |
+  | --- | ---: | ---: | ---: | ---: |
+  | `head_linear` | 0.533 | 0.317 | **0.532** (0.525–0.543) | **0.511** |
+  | `fusion_token_hadamard` | 0.537 | 0.307 | 0.519 (0.507–0.533) | 0.487 |
+  | `fusion_token_film` | **0.540** | 0.310 | 0.525 (0.521–0.531) | 0.492 |
+  | `fusion_cell_mean_hadamard` | 0.527 | 0.306 | 0.521 (0.513–0.526) | 0.488 |
+  | `fusion_cell_mean_adapter` | 0.532 | **0.321** | 0.531 (0.524–0.538) | 0.491 |
+
+- **Reading.** (1) No arm with one basal input beats the default over three seeds. (2) On $t_0$ alone no fusion beats
+  the Hadamard product at seed 0; on the mean cell embedding alone the conditional adapter does on validation. (3) With
+  the wider map, the pseudo-cells of the bulk-only lines and the adapter, Tx1 alone ties the default on the 16 test
+  lines (0.531 vs 0.532; test normalized AUPRC 0.321 vs 0.317, seeds 0.318–0.323 vs 0.297–0.335). Thus Tx1 is not
+  without use: in the default the narrow map and $t_0$ hid it (§7). (4) The default stays the base.
+
+## 10. The two basal inputs together: late fusion without training (Gate 2)
+
+Architecture review Gate 2 ([spec](specs/2026-12-02-sl-architecture-review-design.md)): before any model that reads
+$t_0$ and the wider Tx1 read together, what can the two inputs add to each other? The two are two encoders of the same
+counts (pseudo-bulk and Tx1 of the same cells; on a bulk-only line, pseudo-cells drawn from the TPM that $t_0$ reads).
+
+- **Method** (`src/experiments/sl/late_fusion.py`, `configs/sl/late_fusion.yaml`; no training): each run's score is
+  scaled to zero mean and unit SD in a line; a fused score is the mean of two scaled scores. Rows: one run; two seeds
+  of one arm (3 pairs); one run of each of two arms (9 pairs). A row is the mean over its members of each line's
+  metrics. Agreement is the Spearman correlation of two runs' scores in a line. Runs: §9's `fusion_token_film`,
+  `fusion_cell_mean_adapter` and `head_linear` at seeds 0 to 2.
+- **Result** (run `late_fusion_seeds012`, code `53aab9c`, H20 `outputs/sl/late_fusion/`; mean of the four metrics):
+
+  | Score | Val (17) | Test (16) | Test-5 | Agreement, val / test |
+  | --- | ---: | ---: | ---: | ---: |
+  | $t_0$ alone, FiLM: one run | 0.540 | 0.525 | 0.492 | |
+  | Tx1 alone, adapter: one run | 0.532 | 0.531 | 0.491 | |
+  | Default: one run | 0.533 | 0.532 | 0.511 | |
+  | $t_0$ alone, two seeds | **0.555** | 0.535 | 0.501 | 0.673 / 0.713 |
+  | Tx1 alone, two seeds | 0.543 | 0.542 | 0.501 | 0.670 / 0.739 |
+  | Default, two seeds | 0.547 | **0.546** | **0.520** | 0.693 / 0.722 |
+  | $t_0$ alone + Tx1 alone | 0.552 | 0.539 | 0.498 | 0.656 / 0.704 |
+  | $t_0$ alone + default | 0.552 | 0.541 | 0.510 | 0.659 / 0.689 |
+  | Tx1 alone + default | 0.549 | 0.545 | 0.508 | 0.657 / 0.697 |
+
+- **Paired differences in `four_metric_mean` (val / test / test-5; line bootstrap, the three seeds held fixed):**
+  - ($t_0$ + Tx1) minus the mean of the two two-seed rows: +0.003 [+0.001, +0.005] / +0.000 [−0.002, +0.002] /
+    −0.003 [−0.005, −0.001].
+  - ($t_0$ + Tx1) minus the mean of the two single runs: +0.016 [+0.012, +0.020] / +0.011 [+0.006, +0.015] /
+    +0.006 [−0.001, +0.013].
+  - ($t_0$ + Tx1) minus the default, two seeds: +0.005 [−0.006, +0.017] / −0.007 [−0.017, +0.006] /
+    −0.022 [−0.036, −0.009].
+  - Two seeds minus one run: $t_0$ alone +0.015 [+0.011, +0.019] / +0.010 [+0.006, +0.014]; Tx1 alone
+    +0.011 [+0.006, +0.015] / +0.011 [+0.005, +0.016]; default +0.014 [+0.010, +0.018] / +0.013 [+0.010, +0.017].
+- **Reading.** (1) The mean of the two inputs equals a two-seed mean of one input: the two inputs make the same errors,
+  and a second input adds what a second seed adds. (2) Two runs with different inputs agree almost as much as two seeds
+  of one run. (3) Two seeds of one run agree at only 0.67 to 0.74, and a two-seed mean is above one run by +0.010 to
+  +0.015 for every arm: the seed is the largest source of error this study measured. (4) The two-seed mean of the
+  default is the best row on both test sets.
+- **Decision** (user, 2026-12-04): the eight runs of a joint model of the two inputs (spec, "Gate 2, the two basal
+  inputs together") are not run. *Limit:* a mean of scores cannot show an interaction of the two inputs that only a
+  joint model learns. The default stays the base; Gate 2 is closed.

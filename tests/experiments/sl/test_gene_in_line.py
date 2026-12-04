@@ -587,7 +587,7 @@ def test_protein_and_methylation_caches_hold_one_value_for_each_gene(tmp_path):
 
 
 def test_pseudo_cells_are_integer_draws_in_proportion_to_tpm():
-    """SL protocol §28: a pseudo-cell of a bulk profile has ``depth`` counts, drawn
+    """SL protocol §9: a pseudo-cell of a bulk profile has ``depth`` counts, drawn
     with the gene probabilities of the profile's TPM."""
     tpm = np.array([0.0, 10.0, 30.0, 60.0])
     cells = gene_in_line.bulk_pseudo_cells(tpm, 200, 1000, np.random.default_rng(0))

@@ -66,7 +66,7 @@ in a subgroup. With one subgroup ``a_g = t_1`` and every spread term is 0: the m
 reads the mean cell embedding.
 
 ``V(g, c)`` is ``fuse(u_g, h_g(c))``, in one of six forms (``FUSIONS``; SL protocol
-§28). ``z`` is the sum of ``V`` in each form, and a zero ``u`` (no gene) gives a zero
+§9). ``z`` is the sum of ``V`` in each form, and a zero ``u`` (no gene) gives a zero
 ``V``:
 
     hadamard     u * h                                     (the form of the lines above)

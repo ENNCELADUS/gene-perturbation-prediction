@@ -22,7 +22,7 @@ prints every command's arguments.
 | `sl-embedding-queue` | a queue of `sl-embedding` runs, one process for each listed GPU (a GPU listed twice runs two); run id `<config file name>_seed<N>` (`--seed N` replaces the config's seed; `--tag TAG` adds `_TAG`); a finished run is skipped; `--shard I/N` splits one list between containers (`sl.embedding_queue`) | the listed GPUs | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-slidr` | SLIdR, ported to Python, scores for `sl-baselines` (`sl.slidr`) | CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 | `sl-pie-pass` | PIE's predicted profile changes that the `pie_change` cache of `sl-gene-in-line` reads (`sl.pie_pass`) | PIE on GPUs (`.venv-pie`) | [SL benchmark baselines](#sl-benchmark-baselines) |
-| `sl-gene-in-line` | the gene-in-line caches of the SL model: Tx1-3B's gene embeddings, PIE's predicted changes, wide expression, spread over cells, paralog and complex buffers, DepMap mutations and copy number; and the context-input tables (`line_cellosaurus_text`, `line_lineage` and the other `line_*` steps) (`sl.gene_in_line`) | Tx1-3B on GPUs; the others on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
+| `sl-gene-in-line` | the gene-in-line caches of the SL model: Tx1-3B's gene embeddings, PIE's predicted changes, wide expression, spread over cells, paralog and complex buffers, DepMap mutations and copy number, the cell-embedding cache of the bulk-only lines (`bulk_tx1`); and the context-input tables (`line_cellosaurus_text`, `line_lineage` and the other `line_*` steps) (`sl.gene_in_line`) | Tx1-3B on GPUs; the others on CPU | [SL benchmark baselines](#sl-benchmark-baselines) |
 
 GPU use, measured on 30838 in October 2026 (one H20 per job unless noted; SM is `nvidia-smi dmon`'s busy share):
 
@@ -229,7 +229,8 @@ Stage one and stage two are separate (decision 2026-11-04). The stage-one benchm
 2026-11-12, stage two reads the SL backbone's GeneEffect table, fitted without the SL held-out lines (below).
 `configs/sl/benchmark_auprc_selection.yaml` is the harness config of every run below under the selection
 rule of 2026-12-02; `configs/sl/benchmark_basal_input.yaml` is the one of the basal input gate (SL protocol §7);
-`configs/sl/benchmark_cell_embedding.yaml` is the one of the cell-embedding representation comparison (SL protocol §8).
+`configs/sl/benchmark_cell_embedding.yaml` is the one of the cell-embedding representation comparison (SL protocol §8)
+and `configs/sl/benchmark_fusion.yaml` the one of the fusion study (SL protocol §9).
 The harness compares arms by the mean of the four validation metrics (Tables 5 and 8 of its report, SL protocol
 §3). The harness configs of the earlier studies are removed; read one with
 `git show c15f2c9:configs/sl/<name>.yaml`.
@@ -516,6 +517,20 @@ harness. The soft subgroups read `hvg.npy` beside each line's `embeddings.npy` i
 hpc/run.sh sl-baselines configs/sl/benchmark_cell_embedding.yaml --run-id benchmark_cell_embedding_seed0
 ```
 
+The fusion study (SL protocol §9), on the 80 training lines. First the cell-embedding cache of the bulk-only lines
+(`data/tx1_basal_embeddings/v2_bulk/real`: Tx1-3B on 32 pseudo-cells drawn from each line's DepMap TPM; one process
+for each GPU; a line in the cache is skipped; the last shard to end writes `report.json`, the check against the
+single-cell embeddings of the same lines), then the default and six fusions on each of two backbones, then their
+harness:
+
+```bash
+for i in 0 1 2 3; do (CUDA_VISIBLE_DEVICES=$i OMP_NUM_THREADS=8 setsid nohup hpc/run.sh sl-gene-in-line \
+  configs/sl/gene_in_line.yaml --steps bulk_tx1 --shard $i/4) > outputs/launches/bulk_tx1_shard$i.log 2>&1 < /dev/null & done
+(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --tag fusion \
+  configs/sl/head_linear.yaml configs/sl/fusion_*.yaml) > outputs/launches/sl_embedding_fusion.log 2>&1 < /dev/null &
+hpc/run.sh sl-baselines configs/sl/benchmark_fusion.yaml --run-id benchmark_fusion_seed0
+```
+
 The runs of 2026-11-26 chose the phase of stage two by the rule of that date (line specificity within one
 standard error of the best validation recall; since 2026-12-01 the phase has the highest validation recall, SL
 protocol §3). The eleven runs of the 2026-11-24/25 cross-line studies (archived `a2bdeca` §20–§21) were
@@ -734,8 +749,7 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 hpc/run.sh sl-target-
 
 `src.experiments.sl.late_fusion` (no `hpc/run.sh` command) fuses finished SL runs without training: the mean of two
 runs' scores, each scaled in a line. It reports each arm's single runs, the mean of two seeds of an arm and the mean of
-two arms, with per-line differences and the agreement of two runs (architecture review, Gate 2, the two basal inputs
-together). It reads a harness run's `scores.parquet` for the held-out rows. Outputs:
+two arms, with per-line differences and the agreement of two runs (SL protocol §10). It reads a harness run's `scores.parquet` for the held-out rows. Outputs:
 `outputs/sl/late_fusion/<run id>/results.md` and `metrics.json`.
 
 ```bash

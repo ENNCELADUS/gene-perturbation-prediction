@@ -1,4 +1,4 @@
-# The fusion study (SL protocol §28; architecture review, Gate 2, Track B): five fusions of a gene vector with the basal
+# The fusion study (SL protocol §9; architecture review, Gate 2, Track B): five fusions of a gene vector with the basal
 # state against the Hadamard product, on two backbones that train on all 80 SL training lines: the basal mean token
 # alone (`fusion_token_*`) and the mean cell embedding alone (`fusion_cell_mean_*`; the bulk-only lines read Tx1-3B on
 # pseudo-cells of their bulk RNA). `head_linear` is the default (the token and raw cells, Hadamard), trained again.

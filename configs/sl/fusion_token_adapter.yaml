@@ -1,4 +1,4 @@
-# The fusion study (SL protocol §28; architecture review, Gate 2, Track B): configs/sl/head_linear.yaml (the default,
+# The fusion study (SL protocol §9; architecture review, Gate 2, Track B): configs/sl/head_linear.yaml (the default,
 # 80 training lines) on one of two backbones, with one fusion of a gene vector `u` and the basal state `h` it reads.
 # Backbone: the basal mean token alone (`cell_embeddings: null`): no line reads a cell.
 # Fusion (`model.fusion`): `u + W_up(GELU(W_down([u ; h])))`.
@@ -25,7 +25,7 @@ gene_sources:
 # the cache of each cell's frozen embedding: Tx1-3B (hpc/run.sh ladder-inputs --steps tx1)
 cell_embeddings: null
 # bulk_cell_embeddings: the cache of the bulk-only lines' pseudo-cells, or null (such a line reads no cell); model.fusion:
-# how a gene vector and the basal state it reads are fused (SL protocol §28)
+# how a gene vector and the basal state it reads are fused (SL protocol §9)
 bulk_cell_embeddings: null
 top_k: 20
 # head: the pair head's form (src/model/sl_embedding.py, HEADS); gene_context_inputs: values of each gene in the line, which

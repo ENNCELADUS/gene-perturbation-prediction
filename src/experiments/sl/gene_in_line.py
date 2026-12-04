@@ -36,7 +36,7 @@ mean over a gene's 1 kb windows at its transcription start sites). Their
 ``report.json`` also holds the labelled SL lines they cover.
 
 ``bulk_tx1`` (GPU) writes a cell-embedding cache for the bulk-only lines, in the layout
-of the single-cell Tx1 cache (``<cache>/<ModelID>/embeddings.npy``; SL protocol §28),
+of the single-cell Tx1 cache (``<cache>/<ModelID>/embeddings.npy``; SL protocol §9),
 one for each input of ``bulk_tx1.inputs`` (a DepMap expression matrix: TPM stored as
 ``log2(TPM + 1)``, or raw read counts): a line gets ``bulk_tx1.cells`` pseudo-cells,
 each a multinomial draw of ``bulk_tx1.depth`` counts with the gene probabilities of

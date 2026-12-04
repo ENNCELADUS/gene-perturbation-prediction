@@ -30,3 +30,20 @@ Format: `genes.json` (sorted `gene_a`/`gene_b` of `benchmark_v2/labels.parquet`,
 - 10th-percentile thresholds (`v2`) fit on SL training lines that measure the gene; model-time standardisation/PCA fits on stage-one fit lines (`read_context_input`, `read_in_line`); missing values read 0 with presence flag 0.
 - `read_basal_source` strips Ensembl version suffixes (repaired `ACH-000696` on 2026-11-23).
 - `tx1_gene` covers only genes sampled within Tx1-3B's 2,048-gene window; PIE was trained on 42 project lines (including A549).
+
+## Cell-Embedding Cache of the Bulk-Only Lines (`bulk_tx1`, 2026-12-03)
+
+`data/tx1_basal_embeddings/v2_bulk/real/<ModelID>/{embeddings.npy, hvg.npy, obs.parquet}` (H20), in the layout of the
+single-cell Tx1 cache. Written by `hpc/run.sh sl-gene-in-line configs/sl/gene_in_line.yaml --steps bulk_tx1` (SL
+protocol §9); an SL config reads it through `bulk_cell_embeddings`.
+
+- **A row is a pseudo-cell, not a cell.** A line has 32, each a multinomial draw of 12,500 integer counts with the gene
+  probabilities of the line's DepMap 26Q1 TPM (`2^value − 1` of `OmicsExpressionTPMLogp1HumanProteinCodingGenes.csv`),
+  encoded by Tx1-3B as a real cell is. The config seed and the ModelID fix the draw. `obs.source` is `depmap_bulk_tpm`.
+- **Lines (818):** the split file's bulk-only labelled lines, the bulk-only lines with an SL label, and each fourth
+  single-cell line of the SL split with bulk RNA (110 check lines, which also have real cells in `v2_all`).
+- **Limits.** Protein-coding genes only; no cell-to-cell state. TPM, not raw read counts: a draw from raw read counts
+  gives embeddings with a larger offset from the single-cell ones (probe `outputs/probes/tpm_vs_rawcount_tx1.json`).
+  The two inputs have a constant offset near to the spread of the lines; the SL model removes it on the fit lines with
+  both inputs (`bulk_cell_centre`). `report.json` holds the check on the 110 lines (own line nearest for 77% after
+  centring). `v2_bulk_counts/real` holds 193 lines of a stopped raw-count job; no config reads it.

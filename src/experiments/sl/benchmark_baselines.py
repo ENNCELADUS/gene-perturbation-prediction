@@ -259,7 +259,7 @@ NAMES |= {
     "lines, soft subgroups of the cell embeddings alone, scored with the subgroups "
     "pooled (control)",
 }
-# the fusion study (SL protocol §28), on the 80 training lines: one fusion of a gene
+# the fusion study (SL protocol §9), on the 80 training lines: one fusion of a gene
 # vector with the basal state, on one of two backbones
 NAMES |= {
     f"fusion_{backbone}_{fusion}": f"linear head, {reads}, {layer}"
@@ -276,7 +276,7 @@ NAMES |= {
         ("adapter", "conditional adapter fusion"),
     )
 }
-# the stored runs of the baselines that the fidelity fixes changed (SL protocol §26)
+# the stored runs of the baselines that the fidelity fixes changed (SL protocol §6)
 NAMES |= {
     f"{name}_before_fixes": f"{NAMES[name]}, before the fidelity fixes"
     for name in (

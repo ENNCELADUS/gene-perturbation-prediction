@@ -42,11 +42,11 @@ mean token alone. With ``cells.subgroups`` (``count``, ``hidden``, ``heads``) th
 of a line are replaced at load by its soft subgroups (``subgroup_tokens``: at most
 ``count`` centroids with weights; one subgroup is the mean cell embedding) and the
 model reads them with the subgroup readout (``src/model/sl_embedding.py``; SL protocol
-§27). ``bulk_cell_embeddings`` names a second cache, of the bulk-only lines (Tx1-3B on
+§8). ``bulk_cell_embeddings`` names a second cache, of the bulk-only lines (Tx1-3B on
 pseudo-cells drawn from the line's bulk RNA; ``hpc/run.sh sl-gene-in-line --steps
 bulk_tx1``): with it every bulk-only line of the model reads cells too, moved by the
 constant offset between the two inputs on the fit lines that have both
-(``bulk_cell_centre``; SL protocol §28). ``model.fusion`` is the
+(``bulk_cell_centre``; SL protocol §9). ``model.fusion`` is the
 form of the fusion of a gene vector with the basal state
 (``src.model.sl_embedding.FUSIONS``).
 
@@ -1292,7 +1292,7 @@ def bulk_cell_centre(
     mean pseudo-cell minus their mean centred real cell (each line equal), so a
     pseudo-cell minus this centre is ``e_bulk - mean(e_bulk) + mean(e_cell)`` in the
     centred space: the constant offset between the two inputs is removed (SL protocol
-    §28)."""
+    §9)."""
     starts = np.concatenate([[0], np.cumsum(counts)])
     pseudo, real = [], []
     for i, m in enumerate(cell_lines):

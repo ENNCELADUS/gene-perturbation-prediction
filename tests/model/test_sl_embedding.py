@@ -415,7 +415,7 @@ def test_the_untrained_subgroup_readout_predicts_the_gene_mean_and_trains():
 
 @pytest.mark.parametrize("fusion", FUSIONS)
 def test_every_fusion_is_the_same_for_both_orders_and_reads_a_zero_anchor(fusion):
-    """SL protocol §28: a gene without a vector has a zero embedding in every fusion,
+    """SL protocol §9: a gene without a vector has a zero embedding in every fusion,
     and the embedding of a gene is the same in a block and in a pair."""
     built = model(head="linear", fusion=fusion)
     for layers in built.fusion.values():  # a trained state: no zero layer

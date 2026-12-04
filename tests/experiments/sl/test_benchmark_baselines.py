@@ -581,7 +581,7 @@ def test_the_cell_embedding_config_names_only_scorers_the_harness_knows():
 
 
 def test_the_fusion_config_names_only_scorers_the_harness_knows():
-    """SL protocol §28: every table and pair of configs/sl/benchmark_fusion.yaml
+    """SL protocol §9: every table and pair of configs/sl/benchmark_fusion.yaml
     resolves; the default and six fusions on each of the two backbones."""
     from src.experiments.run_dir import REPO_ROOT
 

@@ -1,5 +1,5 @@
 # Late fusion without training (architecture review, Gate 2, the two basal inputs together, first step): the mean of
-# the scores of two finished runs of the fusion study (SL protocol §28), each scaled in a line. The run with the basal
+# the scores of two finished runs of the fusion study (SL protocol §9), each scaled in a line. The run with the basal
 # mean token alone (FiLM) and the run with the Tx1 mean cell embedding alone (conditional adapter), against the mean of
 # two seeds of one of them, and against the default. No model is trained and no file of a run is changed.
 # `.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion.yaml --run-id late_fusion_seeds012` (CPU)

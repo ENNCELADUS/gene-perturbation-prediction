@@ -24,7 +24,7 @@ gene_sources:
 # no basal cell tokens
 cell_embeddings: null
 # bulk_cell_embeddings: the cache of the bulk-only lines' pseudo-cells, or null (such a line reads no cell); model.fusion:
-# how a gene vector and the basal state it reads are fused (SL protocol §28)
+# how a gene vector and the basal state it reads are fused (SL protocol §9)
 bulk_cell_embeddings: null
 top_k: 20
 model: {hidden: 256, head_hidden: 64, head: full, fusion: hadamard, gene_context_inputs: {}, context_inputs: {}}

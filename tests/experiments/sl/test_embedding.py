@@ -743,7 +743,7 @@ def test_the_subgroup_readout_learns_geneeffect_and_ranks_held_out_pairs():
 
 
 def test_pseudo_cells_move_to_the_space_of_the_real_cells(tmp_path: Path):
-    """SL protocol §28: the offset between the two cell inputs is fitted on the fit
+    """SL protocol §9: the offset between the two cell inputs is fitted on the fit
     lines that have both, and a bulk-only line's pseudo-cells are moved by it."""
     rng = np.random.default_rng(0)
     offset = np.full(8, 5.0)
@@ -1204,7 +1204,7 @@ def test_each_cell_embedding_arm_is_the_cells_alone_arm_with_soft_subgroups(
 def test_each_fusion_arm_is_the_default_on_its_backbone_with_one_fusion(
     tmp_path: Path,
 ):
-    """SL protocol §28: an arm differs from the default (the linear head) only in the
+    """SL protocol §9: an arm differs from the default (the linear head) only in the
     keys of its backbone and in ``model.fusion``."""
     from src.model.sl_embedding import FUSIONS
 
