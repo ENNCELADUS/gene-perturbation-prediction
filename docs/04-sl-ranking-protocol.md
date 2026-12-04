@@ -695,7 +695,62 @@ lines with cells?
   in the loss, and the telemetry reads it (`held`). (4) One more arm, `native_routing_shared_adapter_alignment`: one
   adapter for the two reads with the loss; FiLM cannot give the part of the line that the adapter gives (it is linear
   in the gene vector), one fusion can.
-- **Result of the second fix:** not yet (seed 0, run ids `<config>_seed0_align`).
+- **Result of the second fix, seed 0, development** (run ids `<config>_seed0_align`, code `8b207cd`; mean of the four
+  metrics; cosine of the two reads of one line, with that of two different lines in brackets; 273 fit lines in the
+  loss, 68 held out of it, 39 SL training lines never in it; the default row is `head_linear_seed0_routing`):
+
+  | Model (seed 0) | Val (17) | Test (16) | Test-5 | Cosine, lines in the loss | Cosine, fit lines held out | Cosine, SL training lines | Score against the score on another line's input, test |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Default | 0.531 | 0.531 | 0.509 | | | | 0.921 |
+  | Default with the state norm | 0.519 | 0.513 | 0.474 | | | | 0.912 |
+  | Native routing, one adapter | **0.536** | **0.537** | 0.503 | 0.144 (0.000) | 0.110 (0.007) | 0.137 (−0.004) | 0.999 |
+  | Native routing, one adapter, alignment loss | 0.517 | 0.525 | 0.490 | 0.701 (0.023) | **0.332** (0.015) | **0.346** (−0.006) | 0.999 |
+  | Native routing, a fusion for each read | 0.520 | 0.524 | 0.479 | 0.033 (0.000) | 0.052 (−0.001) | −0.025 (0.003) | 0.990 |
+  | Native routing, a fusion for each read, alignment loss | 0.534 | 0.528 | 0.472 | 0.924 (0.001) | 0.248 (−0.004) | 0.190 (−0.002) | 0.978 |
+  | The same with the text | 0.533 | 0.522 | 0.472 | 0.823 (−0.002) | 0.308 (−0.005) | 0.306 (−0.004) | 0.975 |
+
+- **Reading of the second fix.** (1) The alignment now holds on lines outside the loss: a cosine of 0.25 to 0.33 on
+  the held-out fit lines and 0.19 to 0.35 on the SL training lines, against 0.07 before (the ridge ceiling at the
+  level of the embedding is 0.5); the lines in the loss are still learned more (0.70 to 0.92). (2) SL is not higher
+  with it: no arm with the loss is above the default or above its arm without the loss on validation and on the 16
+  test lines (one seed, inside the seed effect). One adapter without the loss is equal to the default (0.536 / 0.537
+  against 0.531 / 0.531). Thus the alignment is not what limits native routing. (3) The state norm on the default
+  raises stage one (per-line residual Spearman 0.210 / 0.169 on validation / test, loss 0.175 against 0.207) and
+  lowers SL (0.519 / 0.513 against 0.531 / 0.531): the default stays without it.
+- **Inspection of the training** (the user's request of 2026-12-04; scripts and records on the H20,
+  `outputs/inspect/`, not in the repo: `code/inspect_train.py` trains a config again with step telemetry to Weights &
+  Biases in offline mode and to `steps.parquet`; `code/inspect_nnsight.py` patches activations of a finished model with
+  nnsight 0.8.4, installed beside the environment in `/2023533015/.inspect-pkgs`; copies of the summaries in the
+  record's `host/inspect/`). The five routing arms at seed 0; each instrumented training gives the scores of its queue
+  run to four decimals.
+  - *The first step is the largest of stage one.* The untrained model has a loss of 5.6 to 6.8 (the fusions start at
+    $V = u$, §9) and its first gradients are 28 to 169 times the median of the stage. There is no warm-up and no
+    gradient limit.
+  - *The alignment loss gives heavy gradients and does not fall in stage one with FiLM.* 9% to 10% of the steps of
+    stage one have a gradient norm over 10 times the median (99th percentile 60 against a median of 0.7 to 1.4);
+    without the loss 0.4%. The loss stays at 0.76 to 0.78 through stage one (learning rate $10^{-3}$) and falls to
+    0.06 to 0.07 when the whole model trains in stage two (learning rate $10^{-4}$). With one adapter it falls in
+    stage one (0.66 to 0.08).
+  - *No dead unit, one sparse layer.* The adapter and the basal mean token map have no output at zero. In the hidden
+    layer of the cell token map the share of outputs at zero rises from 0.01 to 0.25–0.65 in stage one (above one
+    half with one adapter), and this map has the smallest gradient of the model (median 0.001 to 0.009; the gene
+    encoder 0.3 to 0.7).
+  - *Stage two is steady:* the largest gradient is 4 to 10 times the median and no step has a loss over 3 times its
+    running median.
+  - *Where the score reads the line* (nnsight; a held-out line's activation at one site replaced by another held-out
+    line's; the wrapper gives the model's scores to $6 \times 10^{-6}$). The two lines differ at every site of the Tx1
+    path (by 0.5 to 0.9 of the norm at the adapter's output, but 0.08 to 0.18 with one adapter and the loss). The
+    patch changes the score by 0.02 to 0.31 of its SD and leaves the ranking (Spearman 0.993 to 1.000): the adapter's
+    output has a norm of 0.10 to 0.30 for a gene and the gene vector 2 to 3, so the line is 5% to 10% of $V$. In the
+    arm with the text, the text token moves the score more than the Tx1 path (0.45 to 0.60 SD against 0.11 to 0.17;
+    Spearman 0.970 to 0.987) and has 6 to 14 times its gradient: that model reads the line through the text.
+  - *One adapter with the loss makes the read of the cells less specific.* The loss stops the gradient at the read of
+    the cells but trains the adapter that the two reads share (its gradient is 6 times that of the arm without the
+    loss), and the lines then differ least at its output. A loss for one adapter must train the basal mean token map
+    alone.
+- **Open after the inspection.** (a) A gradient norm limit or a warm-up for stage one, and a lower learning rate for
+  the bulk read under the alignment loss. (b) With one adapter, the loss on the state the fusion reads, so that it
+  trains the basal mean token map alone. (c) The size of the line's part of $V$: no alignment changes it.
 - **Limits, declared.** One seed with the norm. The line enters $D$ through 32 values, so the loss fits 341 points
   from a 6,523-value input. §10: $t_0$ alone and Tx1 alone make the same errors, and each line reads one of them.
 - **Open.** The alignment needs a form that holds on lines outside the loss (a smaller bulk map, a part of the paired
