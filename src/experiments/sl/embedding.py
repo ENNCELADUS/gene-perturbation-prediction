@@ -84,6 +84,10 @@ epoch).
 ``model.input_norm`` puts an RMSNorm before the basal mean token map and the context
 token map. ``stage_one.clip_norm`` and ``stage_two.clip_norm`` (``null`` for none)
 limit the gradient norm of each step of the stage (the line term reads stage two's).
+``stage_two.ema_decay`` (``null`` for none; SL protocol §14): each phase of stage two
+keeps an exponential moving average of the weights it trains, over its steps; the
+validation metric of an epoch is that of the averaged weights, and the epoch kept
+holds them (``fit_epochs``).
 Each scoring function runs the model in evaluation mode (``scoring``).
 
 The line term (config section ``line_term``; ``null`` for none) trains last, on the
@@ -198,7 +202,7 @@ SECTIONS = {
                   "clip_norm", "lines_per_step", "genes_per_step"},
     "stage_two": {"max_epochs", "patience", "steps_per_epoch", "lines_per_step",
                   "rows_per_line", "learning_rate", "backbone_learning_rate",
-                  "weight_decay", "clip_norm", "geneeffect_weights"},
+                  "weight_decay", "clip_norm", "ema_decay", "geneeffect_weights"},
     "eval": {"rows_per_chunk", "genes_per_chunk", "other_lines"},
 }  # fmt: skip
 #: The cells of one soft subgroup, on average, at the least (``subgroup_tokens``).
@@ -253,6 +257,11 @@ def load_config(path: Path) -> dict[str, Any]:
             and 0 < limit < float("inf")
         ):
             raise ValueError(f"{stage}.clip_norm: null or a finite number above 0")
+    decay = config["stage_two"]["ema_decay"]
+    if decay is not None and not (
+        isinstance(decay, float) and 0 < decay < 1
+    ):  # fmt: skip
+        raise ValueError("stage_two.ema_decay: null or a number between 0 and 1")
     for name, spec in model["gene_context_inputs"].items():
         require_keys(spec, {"cache", "merge"}, f"model.gene_context_inputs.{name}")
         if spec["merge"] not in GENE_MERGES:
@@ -1044,10 +1053,18 @@ def fit_epochs(
     ``SELECT`` metric of ``scores`` (of the validation row positions) selects the
     epoch, and the history holds every validation metric of each epoch. Returns the
     weights, that validation metric and history of the best epoch; the model is left
-    at its last epoch, with every parameter trainable again (also on an error)."""
+    at its last epoch, with every parameter trainable again (also on an error).
+    With ``stage_two.ema_decay``, the weights scored and returned are the exponential
+    moving average, over the steps, of the trained weights; the rate of a step is
+    ``min(decay, (1 + t) / (10 + t))``, so the first steps do not hold the average
+    at the start weights. The training itself goes on from the weights of the last
+    step."""
     val = np.flatnonzero((data.rows["split"] == "val").to_numpy())
     val_rows = data.rows.iloc[val]
     trained = [p for group in optimizer.param_groups for p in group["params"]]
+    decay = config["stage_two"]["ema_decay"]
+    average = None if decay is None else [p.detach().clone() for p in trained]
+    steps = 0
     best, state, bad, history = -np.inf, None, 0, []
     try:
         for epoch in range(1, epochs + 1):
@@ -1059,6 +1076,16 @@ def fit_epochs(
                 clip(trained, config["stage_two"]["clip_norm"])
                 optimizer.step()
                 losses.append(loss.detach())
+                if average is not None:
+                    steps += 1
+                    rate = min(float(decay), (1 + steps) / (10 + steps))
+                    for mean, parameter in zip(average, trained):
+                        mean.lerp_(parameter.detach(), 1 - rate)
+            if average is not None:  # score and keep the averaged weights
+                last = [p.detach().clone() for p in trained]
+                with torch.no_grad():
+                    for parameter, mean in zip(trained, average):
+                        parameter.copy_(mean)
             held = sl_metrics(val_rows, scores(val), int(config["top_k"]))["val"]
             history.append(
                 {"epoch": epoch, "train_loss": float(torch.stack(losses).mean()),
@@ -1069,12 +1096,18 @@ def fit_epochs(
                 "recall in the top 10%% %.4f", name, epoch, history[-1]["train_loss"],
                 held[SELECT], held["recall_top10"],
             )  # fmt: skip
+            stop = False
             if held[SELECT] > best:
                 best, state, bad = held[SELECT], copy.deepcopy(model.state_dict()), 0
             else:
                 bad += 1
-                if bad >= patience:
-                    break
+                stop = bad >= patience
+            if average is not None:
+                with torch.no_grad():
+                    for parameter, weights in zip(trained, last):
+                        parameter.copy_(weights)
+            if stop:
+                break
     finally:
         for parameter in model.parameters():
             parameter.requires_grad_(True)

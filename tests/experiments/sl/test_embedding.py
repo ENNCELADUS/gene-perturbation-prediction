@@ -34,7 +34,8 @@ CONFIG = {
     "stage_two": {"max_epochs": 6, "patience": 3, "steps_per_epoch": 30,
                   "lines_per_step": 4, "rows_per_line": 64, "learning_rate": 1.0e-2,
                   "backbone_learning_rate": 1.0e-3, "weight_decay": 0.0,
-                  "clip_norm": None, "geneeffect_weights": [1.0]},
+                  "clip_norm": None, "ema_decay": None,
+                  "geneeffect_weights": [1.0]},
     "eval": {"rows_per_chunk": 64, "genes_per_chunk": 16, "other_lines": 1},
     "line_term": None,
 }  # fmt: skip
@@ -1764,3 +1765,44 @@ def test_each_native_routing_arm_is_the_arm_before_with_one_change(tmp_path: Pat
         (tmp_path / "bad.yaml").write_text(source.replace(old, new))
         with pytest.raises(ValueError, match=message):
             load(tmp_path / "bad.yaml")
+
+
+def test_the_averaged_weights_are_scored_and_kept(tmp_path: Path):
+    """SL protocol §14: with ``stage_two.ema_decay`` the epoch kept holds the
+    average of the trained weights, validation scored it, and the model goes on
+    from the weights of the last step."""
+    data, *_ = world()
+    stage_two = CONFIG["stage_two"] | {"ema_decay": 0.9, "max_epochs": 2}
+    config = CONFIG | {"stage_two": stage_two}
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    pairs = embedding.pair_rows(data, config)
+    generator = torch.Generator().manual_seed(0)
+    state, best, history = embedding.fit_pairs(
+        model, data, pairs, config, generator, None
+    )
+    last = copy.deepcopy(model.state_dict())
+    assert any(not torch.equal(state[k], last[k]) for k in state)
+    model.load_state_dict(state)
+    val = np.flatnonzero((data.rows["split"] == "val").to_numpy())
+    scores = embedding.pair_scores(model, data, pairs, val, config)
+    held = sl_metrics(data.rows.iloc[val], scores, 20)["val"]
+    assert held[embedding.SELECT] == best == max(
+        r[f"val_{embedding.SELECT}"] for r in history
+    )
+    # the arm is the default with the one key; a decay of 1 or more is refused
+    base = embedding.load_config(Path("configs/sl/head_linear.yaml"))
+    arm = embedding.load_config(Path("configs/sl/ema_stage_two.yaml"))
+    assert arm == base | {"stage_two": base["stage_two"] | {"ema_decay": 0.999}}
+    text = Path("configs/sl/ema_stage_two.yaml").read_text()
+    assert "ema_decay: 0.999" in text
+    (tmp_path / "bad.yaml").write_text(text.replace("decay: 0.999", "decay: 1.5"))
+    with pytest.raises(ValueError, match="ema_decay"):
+        embedding.load_config(tmp_path / "bad.yaml")
+    for name in ("native_routing_shared_adapter", "native_routing_no_alignment",
+                 "native_routing", "native_routing_text"):  # fmt: skip
+        plain = embedding.load_config(Path(f"configs/sl/{name}.yaml"))
+        clipped = embedding.load_config(Path(f"configs/sl/clip_{name}.yaml"))
+        assert clipped == plain | {
+            "stage_one": plain["stage_one"] | {"clip_norm": 1.0}
+        }

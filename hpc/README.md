@@ -579,6 +579,22 @@ CONFIGS="configs/sl/native_routing*.yaml configs/sl/head_linear.yaml configs/sl/
 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_native_routing.yaml --run-id late_fusion_native_routing_seeds012
 ```
 
+The routing arms with a gradient norm limit in stage one (SL protocol §13, second run) and the default with an average
+of the stage-two weights (SL protocol §14), at seeds 0 to 2, then the two reports (CPU):
+
+```bash
+CLIP="configs/sl/clip_native_routing*.yaml configs/sl/review_clip_stage_one.yaml"
+EMA="configs/sl/head_linear.yaml configs/sl/ema_stage_two.yaml"
+for s in 0 1 2; do
+  (setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag routing $CLIP \
+    > outputs/launches/sl_embedding_routing_clip_seed$s.log 2>&1 < /dev/null &)   # seeds 0 and 2 on port 30757, seed 1 on port 30838
+  (setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1 --seed $s --tag ema $EMA \
+    > outputs/launches/sl_embedding_ema_seed$s.log 2>&1 < /dev/null &)            # port 30838
+done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_native_routing_clip.yaml --run-id late_fusion_native_routing_clip_seeds012
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_ema.yaml --run-id late_fusion_ema_seeds012
+```
+
 The runs of 2026-11-26 chose the phase of stage two by the rule of that date (line specificity within one
 standard error of the best validation recall; since 2026-12-01 the phase has the highest validation recall, SL
 protocol §3). The eleven runs of the 2026-11-24/25 cross-line studies (archived `a2bdeca` §20–§21) were

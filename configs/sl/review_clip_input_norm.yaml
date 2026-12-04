@@ -62,6 +62,7 @@ stage_two:
   backbone_learning_rate: 1.0e-4
   weight_decay: 0.01
   clip_norm: 1.0
+  ema_decay: null
   # the GeneEffect loss's weight when the whole model trains; one phase for each
   geneeffect_weights: [1.0]
 # other_lines: the number of other benchmark lines whose input each line's score is read on (a control)

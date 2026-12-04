@@ -610,3 +610,21 @@ lines with cells?
 - **Limits, declared.** The line enters $D$ through 32 values, so the loss fits 341 points from a 6,523-value input.
   §10: $t_0$ alone and Tx1 alone make the same errors, and each line reads one of them; a difference under 0.01 is
   inside the interval of three seeds.
+
+## 14. Weight averaging in stage two (2026-12-04)
+
+The user's question of 2026-12-04: the seed is the largest source of error that §10 measured (two seeds of one run
+agree at 0.67 to 0.74 in a line; a two-seed mean of scores is +0.010 to +0.015 above one run). Can one run come
+nearer to that mean when it keeps an average of its weights and not the weights of one epoch?
+
+- **Option** (`stage_two.ema_decay`, `null` in every other config; `fit_epochs` in `src.experiments.sl.embedding`):
+  each phase of stage two keeps an exponential moving average of the weights it trains, over its steps, at the rate
+  `min(decay, (1 + t) / (10 + t))`. The validation normalized AUPRC of an epoch is that of the averaged weights, the
+  epoch kept holds them, and the training goes on from the weights of the last step. Stage one does not change.
+- **What it can change.** The noise of the steps of stage two and the choice of one epoch on 17 validation lines.
+  Not the sampling of the 16 test lines, and not the part of the seed effect that comes from stage one or from the
+  start weights.
+- **Runs** (run ids `<config>_seed<N>_ema`, seeds 0 to 2): `ema_stage_two` (decay 0.999, about 5 epochs of 200 steps)
+  and `head_linear` at the same code; report `configs/sl/late_fusion_ema.yaml` (the three-seed means, the arm minus
+  the default by line, the agreement of two seeds).
+- **Result:** not yet (the runs were started on 2026-12-04).

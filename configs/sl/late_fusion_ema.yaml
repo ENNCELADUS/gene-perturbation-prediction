@@ -1,0 +1,23 @@
+# Weight averaging in stage two at three seeds (SL protocol §14): the default with an exponential moving average of
+# the stage-two weights against the default trained again at the same code, each at seeds 0 to 2. The rows without
+# `+` are the three-seed means; Table 5 gives the agreement of two seeds. No model is trained.
+# `.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_ema.yaml --run-id late_fusion_ema_seeds012` (CPU)
+kind: sl_late_fusion
+seed: 0
+output_root: outputs/sl
+task: late_fusion
+# the held-out rows and their labels: the scores table of the knowledge study's harness run
+rows: outputs/sl/benchmark_baselines/benchmark_knowledge_seed0_review/scores.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+top_k: 20
+bootstrap: 1000
+reference: default
+runs:
+  default with averaged stage-two weights:
+    - outputs/sl/embedding/ema_stage_two_seed0_ema/scores/embedding.parquet
+    - outputs/sl/embedding/ema_stage_two_seed1_ema/scores/embedding.parquet
+    - outputs/sl/embedding/ema_stage_two_seed2_ema/scores/embedding.parquet
+  default:
+    - outputs/sl/embedding/head_linear_seed0_ema/scores/embedding.parquet
+    - outputs/sl/embedding/head_linear_seed1_ema/scores/embedding.parquet
+    - outputs/sl/embedding/head_linear_seed2_ema/scores/embedding.parquet
