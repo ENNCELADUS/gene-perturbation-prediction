@@ -748,9 +748,11 @@ lines with cells?
     the cells but trains the adapter that the two reads share (its gradient is 6 times that of the arm without the
     loss), and the lines then differ least at its output. A loss for one adapter must train the basal mean token map
     alone.
-- **Open after the inspection.** (a) A gradient norm limit or a warm-up for stage one, and a lower learning rate for
-  the bulk read under the alignment loss. (b) With one adapter, the loss on the state the fusion reads, so that it
-  trains the basal mean token map alone. (c) The size of the line's part of $V$: no alignment changes it.
+- **Decision (the user, 2026-12-04): the route is closed.** No routing arm is above the default over three seeds;
+  with the two fixes no arm is above it at seed 0; the alignment is not the limit. A bulk-only line reads Tx1 on
+  pseudo-cells again (§9). Not done by the closing: seeds 1 and 2 of the fixed arms, a loss on the state the fusion
+  reads, a lower learning rate for the bulk read. Kept: `model.state_norm`, the `line_dependence` record, the
+  inspection scripts. The comparison is now of three arms: the default, Tx1 alone, Tx1 alone with the text (§15).
 - **Limits, declared.** One seed with the norm. The line enters $D$ through 32 values, so the loss fits 341 points
   from a 6,523-value input. §10: $t_0$ alone and Tx1 alone make the same errors, and each line reads one of them.
 - **Open.** The alignment needs a form that holds on lines outside the loss (a smaller bulk map, a part of the paired
@@ -785,3 +787,34 @@ nearer to that mean when it keeps an average of its weights and not the weights 
   raise the agreement of two seeds (0.705 / 0.743 against 0.723 / 0.751). Stage one of the two arms is the same run
   for a seed, so the seed effect is not the noise of the steps of stage two or the choice of its epoch: it comes
   from stage one and the start weights. The option stays off. *Limit:* two seeds, one decay.
+
+## 15. Tx1 alone: what the training logs show (2026-12-04)
+
+Three arms are compared from here: the default, Tx1 alone (`fusion_cell_mean_adapter`, §9: no bulk RNA expression as
+an input; a bulk-only line reads Tx1 on pseudo-cells) and Tx1 alone with the Cellosaurus text (the knowledge context
+of §11 on it; no run yet). The fixing design is in the [spec](specs/2026-12-02-sl-architecture-review-design.md),
+section "Tx1 alone — diagnosis and fixing design" (proposed, not approved). The measures behind it (H20
+`outputs/inspect/`, record `results/sl_native_routing_seed0/host/inspect/`; the instrumented trainings give the scores
+of the queue runs):
+
+| Measure | Default | Tx1 alone |
+| --- | ---: | ---: |
+| Mean of the four metrics, three seeds, val / 16 test lines | 0.536 / 0.533 | 0.532 / 0.529 |
+| The same on the fit lines' mean input | 0.445 / 0.436 | 0.531 / 0.528 |
+| The same on another line's input | 0.520 / 0.503 | 0.530 / 0.526 |
+| Another line's input minus the own input | −0.015 [−0.025, −0.005] / −0.031 [−0.052, −0.013] | −0.002 / −0.003 |
+| Stage one, per-line residual Spearman, val / test (seed 0) | −0.023 / 0.010 | −0.025 / 0.052 |
+
+- **Tx1 alone does not read the line for SL:** its score on the mean input and on another line's input is its own
+  score. The default reads the line (−0.031 on the 16 test lines with another line's input).
+- **The input holds more than the model learns.** A ridge from the mean Tx1 cell embedding to the line part of
+  GeneEffect has a per-line residual Spearman of 0.146 (5 folds of the 928 fit lines; 0.136 on the 47 SL training
+  lines); from the expression row 0.158 (0.165). The model's Tx1 path has 0.02 to 0.07.
+- **The cell token map trains badly, without a dead unit.** 666,400 weights for 928 lines at a weight decay of 0.01;
+  a median gradient of 0.017 to 0.023 against 0.47 to 0.50 for the gene encoder; the training loss falls for 7 epochs
+  (0.268 to 0.167) and the stop loss is lowest at epoch 3 to 4.
+- **The state norm is not needed in this arm:** without it the state has a norm of 2 to 4 and 7% of the cell map's
+  hidden outputs are at zero; with it 9 to 17 and 45%; SL is equal (0.533 / 0.533 against 0.534 / 0.531, seed 0).
+- **nnsight** (16 test lines): another line's activation on the Tx1 path moves the score by 0.17 to 0.26 of its SD and
+  leaves the ranking (Spearman 0.996 to 0.999); the adapter's output has a norm of 0.15 to 0.19 for a gene, the gene
+  vector 2 to 3.
