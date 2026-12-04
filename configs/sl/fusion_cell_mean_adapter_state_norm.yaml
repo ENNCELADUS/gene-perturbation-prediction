@@ -1,8 +1,7 @@
-# Native basal routing with a gradient norm limit in stage one (SL protocol §13, second run): configs/sl/native_routing.yaml
-# with `stage_one.clip_norm: 1.0`. Without the limit, stage one of the arms with FiLM has loss spikes and the read of
-# the cells stops changing with the line in a part of the seeds.
-# `hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed N --tag routing configs/sl/clip_native_routing*.yaml configs/sl/review_clip_stage_one.yaml`
-# (seeds 0 to 2; the default with the same limit and the default are the references).
+# Native basal routing, the reference with pseudo-cells (SL protocol §13): configs/sl/fusion_cell_mean_adapter.yaml
+# (Tx1-3B alone, the conditional adapter, pseudo-cells for the bulk-only lines) with `model.state_norm`: the fusion
+# reads the basal state through an RMSNorm with eps 1.
+# `hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed 0 --tag norm configs/sl/native_routing*.yaml configs/sl/fusion_cell_mean_adapter_state_norm.yaml`
 kind: sl_embedding
 seed: 0
 output_root: outputs/sl
@@ -25,9 +24,8 @@ gene_sources:
 cell_embeddings: data/tx1_basal_embeddings/v2_all/real
 # bulk_cell_embeddings: the cache of the bulk-only lines' pseudo-cells, or null (such a line reads no cell); model.fusion:
 # how a gene vector and the basal state it reads are fused (SL protocol §9)
-bulk_cell_embeddings: null
-# alignment: null, or the weight of the alignment loss of the two reads (0: none, the telemetry alone)
-alignment: {weight: 1.0}
+bulk_cell_embeddings: data/tx1_basal_embeddings/v2_bulk/real
+alignment: null
 top_k: 20
 # head: the pair head's form (src/model/sl_embedding.py, HEADS); gene_context_inputs: values of each gene in the line, which
 # enter the basal state the gene reads; context_inputs: vectors of the line with their merge layer (none here)
@@ -36,8 +34,9 @@ model:
   head_hidden: 64
   head: linear
   fusion: adapter
-  mean_token_fusion: film
-  input_norm: true
+  mean_token_fusion: null
+  input_norm: false
+  state_norm: true
   gene_context_inputs: {}
   context_inputs: {}
   knowledge_context: null
@@ -50,7 +49,7 @@ stage_one:
   patience: 3
   learning_rate: 1.0e-3
   weight_decay: 0.01
-  clip_norm: 1.0
+  clip_norm: null
   lines_per_step: 32
   genes_per_step: 512
 stage_two:

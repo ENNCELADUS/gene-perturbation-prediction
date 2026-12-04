@@ -24,7 +24,7 @@ CONFIG = {
     "seed": 0,
     "top_k": 20,
     "model": {"hidden": 16, "head_hidden": 16, "head": "full", "fusion": "hadamard",
-              "mean_token_fusion": None,
+              "mean_token_fusion": None, "state_norm": False,
               "input_norm": False, "gene_context_inputs": {},
               "context_inputs": {}, "knowledge_context": None},
     "cells": {"per_step": 6, "dropout": 0.2},
@@ -198,6 +198,8 @@ def test_the_model_learns_geneeffect_and_ranks_held_out_pairs():
         "sl_line_term": None, "line_term": None,
         "stage_one_no_context": None, "knowledge_history": None,
         "stage_one_by_input": None, "alignment": None,
+        "line_dependence": {s: {"lines": 4, "spearman": 0.9, "equal_lines": 0}
+                            for s in ("val", "test")},
     }  # fmt: skip
     report = embedding.results_markdown(report_metrics)
     assert "**Table 1.**" in report and "trained further" in report
@@ -1721,6 +1723,7 @@ def test_the_alignment_loss_moves_the_bulk_read_to_the_read_of_the_cells():
         assert record["lines"] == 8 and all(
             math.isfinite(value) for value in record.values()
         )
+        assert record["cells_constant"] == record["bulk_constant"] == 0.0
         own[weight] = record["own"] - record["other"]
         tables = embedding.alignment_tables(
             {"alignment": history[-1]["alignment"], "stage_one_history": history,
@@ -1742,8 +1745,10 @@ def test_each_native_routing_arm_is_the_arm_before_with_one_change(tmp_path: Pat
     assert shared == parent | {
         "bulk_cell_embeddings": None,
         "alignment": {"weight": 0.0},
-        "model": parent["model"] | {"input_norm": True},
+        "model": parent["model"] | {"input_norm": True, "state_norm": True},
     }
+    normed = load(Path("configs/sl/fusion_cell_mean_adapter_state_norm.yaml"))
+    assert normed == parent | {"model": parent["model"] | {"state_norm": True}}
     plain = load(Path("configs/sl/native_routing_no_alignment.yaml"))
     film = {"model": shared["model"] | {"mean_token_fusion": "film"}}
     assert plain == shared | film
@@ -1799,10 +1804,14 @@ def test_the_averaged_weights_are_scored_and_kept(tmp_path: Path):
     (tmp_path / "bad.yaml").write_text(text.replace("decay: 0.999", "decay: 1.5"))
     with pytest.raises(ValueError, match="ema_decay"):
         embedding.load_config(tmp_path / "bad.yaml")
-    for name in ("native_routing_shared_adapter", "native_routing_no_alignment",
-                 "native_routing", "native_routing_text"):  # fmt: skip
-        plain = embedding.load_config(Path(f"configs/sl/{name}.yaml"))
-        clipped = embedding.load_config(Path(f"configs/sl/clip_{name}.yaml"))
-        assert clipped == plain | {
-            "stage_one": plain["stage_one"] | {"clip_norm": 1.0}
-        }
+
+
+def test_line_dependence_counts_the_lines_the_score_does_not_read():
+    """A line whose score is the same on another line's input is an equal line."""
+    rows = pd.DataFrame({"split": ["val"] * 6 + ["test"] * 3,
+                         "model_id": list("AAABBBCCC")})  # fmt: skip
+    own = np.array([1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 3.0, 1.0, 2.0])
+    other = np.array([1.0, 2.0, 3.0, 3.0, 2.0, 1.0, 3.0, 1.0, 2.5])
+    out = embedding.line_dependence(rows, own, other)
+    assert out["val"] == {"lines": 2, "spearman": 0.0, "equal_lines": 1}
+    assert out["test"]["equal_lines"] == 0 and out["test"]["spearman"] == 1.0

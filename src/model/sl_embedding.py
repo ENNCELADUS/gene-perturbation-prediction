@@ -82,6 +82,13 @@ cells) has a fusion of its own, in one of the same forms, and a line with cells 
 fusion (SL protocol §13). ``read`` gives ``u_g(c)`` beside ``V``: ``V - u_g(c)`` is the
 part of ``V`` that the line gives.
 
+With ``state_norm`` the fusion reads ``N(h_g(c))``, an RMSNorm with ``eps = 1``:
+``h / sqrt(mean(h^2) + 1)`` times a gain. It is ``h`` near zero, so the untrained
+model does not change, and its RMS is at most the gain. Without it nothing limits
+``h``: a large ``h`` puts every hidden unit of the ``adapter`` at a GELU output of 0,
+and that line's ``V`` then holds no part of the line and gets no gradient to leave
+that state (SL protocol §13).
+
 ``gamma``, ``beta`` and ``alpha`` are linear without a bias, and not zero layers: the
 token maps end in a zero layer, so the untrained ``h`` is 0 and they give 0; a zero
 layer on a zero input would not train. Thus ``film``, ``adaln_zero`` and ``adapter``
@@ -406,7 +413,8 @@ class GeneLineModel(nn.Module):
     every line; a trained control of the two attention forms). ``input_norm``: an
     RMSNorm before the basal mean token map and the context token map.
     ``mean_fusion``: None, or the form of the fusion of a line without cells
-    (``FUSIONS``; a line with cells keeps ``fusion``)."""
+    (``FUSIONS``; a line with cells keeps ``fusion``). ``state_norm``: the fusion
+    reads the basal state through an RMSNorm with ``eps = 1``."""
 
     def __init__(
         self,
@@ -426,6 +434,7 @@ class GeneLineModel(nn.Module):
         knowledge: tuple[str, int | None] | None = None,
         input_norm: bool = False,
         mean_fusion: str | None = None,
+        state_norm: bool = False,
     ) -> None:
         super().__init__()
         self.fusion_form = fusion
@@ -556,6 +565,8 @@ class GeneLineModel(nn.Module):
         # built after every other layer, which thus starts as in the model without it
         self.mean_fusion_form = mean_fusion
         self.mean_fusion = None if mean_fusion is None else _fusion(mean_fusion)
+        # eps = 1: the identity near a zero state, a bounded state far from it
+        self.state_norm = nn.RMSNorm(WIDTH, eps=1.0) if state_norm else nn.Identity()
 
     def head_parameters(self) -> list[nn.Parameter]:
         """The parameters of the pair head and of the context inputs that enter it: what
@@ -796,7 +807,7 @@ class GeneLineModel(nn.Module):
         gene = u + self.change(u, tokens.unsqueeze(0), context)
         if fixed:
             gene = gene.detach()
-        return gene, self.fuse(gene, self._read(h, x), cells)
+        return gene, self.fuse(gene, self.state_norm(self._read(h, x)), cells)
 
     def dependency(
         self, u: Tensor, line: Line, x: Mapping[str, Tensor] | None = None
@@ -846,10 +857,12 @@ class GeneLineModel(nn.Module):
             cell = u_a * u_b * (both @ cells.square())
         return (
             self.fuse(
-                u_a + self.change(u_a, k_a, line.context), self._read(h_a, x_a), some
+                u_a + self.change(u_a, k_a, line.context),
+                self.state_norm(self._read(h_a, x_a)), some,
             ),
             self.fuse(
-                u_b + self.change(u_b, k_b, line.context), self._read(h_b, x_b), some
+                u_b + self.change(u_b, k_b, line.context),
+                self.state_norm(self._read(h_b, x_b)), some,
             ),
             cell,
         )

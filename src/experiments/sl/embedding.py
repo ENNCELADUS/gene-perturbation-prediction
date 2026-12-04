@@ -82,7 +82,8 @@ and at the chosen model; the GeneEffect loss of the bulk-only SL training lines 
 epoch).
 
 ``model.input_norm`` puts an RMSNorm before the basal mean token map and the context
-token map. ``stage_one.clip_norm`` and ``stage_two.clip_norm`` (``null`` for none)
+token map. ``model.state_norm``: the fusion reads the basal state through an RMSNorm
+with ``eps = 1`` (``src.model.sl_embedding``). ``stage_one.clip_norm`` and ``stage_two.clip_norm`` (``null`` for none)
 limit the gradient norm of each step of the stage (the line term reads stage two's).
 ``stage_two.ema_decay`` (``null`` for none; SL protocol §14): each phase of stage two
 keeps an exponential moving average of the weights it trains, over its steps; the
@@ -195,7 +196,7 @@ log = logging.getLogger(__name__)
 SCORER = "embedding"
 SECTIONS = {
     "model": {"hidden", "head_hidden", "head", "fusion", "mean_token_fusion",
-              "input_norm", "gene_context_inputs", "context_inputs",
+              "input_norm", "state_norm", "gene_context_inputs", "context_inputs",
               "knowledge_context"},
     "cells": {"per_step", "dropout", "mean_token_dropout", "subgroups"},
     "stage_one": {"max_epochs", "patience", "learning_rate", "weight_decay",
@@ -247,8 +248,9 @@ def load_config(path: Path) -> dict[str, Any]:
         raise ValueError(f"model.fusion: one of {FUSIONS}, not {model['fusion']!r}")
     if model["mean_token_fusion"] not in (None, *FUSIONS):
         raise ValueError(f"model.mean_token_fusion: null or one of {FUSIONS}")
-    if not isinstance(model["input_norm"], bool):
-        raise ValueError("model.input_norm: true or false")
+    for key in ("input_norm", "state_norm"):
+        if not isinstance(model[key], bool):
+            raise ValueError(f"model.{key}: true or false")
     for stage in ("stage_one", "stage_two"):
         limit = config[stage]["clip_norm"]
         if limit is not None and not (
@@ -443,6 +445,7 @@ def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
         fusion=config["model"]["fusion"],
         mean_fusion=config["model"]["mean_token_fusion"],
         input_norm=config["model"]["input_norm"],
+        state_norm=config["model"]["state_norm"],
         knowledge=None if knowledge is None else (
             knowledge["form"],
             None if data.knowledge is None else data.knowledge.shape[1],
@@ -661,7 +664,10 @@ def alignment_telemetry(
     ``other``, of the ``D`` of two different lines; ``nearest``, the share of lines
     whose own bulk read has the highest cosine. ``z``: the Pearson correlation,
     over the genes, of the two reads' ``z`` of a line, each less its mean over the
-    lines. Each is the mean over the lines."""
+    lines. Each is the mean over the lines. ``cells_constant`` and
+    ``bulk_constant``: the share of lines whose ``D`` in that read is the median
+    ``D`` of the lines, so the read gives the line nothing of its own (a fusion
+    whose hidden units are all at zero)."""
     if len(lines) < 2:
         return None
     draw = torch.Generator().manual_seed(0)
@@ -681,6 +687,11 @@ def alignment_telemetry(
     cosine = (
         F.normalize(centred(d_cells), dim=1) @ F.normalize(centred(d_bulk), dim=1).T
     )
+
+    def constant(d: Tensor) -> float:
+        off = (d - d.median(dim=0).values).norm(dim=1)
+        return float((off <= 1e-6 * d.norm(dim=1).clamp_min(1e-12)).float().mean())
+
     count = len(lines)
     own = cosine.diagonal()
     at = torch.arange(count, device=cosine.device)
@@ -690,6 +701,8 @@ def alignment_telemetry(
         "own": float(own.mean()),
         "other": float((cosine.sum() - own.sum()) / (count * (count - 1))),
         "nearest": float((cosine.argmax(dim=1) == at).float().mean()),
+        "cells_constant": constant(d_cells),
+        "bulk_constant": constant(d_bulk),
         "z": float(
             F.cosine_similarity(
                 centred(centred(z_cells), 1), centred(centred(z_bulk), 1), dim=1
@@ -2211,6 +2224,27 @@ def load_data(
     return data, base, counts_record
 
 
+def line_dependence(
+    rows: pd.DataFrame, scores: np.ndarray, other: np.ndarray
+) -> dict[str, dict[str, Any]]:
+    """Does the score change with the line? For each side of ``rows``: the number of
+    ``lines``; ``spearman``, the mean over the lines of the Spearman correlation of
+    a line's ``scores`` with its scores on another line's input (``other``, the
+    ``other_line`` control; 1 for a line whose two scores are equal); and
+    ``equal_lines``, the lines whose two scores are equal: the model reads nothing
+    of such a line."""
+    out = {}
+    for side, part in rows.assign(own=scores, other=other).groupby("split"):
+        rho, equal = [], 0
+        for _, line in part.groupby("model_id"):
+            same = bool(np.allclose(line["own"], line["other"], rtol=0, atol=1e-5))
+            equal += same
+            rho.append(1.0 if same else line["own"].corr(line["other"], "spearman"))
+        out[side] = {"lines": len(rho), "spearman": float(np.nanmean(rho)),
+                     "equal_lines": equal}  # fmt: skip
+    return out
+
+
 def controls_named(controls: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
     return {f"{SCORER}_{name}": score for name, score in controls.items()}
 
@@ -2286,6 +2320,9 @@ def run(config: Mapping[str, Any], run_id: str, device: str) -> Path:
             predicted * 0 + data.m_g, base.gene_effect, base.definitions, sides
         ),
         "stage_one_no_context": no_context,
+        "line_dependence": line_dependence(
+            rows, result["scores"], result["controls"]["other_line"]
+        ),
         "stage_one_by_input": by_input,
         "alignment": telemetry["alignment"] if telemetry else None,
         "stage_one_history": result["stage_one"],
@@ -2431,6 +2468,17 @@ def results_markdown(metrics: Mapping[str, Any]) -> str:
             "",
         ]),
         *alignment_tables(metrics),
+        "Does the score change with the line? The Spearman correlation of a line's "
+        "score with its score on another line's input, mean over lines (1: the "
+        "score does not read the line), and the lines whose two scores are equal: "
+        + "; ".join(
+            f"{side_names[s]} {metrics['line_dependence'][s]['spearman']:.4f}, "
+            f"{metrics['line_dependence'][s]['equal_lines']} of "
+            f"{metrics['line_dependence'][s]['lines']} lines"
+            for s in ("val", "test")
+        )
+        + ".",
+        "",
         f"Stage-one fit lines: {counts['fit_lines']:,} "
         f"({counts['fit_lines_with_cells']:,} with cells); left out: "
         f"{counts['sl_lines_left_out']} lines with an SL label and "
@@ -2455,7 +2503,8 @@ def alignment_tables(metrics: Mapping[str, Any]) -> list[str]:
     """Tables 7 and 8 of ``results_markdown``; nothing without the alignment."""
     if metrics["alignment"] is None:
         return []
-    keys = ("own", "other", "nearest", "z", "cosine")
+    keys = ("own", "other", "nearest", "z", "cosine", "cells_constant",
+            "bulk_constant")  # fmt: skip
     sets = (("fit", "Fit lines (in the loss)"),
             ("sl_train", "SL training lines (never in the loss)"))  # fmt: skip
 
@@ -2471,13 +2520,16 @@ def alignment_tables(metrics: Mapping[str, Any]) -> list[str]:
         "model. `D` is the part of `V` that the line gives. With the mean over the "
         "lines removed: the cosine of the two `D` of one line, of two different "
         "lines, and the share of lines whose own bulk read is the nearest; the "
-        "correlation of the two reads' `z`. Last: the cosine of the two `D` as they "
-        "are. Higher is better, but for the cosine of two different lines. They "
-        "decide nothing.",
+        "correlation of the two reads' `z`. Then the cosine of the two `D` as they "
+        "are, and the share of lines whose `D` is the same as the median line's in "
+        "the read of the cells and in the bulk read (0 is right: above it, the "
+        "fusion gives those lines nothing of their own). Higher is better for the "
+        "first, third and fourth columns. They decide nothing.",
         "",
         "| Lines | Count | Cosine, own line | Cosine, another line | Own line is "
-        "nearest | Correlation of `z` | Cosine, mean kept |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "nearest | Correlation of `z` | Cosine, mean kept | Lines without a line "
+        "part, cells | Lines without a line part, bulk |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         *(f"| {name} | "
           + ("—" if metrics["alignment"][k] is None
              else str(metrics["alignment"][k]["lines"]))

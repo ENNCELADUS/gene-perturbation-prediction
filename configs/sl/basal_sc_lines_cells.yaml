@@ -40,6 +40,7 @@ model:
   fusion: hadamard
   mean_token_fusion: null
   input_norm: false
+  state_norm: false
   gene_context_inputs: {}
   context_inputs: {}
   knowledge_context: null

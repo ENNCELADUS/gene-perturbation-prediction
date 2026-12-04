@@ -579,19 +579,14 @@ CONFIGS="configs/sl/native_routing*.yaml configs/sl/head_linear.yaml configs/sl/
 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_native_routing.yaml --run-id late_fusion_native_routing_seeds012
 ```
 
-The routing arms with a gradient norm limit in stage one (SL protocol §13, second run) and the default with an average
-of the stage-two weights (SL protocol §14), at seeds 0 to 2, then the two reports (CPU):
+The routing arms with the RMSNorm on the basal state (`model.state_norm`; SL protocol §13, second run), seed 0, and the
+default with an average of the stage-two weights (SL protocol §14):
 
 ```bash
-CLIP="configs/sl/clip_native_routing*.yaml configs/sl/review_clip_stage_one.yaml"
-EMA="configs/sl/head_linear.yaml configs/sl/ema_stage_two.yaml"
-for s in 0 1 2; do
-  (setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag routing $CLIP \
-    > outputs/launches/sl_embedding_routing_clip_seed$s.log 2>&1 < /dev/null &)   # seeds 0 and 2 on port 30757, seed 1 on port 30838
-  (setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1 --seed $s --tag ema $EMA \
-    > outputs/launches/sl_embedding_ema_seed$s.log 2>&1 < /dev/null &)            # port 30838
-done
-.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_native_routing_clip.yaml --run-id late_fusion_native_routing_clip_seeds012
+(setsid nohup hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed 0 --tag norm configs/sl/native_routing*.yaml \
+  configs/sl/fusion_cell_mean_adapter_state_norm.yaml > outputs/launches/sl_embedding_norm_seed0.log 2>&1 < /dev/null &)
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1 --seed $s --tag ema configs/sl/head_linear.yaml \
+  configs/sl/ema_stage_two.yaml; done
 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_ema.yaml --run-id late_fusion_ema_seeds012
 ```
 

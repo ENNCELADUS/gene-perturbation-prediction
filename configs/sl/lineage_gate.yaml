@@ -36,6 +36,7 @@ model:
   fusion: hadamard
   mean_token_fusion: null
   input_norm: false
+  state_norm: false
   gene_context_inputs: {}
   context_inputs: {lineage: {components: null, merge: gate, table: data/sl_gene_in_line/v2/line_inputs/lineage.parquet}}
   knowledge_context: null

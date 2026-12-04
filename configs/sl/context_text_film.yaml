@@ -36,6 +36,7 @@ model:
   fusion: hadamard
   mean_token_fusion: null
   input_norm: false
+  state_norm: false
   gene_context_inputs: {}
   context_inputs: {context_text: {components: 64, merge: film, table: data/sl_gene_in_line/v2/line_inputs/cellosaurus_text.parquet}}
   knowledge_context: null

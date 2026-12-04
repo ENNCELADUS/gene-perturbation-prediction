@@ -38,6 +38,7 @@ model:
   fusion: hadamard
   mean_token_fusion: null
   input_norm: false
+  state_norm: false
   gene_context_inputs: {expression: {cache: null, merge: add}}
   context_inputs: {}
   knowledge_context: null

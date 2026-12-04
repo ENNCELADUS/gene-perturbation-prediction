@@ -709,3 +709,40 @@ def test_a_line_without_cells_takes_the_fusion_of_the_mean_token():
     assert built.mean_token[-1].weight.grad.abs().sum() > 0
     # without the option the model has no parameter more than before
     assert not any(k.startswith("mean_fusion") for k in model().state_dict())
+
+
+def test_the_state_norm_bounds_the_basal_state_and_keeps_the_start():
+    """SL protocol §13: with ``state_norm`` a basal state of any size leaves the
+    adapter a part of the line (its hidden units are not all at zero by the size of
+    the state alone), and a state near zero is read as it is."""
+    sources = {"text": (torch.randn(GENES, 5), torch.ones(GENES, dtype=torch.bool))}
+
+    def build(state_norm: bool) -> GeneLineModel:
+        torch.manual_seed(1)
+        built = GeneLineModel(
+            sources, expression_dim=EXPRESSION, cell_dim=CELL, hidden=16,
+            head_hidden=16, head="linear", gene_context_inputs={}, context_inputs={},
+            gene_in_line={}, line_input="model", pair_in_line=0, fusion="adapter",
+            state_norm=state_norm,
+        )  # fmt: skip
+        torch.nn.init.normal_(built.fusion["adapter"][-1].weight, std=0.5)
+        return built
+
+    plain, normed = build(False), build(True)
+    assert not any(k.startswith("state_norm") for k in plain.state_dict())
+    u = normed.gene_vectors()[:-1]
+    small = Line(1e-3 * torch.randn(4, WIDTH))
+    assert torch.allclose(normed.embed(u, small), plain.embed(u, small), atol=1e-5)
+    zero = Line(torch.zeros(4, WIDTH))
+    assert torch.equal(normed.embed(u, zero), plain.embed(u, zero))
+    # a state that puts every hidden unit of the plain adapter far below zero: the
+    # plain model gives each line one constant; with the norm a line keeps its part
+    down = plain.fusion["adapter"][0].weight[:, WIDTH:]
+    large = Line(-torch.linalg.pinv(down)[None] @ (300 + 300 * torch.rand(64, 16, 1)))
+    large = Line(large.mean.squeeze(-1))
+    with torch.no_grad():
+        spread = [m.embed(m.gene_vectors()[:-1], large).std(dim=0).mean().item()
+                  for m in (plain, normed)]  # fmt: skip
+        v_a, _, _ = normed.gene_pair(u[:4], u[4:8], large.one(0))
+        assert torch.allclose(v_a, normed.embed(u[:4], large)[0], atol=1e-5)
+    assert spread[0] < 1e-6 < spread[1]

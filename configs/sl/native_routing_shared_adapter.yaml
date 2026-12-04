@@ -1,9 +1,11 @@
 # Native basal routing (SL protocol §13): configs/sl/fusion_cell_mean_adapter.yaml without the pseudo-cells of the
 # bulk-only lines. A line with cells reads the mean Tx1-3B cell embedding alone (one subgroup, the wider cell map, no
 # basal mean token); a bulk-only line reads its bulk RNA alone (the basal mean token, with `model.input_norm`).
+# `model.state_norm`: the fusion reads the basal state through an RMSNorm with eps 1 (without it the adapter's
+# hidden units went to zero for most lines in a part of the seeds, and the score did not change with the line).
 # This arm: one fusion, the conditional adapter, for the two reads; no alignment loss (`alignment.weight: 0`
 # keeps the telemetry of the two reads).
-# `hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed N --tag routing configs/sl/head_linear.yaml configs/sl/fusion_cell_mean_adapter.yaml configs/sl/native_routing*.yaml`
+# `hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed N --tag norm configs/sl/head_linear.yaml configs/sl/fusion_cell_mean_adapter.yaml configs/sl/native_routing*.yaml`
 # (seeds 0 to 2; the default trained again at the same code is the reference).
 kind: sl_embedding
 seed: 0
@@ -40,6 +42,7 @@ model:
   fusion: adapter
   mean_token_fusion: null
   input_norm: true
+  state_norm: true
   gene_context_inputs: {}
   context_inputs: {}
   knowledge_context: null
