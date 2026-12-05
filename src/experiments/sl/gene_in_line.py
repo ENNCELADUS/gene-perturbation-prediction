@@ -58,7 +58,7 @@ import argparse
 import json
 import logging
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
@@ -870,31 +870,14 @@ def source_rows(
     return np.where(np.isnan(at), by_id, at)
 
 
-def bulk_tx1(config: Mapping[str, Any], shard_of: tuple[int, int]) -> None:
-    """The cell-embedding caches of the bulk-only lines (the module docstring), one
-    for each input of ``bulk_tx1.inputs``: this shard's lines without a cache entry,
-    then the report of the input when no line of it is missing."""
-    import anndata as ad
-    from scipy import sparse
-
-    from src.data.basal import (
-        align_columns,
-        assert_tx1_input_contract,
-        require_raw_counts,
-        symbol_column,
-    )
+def bulk_lines(
+    config: Mapping[str, Any], name: str
+) -> tuple[list[str], list[str], pd.DataFrame]:
+    """The lines that get pseudo-cells from the input ``name`` of ``bulk_tx1.inputs``
+    (the bulk-only lines, and the check lines: every fourth line with cells that the
+    matrix holds), the check lines, and the DepMap matrix."""
     from src.data.extra_lines import load_bulk_lines
-    from src.data.ladder_cells import line_rng
-    from src.data.tx1_cache import (
-        load_hvg_gene_order,
-        missing_lines,
-        read_basal_source,
-        write_line_cache,
-    )
-    from src.experiments.joint_config import load_config as load_joint_config
-    from src.model.tx1 import build_tx1_encoder
 
-    settings = config["bulk_tx1"]
     split = split_of(config)
     labels = pd.read_parquet(config["labels"], columns=["model_id", "label"])
     labelled = set(labels.loc[labels["label"].notna(), "model_id"])
@@ -903,27 +886,92 @@ def bulk_tx1(config: Mapping[str, Any], shard_of: tuple[int, int]) -> None:
         *extra.labelled,
         *bulk_only_lines(Path(config["split"]), split, labelled),
     }
+    bulk = bulk_profiles(Path(config["bulk_tx1"]["inputs"][name]["expression"]))
+    check = sorted(m for m in split.all_model_ids if m in bulk.index)[::4]
+    lines = sorted({*(m for m in bulk_only if m in bulk.index), *check})
+    return lines, check, bulk
+
+
+def bulk_pseudo_lines(
+    config: Mapping[str, Any], name: str, todo: Sequence[str], bulk: pd.DataFrame
+) -> Iterator[tuple[str, Any]]:
+    """The pseudo-cells of each line of ``todo`` from the input ``name``: (ModelID,
+    an AnnData of raw counts on the ``var`` table of a real source, so a pseudo-cell
+    has the genes of a real cell). The draws are those of ``bulk_tx1`` (the line's
+    own generator), so the cache of every encoder holds the same pseudo-cells."""
+    import anndata as ad
+    from scipy import sparse
+
+    from src.data.basal import require_raw_counts, symbol_column
+    from src.data.ladder_cells import line_rng
+    from src.data.tx1_cache import read_basal_source
+    from src.experiments.joint_config import load_config as load_joint_config
+
+    if not todo:
+        return
+    settings, source = config["bulk_tx1"], config["bulk_tx1"]["inputs"][name]
+    joint = load_joint_config(Path(config["joint"]))
+    first = sorted(split_of(config).all_model_ids)[0]
+    var = read_basal_source(
+        Path(joint["paths"]["basal_raw_umi"]) / f"{first}.h5ad",
+        model_id=first,
+        var_ensembl_col=joint["preparation"]["var_ensembl_col"],
+    ).var
+    symbols = var[symbol_column(var)].astype(str)
+    at = source_rows(list(bulk.columns), symbols, var["ensembl_id"])
+    on = ~np.isnan(at)
+    columns = at[on].astype(np.int64)
+    log.info("bulk_tx1 %s: %d of %d bulk genes in the source", name, on.sum(), len(on))
+    for model_id in todo:
+        values = bulk.loc[model_id].to_numpy(np.float64)[on]
+        if source["log2p1"]:  # the stored value is log2(TPM + 1)
+            values = np.clip(np.exp2(values) - 1, 0, None)
+        counts = bulk_pseudo_cells(
+            values, int(settings["cells"]), int(settings["depth"]),
+            line_rng(model_id, int(config["seed"]), "bulk_pseudo_cells"),
+        )  # fmt: skip
+        x = sparse.csr_matrix(
+            (counts.ravel(), (np.repeat(np.arange(len(counts)), len(columns)),
+                              np.tile(columns, len(counts)))),
+            shape=(len(counts), len(var)), dtype=np.float32,
+        )  # fmt: skip
+        x.eliminate_zeros()
+        obs = pd.DataFrame(
+            {"model_id": model_id, "cell_type": model_id,
+             "source": f"depmap_bulk_{name}"},
+            index=[f"{model_id}:bulk:{i}" for i in range(len(counts))],
+        )  # fmt: skip
+        adata = ad.AnnData(x, obs=obs, var=var.copy())
+        require_raw_counts(adata.X, f"{model_id} pseudo-cells")
+        yield model_id, adata
+
+
+def bulk_tx1(config: Mapping[str, Any], shard_of: tuple[int, int]) -> None:
+    """The cell-embedding caches of the bulk-only lines (the module docstring), one
+    for each input of ``bulk_tx1.inputs``: this shard's lines without a cache entry,
+    then the report of the input when no line of it is missing."""
+    from src.data.basal import (
+        align_columns,
+        assert_tx1_input_contract,
+        symbol_column,
+    )
+    from src.data.tx1_cache import (
+        load_hvg_gene_order,
+        missing_lines,
+        write_line_cache,
+    )
+    from src.experiments.joint_config import load_config as load_joint_config
+    from src.model.tx1 import build_tx1_encoder
+
+    settings = config["bulk_tx1"]
     joint = load_joint_config(Path(config["joint"]))
     index, count = shard_of
     encoder = None
     for name, source in settings["inputs"].items():
         root = Path(source["cache"])
-        bulk = bulk_profiles(Path(source["expression"]))
-        check = sorted(m for m in split.all_model_ids if m in bulk.index)[::4]
-        lines = sorted({*(m for m in bulk_only if m in bulk.index), *check})
+        lines, check, bulk = bulk_lines(config, name)
         todo = missing_lines(root, lines[index::count])
         if todo:
-            # the var table of a real source: a pseudo-cell has the genes of a real cell
-            first = sorted(split.all_model_ids)[0]
-            var = read_basal_source(
-                Path(joint["paths"]["basal_raw_umi"]) / f"{first}.h5ad",
-                model_id=first,
-                var_ensembl_col=joint["preparation"]["var_ensembl_col"],
-            ).var
-            symbols = var[symbol_column(var)].astype(str)
-            at = source_rows(list(bulk.columns), symbols, var["ensembl_id"])
-            on = ~np.isnan(at)
-            columns = at[on].astype(np.int64)
             hvg_order = load_hvg_gene_order(Path(joint["paths"]["state_model_dir"]))
             if encoder is None:
                 encoder, _ = build_tx1_encoder(
@@ -931,35 +979,12 @@ def bulk_tx1(config: Mapping[str, Any], shard_of: tuple[int, int]) -> None:
                     int(config["tx1"]["batch_size"]),
                     int(config["tx1"]["max_length"]),
                 )
-            log.info(
-                "bulk_tx1 %s: %d of %d bulk genes in the source",
-                name, on.sum(), len(on),
-            )  # fmt: skip
-        for model_id in todo:
-            values = bulk.loc[model_id].to_numpy(np.float64)[on]
-            if source["log2p1"]:  # the stored value is log2(TPM + 1)
-                values = np.clip(np.exp2(values) - 1, 0, None)
-            counts = bulk_pseudo_cells(
-                values, int(settings["cells"]), int(settings["depth"]),
-                line_rng(model_id, int(config["seed"]), "bulk_pseudo_cells"),
-            )  # fmt: skip
-            x = sparse.csr_matrix(
-                (counts.ravel(), (np.repeat(np.arange(len(counts)), len(columns)),
-                                  np.tile(columns, len(counts)))),
-                shape=(len(counts), len(var)), dtype=np.float32,
-            )  # fmt: skip
-            x.eliminate_zeros()
-            obs = pd.DataFrame(
-                {"model_id": model_id, "cell_type": model_id,
-                 "source": f"depmap_bulk_{name}"},
-                index=[f"{model_id}:bulk:{i}" for i in range(len(counts))],
-            )  # fmt: skip
-            adata = ad.AnnData(x, obs=obs, var=var.copy())
-            require_raw_counts(adata.X, f"{model_id} pseudo-cells")
+        for model_id, adata in bulk_pseudo_lines(config, name, todo, bulk):
             assert_tx1_input_contract(adata)
+            symbols = adata.var[symbol_column(adata.var)].astype(str)
             hvg, _ = align_columns(adata.X, symbols, hvg_order)
-            write_line_cache(root, model_id, encoder(adata), hvg.toarray(), obs)
-            log.info("bulk_tx1 %s %s: %d pseudo-cells", name, model_id, len(counts))
+            write_line_cache(root, model_id, encoder(adata), hvg.toarray(), adata.obs)
+            log.info("bulk_tx1 %s %s: %d pseudo-cells", name, model_id, adata.n_obs)
         if missing_lines(root, lines):
             continue
 
