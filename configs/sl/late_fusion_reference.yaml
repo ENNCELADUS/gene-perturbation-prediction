@@ -1,0 +1,40 @@
+# The head in two parts on Tx1 alone at the fixed reference input (SL protocol §16; code b6e449f): the runs with
+# `--tag reference` against the runs of the pair-head study (`--tag pairhead`, trained with a basal mean token on the
+# reference input), Tx1 alone with the linear head and the default, each at seeds 0 to 2. The rows without `+` are
+# the three-seed means; Table 5 gives the agreement of two seeds. No model is trained.
+# `.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_reference.yaml --run-id late_fusion_reference_seeds012` (CPU)
+kind: sl_late_fusion
+seed: 0
+output_root: outputs/sl
+task: late_fusion
+# the held-out rows and their labels: the scores table of the pair-head study's harness run
+rows: outputs/sl/benchmark_baselines/benchmark_pair_head_tx1_seed0/scores.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+top_k: 20
+bootstrap: 1000
+reference: Tx1 alone, linear head
+runs:
+  default:
+    - outputs/sl/embedding/head_linear_seed0_pairhead/scores/embedding.parquet
+    - outputs/sl/embedding/head_linear_seed1_pairhead/scores/embedding.parquet
+    - outputs/sl/embedding/head_linear_seed2_pairhead/scores/embedding.parquet
+  Tx1 alone, linear head:
+    - outputs/sl/embedding/fusion_cell_mean_adapter_seed0_pairhead/scores/embedding.parquet
+    - outputs/sl/embedding/fusion_cell_mean_adapter_seed1_pairhead/scores/embedding.parquet
+    - outputs/sl/embedding/fusion_cell_mean_adapter_seed2_pairhead/scores/embedding.parquet
+  Tx1 alone, head in two parts, fixed reference:
+    - outputs/sl/embedding/head_decoupled_tx1_seed0_reference/scores/embedding.parquet
+    - outputs/sl/embedding/head_decoupled_tx1_seed1_reference/scores/embedding.parquet
+    - outputs/sl/embedding/head_decoupled_tx1_seed2_reference/scores/embedding.parquet
+  Tx1 alone, head in two parts and pair features, fixed reference:
+    - outputs/sl/embedding/head_decoupled_tx1_pair_features_seed0_reference/scores/embedding.parquet
+    - outputs/sl/embedding/head_decoupled_tx1_pair_features_seed1_reference/scores/embedding.parquet
+    - outputs/sl/embedding/head_decoupled_tx1_pair_features_seed2_reference/scores/embedding.parquet
+  Tx1 alone, head in two parts, before the fix:
+    - outputs/sl/embedding/head_decoupled_tx1_seed0_pairhead/scores/embedding.parquet
+    - outputs/sl/embedding/head_decoupled_tx1_seed1_pairhead/scores/embedding.parquet
+    - outputs/sl/embedding/head_decoupled_tx1_seed2_pairhead/scores/embedding.parquet
+  Tx1 alone, head in two parts and pair features, before the fix:
+    - outputs/sl/embedding/head_decoupled_tx1_pair_features_seed0_pairhead/scores/embedding.parquet
+    - outputs/sl/embedding/head_decoupled_tx1_pair_features_seed1_pairhead/scores/embedding.parquet
+    - outputs/sl/embedding/head_decoupled_tx1_pair_features_seed2_pairhead/scores/embedding.parquet

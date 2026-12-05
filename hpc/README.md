@@ -966,3 +966,13 @@ PYTHONPATH=.:/2023533015/.inspect-pkgs CUDA_VISIBLE_DEVICES=$i setsid nohup sh -
   .venv-tx1/bin/python outputs/inspect/code/inspect_nnsight_head.py outputs/sl/embedding/${NAME}_seed0_pairhead" \
   > outputs/inspect/pairhead/$NAME.log 2>&1 < /dev/null &
 ```
+
+The head in two parts on Tx1 alone at the fixed reference input (SL protocol §16; code `b6e449f`): two configs at
+three seeds with `--tag reference` (seed 0 under the inspection scripts, as `<config>_seed0_reference`), then the
+three-seed report against the runs before the fix (CPU):
+
+```bash
+for s in 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1 --seed $s --tag reference \
+  configs/sl/head_decoupled_tx1.yaml configs/sl/head_decoupled_tx1_pair_features.yaml; done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_reference.yaml --run-id late_fusion_reference_seeds012
+```
