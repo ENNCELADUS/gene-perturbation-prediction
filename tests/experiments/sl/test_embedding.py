@@ -1602,6 +1602,45 @@ def test_the_no_cells_control_keeps_the_mean_token_decision_of_the_line():
     assert kept.cells is None and kept.mean.abs().sum() > 0
 
 
+def test_the_reference_input_has_no_mean_token_when_no_line_reads_one():
+    """SL protocol §16: in a model whose lines all read their cells alone, the
+    reference input of the head in two parts is the ``no_cells`` control, and the
+    basal mean token map gets no gradient from stage two."""
+    data, *_ = world()
+    lines = len(data.lines)
+    cells = torch.randn(lines, 8, generator=torch.Generator().manual_seed(0))
+    alone = dataclasses.replace(
+        data, cells=cells, offsets=torch.arange(lines + 1), mean_token_dropout=1.0
+    )
+    config = TWO_PART_CONFIG | {
+        "model": TWO_PART_CONFIG["model"] | {"fusion": "adapter"},
+        "cells": {"per_step": 6, "dropout": 0.0},
+    }
+    torch.manual_seed(0)
+    model = embedding.build_model(config, alone)
+    for layer in (model.mean_token[-1], model.cell_token[-1],
+                  model.fusion["adapter"][-1]):  # fmt: skip
+        torch.nn.init.normal_(layer.weight, std=0.5)
+    assert not embedding.reference_line(model, alone).mean.any()
+    pairs = embedding.pair_rows(alone, config)
+    controls = embedding.basal_input_controls(model, alone, pairs, config)
+    assert np.array_equal(controls["mean_input"], controls["no_cells"])
+    assert not np.allclose(
+        controls["mean_input"],
+        embedding.pair_scores(model, alone, pairs, np.arange(len(alone.rows)), config),
+        atol=1e-3,
+    )
+    embedding.pair_loss(
+        model, alone, pairs, config, torch.Generator().manual_seed(0)
+    ).backward()
+    assert model.head[1].weight.grad.abs().max() > 1e-4
+    assert not model.mean_token[-1].weight.grad.any()
+    # a model in which a line reads the token keeps it on the reference input: the
+    # default, and a mean token dropout of 1 with bulk-only lines (native routing)
+    for kept in (data, dataclasses.replace(data, mean_token_dropout=1.0)):
+        assert embedding.reference_line(model, kept).mean.any()
+
+
 def test_each_part_of_the_training_has_its_own_generator(monkeypatch):
     """SL protocol §12: the draws of stage two do not change with the number of
     epochs of stage one."""

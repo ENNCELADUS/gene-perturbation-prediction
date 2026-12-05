@@ -739,14 +739,22 @@ def reference_line(model: GeneLineModel, data: Data) -> Line:
     """The reference input: the fit lines' mean expression (a zero row of the scaled
     expression), no cells, and no context input, gene-level input or wide expression
     (zeros with a presence flag of 0). The score on it reads the genes alone. With
-    the head in two parts it is its own reference."""
+    the head in two parts it is its own reference. In a model in which no line reads
+    the basal mean token (a mean token dropout of 1 and cells for every line) the
+    reference has none either: it is the ``no_cells`` control of every line, and
+    the token map has no gradient."""
 
     def absent(tables: Mapping[str, Tensor]) -> dict[str, Tensor]:
         return {name: torch.zeros_like(table[:1]) for name, table in tables.items()}
 
-    line = model.tokens(
-        torch.zeros_like(data.expression[:1]), None, None, absent(data.context_inputs)
+    # else the token map trains through the reference alone, on an input no line has
+    cells_alone = data.mean_token_dropout == 1.0 and bool(
+        (data.offsets[1:] > data.offsets[:-1]).all()
     )
+    line = model.tokens(
+        torch.zeros_like(data.expression[:1]), None, None, absent(data.context_inputs),
+        torch.zeros(1, dtype=torch.bool, device=data.device) if cells_alone else None,
+    )  # fmt: skip
     genes = absent(data.gene_context_inputs)
     if data.pair_wide is not None:
         genes[WIDE] = torch.zeros_like(data.pair_wide[:1])
