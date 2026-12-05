@@ -24,7 +24,7 @@ change with the line only through the gene-in-line features. ``p`` holds the
 pair-in-line features (``pair_in_line``; none when the model is built without them):
 what the line holds for the pair, not for each gene alone.
 
-The pair head has one of six forms (``HEADS``; ``head`` above is ``full``):
+The pair head has one of eight forms (``HEADS``; ``head`` above is ``full``):
 
     linear          w . [V_A + V_B ; V_A * V_B ; combinatorial]
     factorization   w . [V_A + V_B ; P V_A * P V_B ; combinatorial]
@@ -33,6 +33,9 @@ The pair head has one of six forms (``HEADS``; ``head`` above is ``full``):
     decoupled       w_p . [phi2(Vr_A, Vr_B) ; combinatorial]
                     + w_d . (phi2(V_A, V_B) - phi2(Vr_A, Vr_B)),
                     phi2(x, y) = [x + y ; x * y]
+    centered        w . [phi(V_A, V_B) ; combinatorial] + b
+                    + r . (phi2(V_A, V_B) - centre(A, B))
+    centered_detached   the same score, with (phi2(V_A, V_B) - centre(A, B)) detached
 
 The ``decoupled`` head has two parts, each with its own weights (SL protocol §16).
 ``Vr_g`` is ``V`` of the gene on the reference input (``Line.reference``: the fit
@@ -51,6 +54,20 @@ they are zero on the reference input.)
 With ``pair_features`` the score adds ``w_x . x``, ``x`` the pair features of the line
 that ``pair`` is given (``pair_in_line``, as a difference from the reference input);
 ``w_x`` starts at zero.
+
+The ``centered`` head adds a centred line-deviation term to the ``linear`` head (SL
+protocol §17). ``centre(A, B)`` is the mean over the training lines ``R``
+(``Line.reference``, a block of lines) of ``phi2(V_A(r), V_B(r))``:
+
+    s        = w . [phi(V_A, V_B) ; combinatorial] + b
+               + r . (phi2(V_A, V_B) - centre(A, B))
+    s_pair   = w . [centre(A, B) ; combinatorial] + b
+
+``r`` starts at zero, so the untrained head is the linear head. For every pair at every
+state of the weights, the mean of ``s`` over ``R`` equals ``s_pair``, which
+``head_score`` returns when ``line`` is a block. With ``centered_detached`` the ``r``
+term detaches ``phi2(V_A, V_B) - centre(A, B)``, so it trains ``r`` alone and gives no
+gradient to the backbone.
 
 Two kinds of input widen what the model reads of a line. Every one enters through a zero
 layer, so the untrained model is the model without it.
@@ -184,7 +201,10 @@ WIDTH = VIABILITY_WIDTH
 #: The width of ``pair_in_line``.
 PAIR_WIDTH = 12
 #: The forms of the pair head.
-HEADS = ("full", "linear", "factorization", "mlp", "set", "decoupled")
+HEADS = ("full", "linear", "factorization", "mlp", "set", "decoupled",
+         "centered", "centered_detached")  # fmt: skip
+#: The centred forms of the pair head.
+CENTERED = ("centered", "centered_detached")
 #: How a context input and a gene-level context input enter (the module docstring).
 CONTEXT_MERGES = ("token", "film", "attention", "gate", "head_film")
 GENE_MERGES = ("add", "scale")
@@ -209,8 +229,9 @@ class Line(NamedTuple):
     ``prior`` (k,), the weights of the cells when they are soft subgroups (0 at a
     pad); ``context`` (width + 1,), the context token of the knowledge context and its
     presence flag (None: the line reads no knowledge context); ``reference``, the
-    ``Line`` of the reference input, which the ``decoupled`` head reads (``one`` and
-    ``block`` do not keep it)."""
+    ``Line`` of the reference input, which the ``decoupled`` head reads, or a block
+    ``Line`` of the training lines (leading dimension: lines) for a centred head
+    (``one`` and ``block`` do not keep it)."""
 
     mean: Tensor
     cells: Tensor | None = None
@@ -450,6 +471,8 @@ def _head(form: str, hidden: int, pair: int) -> nn.Sequential:
         with torch.no_grad():
             part.weight.copy_(prior.weight[:, : 2 * WIDTH])
         return nn.Sequential(prior, part)
+    if form in CENTERED:
+        return nn.Sequential(nn.Linear(pair, 1), _zero_term(2 * WIDTH))
     if form == "factorization":
         return nn.Sequential(
             nn.Linear(WIDTH, hidden, bias=False), nn.Linear(WIDTH + hidden + 1, 1)
@@ -512,13 +535,14 @@ class GeneLineModel(nn.Module):
         self.subgroups = cell_readout is not None
         cell_hidden, self.cell_heads = cell_readout or (None, 1)
         if self.subgroups and (
-            head not in ("linear", "decoupled")
+            head not in ("linear", "decoupled", *CENTERED)
             or WIDTH % self.cell_heads
             or any(merge == "attention" for _, merge in context_inputs.values())
         ):
             raise ValueError(
-                "cell_readout: the linear or the decoupled head, a number of heads "
-                f"that divides {WIDTH}, and no context input with the attention merge"
+                "cell_readout: the linear, decoupled or centred head, a number of "
+                f"heads that divides {WIDTH}, and no context input with the attention "
+                "merge"
             )
         if line_input not in ("model", "genes"):
             raise ValueError(f"line_input: model or genes, not {line_input!r}")
@@ -596,7 +620,7 @@ class GeneLineModel(nn.Module):
             nn.init.zeros_(layer.weight)
             nn.init.zeros_(layer.bias)
         # what the head's FiLM scales: the first layer's output; the linear head's input
-        filmed = pair if head in ("linear", "decoupled") else head_hidden
+        filmed = pair if head in ("linear", "decoupled", *CENTERED) else head_hidden
         outputs = {"token": WIDTH, "attention": WIDTH, "gate": WIDTH,
                    "film": 2 * WIDTH, "head_film": 2 * filmed}  # fmt: skip
         # line_token, line_gate and gene_input keep their names: the checkpoints hold
@@ -1029,6 +1053,12 @@ class GeneLineModel(nn.Module):
         )
         return score + line.context[-1] * self.knowledge["out"](read).squeeze(-1)
 
+    def pair_centre(self, u_a: Tensor, u_b: Tensor, block: Line) -> Tensor:
+        """``centre(A, B)`` (rows, ``2 * WIDTH``): the mean over the lines of ``block``
+        of ``[V_A + V_B ; V_A * V_B]``."""
+        v_a, v_b = self.embed(u_a, block), self.embed(u_b, block)
+        return torch.cat([(v_a + v_b).mean(0), (v_a * v_b).mean(0)], dim=-1)
+
     def head_score(
         self,
         u_a: Tensor,
@@ -1039,9 +1069,16 @@ class GeneLineModel(nn.Module):
         x_b: Mapping[str, Tensor] | None = None,
     ) -> Tensor:
         """The pair head, in its form, on ``gene_pair``."""
+        f, form = self.head, self.head_form
+        if form in CENTERED and line.mean.dim() == 2:
+            centre = self.pair_centre(u_a, u_b, line)
+            flag = combinatorial.unsqueeze(-1).to(centre.dtype)
+            parts = [centre, flag]
+            if self.subgroups:
+                parts[1:1] = [centre.new_zeros(len(centre), 2 * WIDTH)]
+            return f[0](torch.cat(parts, dim=-1)).squeeze(-1)
         v_a, v_b, cell = self.gene_pair(u_a, u_b, line, x_a, x_b)
         flag = combinatorial.unsqueeze(-1).to(v_a.dtype)
-        f, form = self.head, self.head_form
 
         def film(t: Tensor) -> Tensor:
             return t if line.head is None else t * (1 + line.head[0]) + line.head[1]
@@ -1076,6 +1113,15 @@ class GeneLineModel(nn.Module):
             part = torch.cat([v_a + v_b - r_a - r_b, v_a * v_b - r_a * r_b], dim=-1)
             prior = f[0](film(torch.cat(parts, dim=-1)))
             return prior.squeeze(-1) + f[1](part).squeeze(-1)
+        if form in CENTERED:
+            if line.reference is None:
+                raise ValueError("a centred head reads Line.reference")
+            part = torch.cat([v_a + v_b, v_a * v_b], dim=-1) - self.pair_centre(
+                u_a, u_b, line.reference
+            )
+            if form == "centered_detached":
+                part = part.detach()
+            return f[0](film(phi)).squeeze(-1) + f[1](part).squeeze(-1)
         return f[2](f[1](film(f[0](phi)))).squeeze(-1)
 
     def line_term(

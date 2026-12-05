@@ -153,6 +153,15 @@ input (``line_features``: there the scaled expression is 0, no gene is silenced 
 the predicted dependency is the model's on the reference input). Both need
 ``line_term: null``.
 
+The centred pair head (SL protocol §17). ``model.head: centered`` adds a centred
+line-deviation term ``r . (phi2(c) - centre)`` to the linear head, where ``centre``
+is the mean of ``phi2`` over the SL training lines (``Data.training_lines``, every
+cell and no draw; ``reference_line``), and ``r`` starts at zero and stays frozen in
+the frozen phase of stage two. The mean of the score over the SL training lines
+equals ``s_pair``, which is the ``mean_input`` control. ``centered_detached``
+detaches ``phi2(c) - centre`` in the ``r`` term, so that term trains ``r`` alone
+and gives no gradient to the backbone.
+
 Three options widen what the model reads of a line (design
 docs/specs/2026-11-24-context-specific-sl-architecture-design.md, §5.4 and §6).
 ``space_measured_share``: the basal mean token reads the bulk genes that at least that
@@ -217,6 +226,7 @@ from src.experiments.sl.conditional import (
 )
 from src.linear_model.targets import Definitions, residual_frame
 from src.model.sl_embedding import (
+    CENTERED,
     FUSIONS,
     GENE_MERGES,
     HEADS,
@@ -412,13 +422,31 @@ def load_config(path: Path) -> dict[str, Any]:
         if (
             config["cell_embeddings"] is None
             or term is not None
-            or model["head"] not in ("linear", "decoupled")
+            or model["head"] not in ("linear", "decoupled", *CENTERED)
             or not 1 <= int(subgroups["count"]) <= int(config["cells"]["per_step"])
         ):
             raise ValueError(
-                "cells.subgroups needs cell_embeddings, the linear or the decoupled "
-                "head, no line term, and a count from 1 to cells.per_step"
+                "cells.subgroups needs cell_embeddings, the linear, decoupled or "
+                "centred head, no line term, and a count from 1 to cells.per_step"
             )
+    # shortcut: the centre of the pair spread term and of a gene-level input is not
+    # computed; upgrade when the default backbone runs with this head
+    if model["head"] in CENTERED and (
+        term is not None
+        or features is not None
+        or model["gene_context_inputs"]
+        or knowledge is not None
+        or any(
+            spec["merge"] == "head_film"
+            for spec in model["context_inputs"].values()
+        )
+        or (subgroups is not None and int(subgroups["count"]) != 1)
+    ):
+        raise ValueError(
+            "a centred head needs line_term: null, model.pair_features: null, no "
+            "model.gene_context_inputs, model.knowledge_context: null, no context "
+            "input with merge head_film, and cells.subgroups null or count 1"
+        )
     if model["fusion"] in ("gated", "loading") and (
         model["cell_token_zero_start"] or rate != 1.0
     ):  # fmt: skip
@@ -493,7 +521,9 @@ class Data:
     and bulk RNA that are in the loss, ``paired_held``, those that are not, and
     ``paired_check``, the SL training lines with both (never in the
     loss), whose ``expression`` row is the bulk RNA; ``bulk_stop``, the bulk-only SL
-    training lines with GeneEffect (``targets`` holds theirs too)."""
+    training lines with GeneEffect (``targets`` holds theirs too). ``training_lines``
+    (sorted CPU ``LongTensor``): the positions in ``lines`` of the SL training lines
+    (those with a row of ``training_rows``)."""
 
     genes: list[str]
     lines: list[str]
@@ -526,6 +556,13 @@ class Data:
     @property
     def device(self) -> torch.device:
         return self.expression.device
+
+    @functools.cached_property
+    def training_lines(self) -> Tensor:
+        """The positions in ``lines`` of the SL training lines (those with a row of
+        ``training_rows``), sorted, on the CPU."""
+        lines = sorted(set(self.rows.loc[training_rows(self.rows), "line"].tolist()))
+        return torch.tensor(lines, dtype=torch.long)
 
 
 def build_model(config: Mapping[str, Any], data: Data) -> GeneLineModel:
@@ -719,8 +756,8 @@ def one_line(
     with_cells: bool = True,
 ) -> Line:
     """What the model reads of one line; with ``model.pair_features``, also its wide
-    expression (among the gene-level tables); with the head in two parts, also the
-    reference input."""
+    expression (among the gene-level tables); with the head in two parts or a centred
+    head, also the reference input."""
     tokens = line_tokens(
         model, data, torch.tensor([line]), per_line, generator, dropout, pooled,
         with_cells,
@@ -730,7 +767,7 @@ def one_line(
         if at < 0:
             raise ValueError(f"line {data.lines[line]} has no wide expression")
         tokens = tokens._replace(genes={**tokens.genes, WIDE: data.pair_wide[at]})
-    if model.head_form == "decoupled":
+    if model.head_form in ("decoupled", *CENTERED):
         tokens = tokens._replace(reference=reference_line(model, data))
     return tokens
 
@@ -742,7 +779,10 @@ def reference_line(model: GeneLineModel, data: Data) -> Line:
     the head in two parts it is its own reference. In a model in which no line reads
     the basal mean token (a mean token dropout of 1 and cells for every line) the
     reference has none either: it is the ``no_cells`` control of every line, and
-    the token map has no gradient."""
+    the token map has no gradient. For a centred head, it is instead the block of
+    the SL training lines (``Data.training_lines``) with every cell and no draw."""
+    if model.head_form in CENTERED:
+        return line_tokens(model, data, data.training_lines, None, None)
 
     def absent(tables: Mapping[str, Tensor]) -> dict[str, Tensor]:
         return {name: torch.zeros_like(table[:1]) for name, table in tables.items()}
@@ -1263,7 +1303,8 @@ def basal_input_controls(
     """The SL logit of every row with the line's input replaced (no refit):
     ``mean_input``, the fit lines' mean expression, no cells and no line or gene
     input (``reference_line``), so the score reads the genes alone (with the head in
-    two parts: its first part); ``other_line``, ``other_line_2``, ...:
+    two parts: its first part; with a centred head: ``s_pair``, the mean over the SL
+    training lines); ``other_line``, ``other_line_2``, ...:
     everything the model reads of another benchmark line, one for each map of
     ``other_lines``; ``no_cells``, the line's own input without its cells (a line that
     reads its cells alone keeps a zero basal mean token), so the difference from the
@@ -1417,7 +1458,8 @@ def fit_pairs(
     with_line_term: bool = False,
 ) -> tuple[dict[str, Tensor], float, list[dict[str, Any]]]:
     """Stage two from the model's present weights. ``geneeffect_weight`` None: the
-    stage-one model is frozen and the head alone trains; a number: the whole model
+    stage-one model is frozen and the head alone trains (for a centred head, ``r``
+    does not train in the frozen phase); a number: the whole model
     trains, with the GeneEffect loss at that weight. With ``with_line_term``, the
     line term trains with the pair head: the loss is ``line_term_loss`` with the
     gradient into ``f``, and validation reads ``line_term_scores``. Returns the
@@ -1427,6 +1469,8 @@ def fit_pairs(
     joint = geneeffect_weight is not None
     for parameter in model.backbone():
         parameter.requires_grad_(joint)
+    if model.head_form in CENTERED:
+        model.head[1].weight.requires_grad_(joint)
     optimizer = torch.optim.AdamW(
         pair_groups(model, config, joint, with_line_term),
         lr=train["learning_rate"], weight_decay=train["weight_decay"],
@@ -2564,19 +2608,29 @@ def line_dependence(
 
 
 def head_parts(model: GeneLineModel) -> dict[str, float] | None:
-    """The two weight vectors of the head in two parts (None for another head):
-    ``w_p``, on the sum and the product of the reference input, and ``w_d``, on the
-    line part. ``line_part_ratio``: the norm of ``w_d`` over the norm of ``w_p``
-    (near 0: the score does not read the line part). ``cosine``: of ``w_d`` with
-    ``w_p`` (1 with a ratio of 1: one weight vector, the linear head). With pair
-    features, ``pair_features``: their weights."""
-    if model.head_form != "decoupled":
+    """The two weight vectors of the head in two parts or of a centred head (None
+    for another head): for ``decoupled``, ``w_p`` (on the sum and the product of
+    the reference input) and ``w_d`` (on the line part); for a centred head, ``w``
+    (the first ``2 * WIDTH`` weights of ``head[0]``) and ``w + r`` (with ``r``,
+    ``head[1].weight``, on the centred deviation). ``line_part_ratio``: the norm of
+    the line-part weight over the norm of the pair weight (near 0: the score does
+    not read the line part). ``cosine``: of the two (1 with a ratio of 1: one
+    weight vector, the linear head). A centred head also gives ``residual_ratio``
+    (``|r| / |w|``). With pair features, ``pair_features``: their weights."""
+    if model.head_form not in ("decoupled", *CENTERED):
         return None
-    w_d = model.head[1].weight.detach()[0]
-    w_p = model.head[0].weight.detach()[0, : len(w_d)]
+    second = model.head[1].weight.detach()[0]
+    first = model.head[0].weight.detach()[0, : len(second)]
+    if model.head_form in CENTERED:
+        line = first + second
+        return {
+            "line_part_ratio": float(line.norm() / first.norm()),
+            "cosine": float(F.cosine_similarity(line, first, dim=0)),
+            "residual_ratio": float(second.norm() / first.norm()),
+        }
     out = {
-        "line_part_ratio": float(w_d.norm() / w_p.norm()),
-        "cosine": float(F.cosine_similarity(w_d, w_p, dim=0)),
+        "line_part_ratio": float(second.norm() / first.norm()),
+        "cosine": float(F.cosine_similarity(second, first, dim=0)),
     }
     if model.pair_term is not None:
         out["pair_features"] = model.pair_term.weight.detach()[0].tolist()

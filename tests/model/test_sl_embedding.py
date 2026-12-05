@@ -9,6 +9,7 @@ import pytest
 import torch
 
 from src.model.sl_embedding import (
+    CENTERED,
     FUSIONS,
     GENE_MERGES,
     KNOWLEDGE_FORMS,
@@ -260,12 +261,13 @@ def test_every_head_form_is_the_same_for_both_orders_and_reads_a_zero_anchor(hea
 
     def read() -> Line:
         line = built.tokens(expression, cells, mask, text).one(0)
-        if head != "decoupled":
+        if head not in ("decoupled", *CENTERED):
             return line
-        # the reference input of the head in two parts: no cells, no text
+        # the reference input: one line for decoupled, a block for a centred head
         none = {"text": torch.zeros(1, 4)}
+        reference = built.tokens(torch.zeros(1, EXPRESSION), inputs=none)
         return line._replace(
-            reference=built.tokens(torch.zeros(1, EXPRESSION), inputs=none).one(0)
+            reference=reference.one(0) if head == "decoupled" else reference
         )
 
     line = read()
@@ -890,3 +892,36 @@ def test_the_pair_feature_term_starts_at_zero_and_needs_its_features():
         built.pair(a, b, flag, line)
     with pytest.raises(ValueError, match="pair features"):
         plain.pair(a, b, flag, line, features=features)
+
+
+@pytest.mark.parametrize("head", CENTERED)
+def test_the_centered_head_starts_as_the_linear_head_and_is_symmetric(head):
+    """SL protocol §17: the centred head shares every initial weight with the linear
+    head, starts with ``r = 0`` equal to it, is symmetric in (A, B) with random
+    ``r``, and returns ``s_pair`` on a block."""
+    linear, built = model(head="linear"), model(head=head)
+    for name, value in linear.state_dict().items():
+        assert torch.equal(value, built.state_dict()[name]), name
+    assert not built.head[1].weight.any()
+    expression, cells, mask = inputs()
+    block = built.tokens(expression, cells, mask)
+    one = block.one(0)._replace(reference=block)
+    u = built.gene_vectors()
+    a, b = u[:4], u[4:8]
+    flag = torch.tensor([True, False, True, False])
+    with torch.no_grad():
+        start = built.pair(a, b, flag, one)
+        assert torch.allclose(start, linear.pair(a, b, flag, block.one(0)), atol=1e-6)
+        torch.nn.init.normal_(built.head[1].weight, std=0.5)
+        moved = built.pair(a, b, flag, one)
+        assert not torch.allclose(moved, start, atol=1e-3)
+        assert torch.allclose(moved, built.pair(b, a, flag, one), atol=1e-5)
+        per_line = torch.stack([
+            built.pair(a, b, flag, block.one(i)._replace(reference=block))
+            for i in range(len(expression))
+        ])
+        assert torch.allclose(
+            per_line.mean(0), built.pair(a, b, flag, block), atol=1e-5
+        )
+    with pytest.raises(ValueError, match="reference"):
+        built.pair(a, b, flag, block.one(0))

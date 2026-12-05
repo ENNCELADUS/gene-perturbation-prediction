@@ -1077,5 +1077,40 @@ weight 0.5; `git show a2bdeca:docs/04-sl-ranking-protocol.md` §19–§21) added
     +0.010]. 0.24 of the variance of $\Delta s$ inside a line is the same on five inputs (0.33 before), and on
     validation the mean score on four other lines is above $s_\text{prior}$ (+0.004 [+0.001, +0.008]): the
     reference, a line without cells, is still an input that no line has.
-- **Next.** The design of a line part that is centred on the training lines is in the spec, Gate 5 (proposed
-  2026-12-05, not approved).
+- **Next.** The line part centred on the training lines: §17.
+
+## 17. Pair head centred on the training lines (Gate 5, 2026-12-05)
+
+The question: when the line part of the score has a mean of zero over the training lines for every pair, does the
+score read the line, and is it higher in held-out lines? The design is in the
+[spec](specs/2026-12-02-sl-architecture-review-design.md), Gate 5 (approved by the user on 2026-12-05). It answers
+two findings of §16: the line part of the head in two parts holds a term that every line's input gives, and its
+reference, a line without cells, is an input that no line has.
+
+- **Centred head** (`model.head: centered`). $R$: the 80 lines that stage two draws rows from
+  (`Data.training_lines`). With $\phi(x, y) = [x + y ; x \odot y]$ and
+  $\bar\phi(A, B) = \frac{1}{|R|} \sum_{r \in R} \phi(V_A(r), V_B(r))$:
+
+  $$s(A, B, c) = \underbrace{w \cdot [\phi(V_A(c), V_B(c)) ; \text{flag}] + b}_{\text{the linear head}}
+  + r \cdot \big(\phi(V_A(c), V_B(c)) - \bar\phi(A, B)\big)
+  = \underbrace{w \cdot [\bar\phi(A, B) ; \text{flag}] + b}_{s_\text{pair}(A, B)}
+  + \underbrace{(w + r) \cdot \big(\phi(V_A(c), V_B(c)) - \bar\phi(A, B)\big)}_{\Delta s(A, B, c)}$$
+
+  130 weights; $r$ (64) starts at zero, so the untrained head is the linear head and stage one is that of the
+  linear arm. The mean of $\Delta s$ over the lines of $R$ is zero for every pair at every state of the weights:
+  $\Delta s$ holds no term that the lines share, with no penalty weight. $s_\text{pair}$ is the mean of the score
+  over the training lines, and the `mean_input` control of a centred run gives it: "score minus `mean_input`" reads
+  no input outside the lines. A held-out line is not in $R$; no statistic of a held-out line is read (§3).
+- **Training.** The frozen phase does not train $r$: it is the frozen phase of the linear head (the same loss and
+  draws). The whole-model phase trains $r$ from zero with the head. The centre is exact at each step, with its
+  gradient (on Tx1 alone a line is one basal vector: the adapter on 80 states for the genes of the step).
+- **The line part trains its own weights alone** (`model.head: centered_detached`): the same score with the term
+  $r \cdot \text{sg}\big(\phi - \bar\phi\big)$, so the term gives a gradient to $r$ and none to the basal read
+  and the gene vectors, which get the gradients of the linear head and of GeneEffect.
+- **Limits of the code** (the config refuses the rest): no gene-level context input, pair features, line term,
+  knowledge context or FiLM input of the head, and one subgroup at most (there the pair spread term of the linear
+  head is zero, so its centre is zero).
+- **Runs** (Tx1 alone, `fusion_cell_mean_adapter` backbone; seeds 0 to 2, `--tag centered`, run ids
+  `<config>_seed{0,1,2}_centered`): `head_centered_tx1`, `head_centered_detached_tx1`. Base: Tx1 alone with the
+  linear head (`fusion_cell_mean_adapter_seed{0,1,2}_pairhead`). Report: `configs/sl/late_fusion_centered.yaml`.
+

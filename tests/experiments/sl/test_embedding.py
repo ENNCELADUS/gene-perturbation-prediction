@@ -1169,11 +1169,11 @@ def test_the_queue_takes_its_shard_and_skips_a_finished_run(tmp_path: Path):
 def test_the_head_study_changes_the_head_and_drops_the_line_term():
     """SL protocol §23: each arm is the default model with one pair head, no line
     term and, in the second arm of each head, the line's own expression of the gene."""
-    from src.model.sl_embedding import HEADS
+    from src.model.sl_embedding import CENTERED, HEADS
 
     default = embedding.load_config(Path("configs/sl/embedding_direct_bulk_lines.yaml"))
     own = {"expression": {"cache": None, "merge": "add"}}
-    for head in set(HEADS) - {"decoupled"}:  # the head in two parts: SL protocol §16
+    for head in set(HEADS) - {"decoupled", *CENTERED}:  # SL protocol §§16-17 heads
         for suffix, gene_context_inputs in (("", {}), ("_own_expression", own)):
             arm = embedding.load_config(Path(f"configs/sl/head_{head}{suffix}.yaml"))
             expected = copy.deepcopy(default) | {"line_term": None}
@@ -2285,3 +2285,132 @@ def test_decoupled_head_with_tx1_subgroups_text_cross_line_and_pair_features():
     rows = data.rows.assign(prior=result["controls"]["mean_input"])
     spread = rows.groupby(["a", "b"])["prior"].agg(lambda x: x.max() - x.min())
     assert spread.max() < 1e-4
+
+
+def test_the_centered_head_averages_to_s_pair_over_the_training_lines():
+    """SL protocol §17: the mean of a centred head's score over the SL training lines
+    equals the ``mean_input`` control (``s_pair``), while different lines differ."""
+    data, *_ = world()
+    lines = len(data.lines)
+    cells = torch.randn(lines, 8, generator=torch.Generator().manual_seed(0))
+    alone = dataclasses.replace(
+        data,
+        cells=cells,
+        offsets=torch.arange(lines + 1),
+        prior=torch.ones(lines),
+        mean_token_dropout=1.0,
+    )
+    config = CONFIG | {
+        "model": CONFIG["model"] | {"head": "centered", "fusion": "adapter"},
+        "cells": {
+            "per_step": 6, "dropout": 0.0, "mean_token_dropout": 1.0,
+            "subgroups": {"count": 1, "hidden": 16, "heads": 4}, "components": None,
+        },
+    }
+    pairs = embedding.pair_rows(alone, config)
+    assert alone.training_lines.tolist() == sorted(pairs.draws)
+    torch.manual_seed(0)
+    model = embedding.build_model(config, alone)
+    assert embedding.head_parts(model) == pytest.approx(
+        {"line_part_ratio": 1.0, "cosine": 1.0, "residual_ratio": 0.0}
+    )
+    for layer in (model.mean_token[-1], model.cell_token[-1],
+                  model.fusion["adapter"][-1], model.head[1]):  # fmt: skip
+        torch.nn.init.normal_(layer.weight, std=0.5)
+    parts = embedding.head_parts(model)
+    assert parts is not None and parts["residual_ratio"] > 0
+    controls = embedding.basal_input_controls(model, alone, pairs, config)
+    rows = np.arange(0, len(alone.rows), 10)
+    per_line = [
+        embedding.pair_scores(
+            model, alone, pairs, rows, config,
+            lambda _line, r=r: embedding.one_line(model, alone, r, None, None),
+        )
+        for r in alone.training_lines.tolist()
+    ]
+    assert np.allclose(np.mean(per_line, axis=0), controls["mean_input"][rows],
+                       atol=1e-4)  # fmt: skip
+    assert not np.allclose(per_line[0], per_line[1], atol=1e-3)
+
+
+def test_the_centered_head_freezes_r_in_the_frozen_phase_and_trains_it_jointly():
+    """SL protocol §17: ``fit_pairs`` leaves ``r`` at zero when the backbone is
+    frozen and trains it in a whole-model phase."""
+    data, *_ = world()
+    config = CONFIG | {
+        "model": CONFIG["model"] | {"head": "centered"},
+        "stage_two": CONFIG["stage_two"]
+        | {"max_epochs": 2, "patience": 2, "steps_per_epoch": 3},
+    }
+    pairs = embedding.pair_rows(data, config)
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    for parameter in (model.mean_token[-1].weight, model.cell_token[-1].weight):
+        torch.nn.init.normal_(parameter, std=0.5)
+    before = model.head[0].weight.detach().clone()
+    frozen, _, _ = embedding.fit_pairs(
+        model, data, pairs, config, torch.Generator().manual_seed(0), None
+    )
+    assert not frozen["head.1.weight"].any()
+    assert not torch.equal(frozen["head.0.weight"], before)
+    assert model.head[1].weight.requires_grad
+    model.load_state_dict(frozen)
+    joint, _, _ = embedding.fit_pairs(
+        model, data, pairs, config, torch.Generator().manual_seed(1), 1.0
+    )
+    assert joint["head.1.weight"].abs().sum() > 0
+
+
+@pytest.mark.parametrize("head", ("centered_detached", "centered"))
+def test_centered_detached_gives_no_backbone_gradient_from_r_alone(head):
+    """SL protocol §17: with ``head[0]`` zeroed and random ``r``, ``centered_detached``
+    trains ``r`` without sending a gradient to the backbone, while ``centered`` sends
+    one."""
+    data, *_ = world()
+    config = CONFIG | {"model": CONFIG["model"] | {"head": head}}
+    pairs = embedding.pair_rows(data, config)
+    torch.manual_seed(0)
+    model = embedding.build_model(config, data)
+    with torch.no_grad():
+        for parameter in (model.mean_token[-1].weight, model.cell_token[-1].weight,
+                          model.deviation):  # fmt: skip
+            torch.nn.init.normal_(parameter, std=0.5)
+        model.head[0].weight.zero_()
+        model.head[0].bias.zero_()
+        torch.nn.init.normal_(model.head[1].weight, std=0.5)
+    embedding.pair_loss(
+        model, data, pairs, config, torch.Generator().manual_seed(0)
+    ).backward()
+    assert model.head[1].weight.grad is not None
+    assert model.head[1].weight.grad.abs().sum() > 0
+    has_backbone_grad = any(
+        p.grad is not None and p.grad.any() for p in model.backbone()
+    )
+    assert has_backbone_grad == (head == "centered")
+
+
+def test_each_centered_head_config_matches_tx1_and_refuses_unsupported_options(
+    tmp_path: Path,
+):
+    """SL protocol §17: the two centred configs match ``head_decoupled_tx1.yaml``
+    except for ``model.head``, and ``load_config`` refuses ``model.pair_features``
+    with a centred head."""
+    load = embedding.load_config
+    base = load(Path("configs/sl/head_decoupled_tx1.yaml"))
+    for head in ("centered", "centered_detached"):
+        arm = load(Path(f"configs/sl/head_{head}_tx1.yaml"))
+        assert arm == base | {"model": base["model"] | {"head": head}}
+    text = Path("configs/sl/head_centered_tx1.yaml").read_text()
+    wide = "  pair_features: {wide_expression: data/sl_gene_in_line/v2/wide_expression}"
+    for old, new in (
+        ("  pair_features: null", wide),
+        ("count: 1", "count: 8"),
+        ("  gene_context_inputs: {}",
+         "  gene_context_inputs: {expression: {cache: null, merge: add}}"),
+        ("  context_inputs: {}",
+         "  context_inputs: {text: {table: -, components: null, merge: head_film}}"),
+    ):
+        assert old in text
+        (tmp_path / "bad.yaml").write_text(text.replace(old, new, 1))
+        with pytest.raises(ValueError, match="centred"):
+            load(tmp_path / "bad.yaml")

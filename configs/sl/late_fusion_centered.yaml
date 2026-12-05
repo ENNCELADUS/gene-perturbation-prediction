@@ -1,0 +1,35 @@
+# The centred head on Tx1 alone (SL protocol §17): the two arms with `--tag centered` against Tx1 alone with the
+# linear head (the base), the head in two parts at the fixed reference input and the default, each at seeds 0 to 2.
+# The rows without `+` are the three-seed means; Table 5 gives the agreement of two seeds. No model is trained.
+# `.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_centered.yaml --run-id late_fusion_centered_seeds012` (CPU)
+kind: sl_late_fusion
+seed: 0
+output_root: outputs/sl
+task: late_fusion
+# the held-out rows and their labels: the scores table of the pair-head study's harness run
+rows: outputs/sl/benchmark_baselines/benchmark_pair_head_tx1_seed0/scores.parquet
+split: configs/benchmarks/cell_line_sl_split.json
+top_k: 20
+bootstrap: 1000
+reference: Tx1 alone, linear head
+runs:
+  default:
+    - outputs/sl/embedding/head_linear_seed0_pairhead/scores/embedding.parquet
+    - outputs/sl/embedding/head_linear_seed1_pairhead/scores/embedding.parquet
+    - outputs/sl/embedding/head_linear_seed2_pairhead/scores/embedding.parquet
+  Tx1 alone, linear head:
+    - outputs/sl/embedding/fusion_cell_mean_adapter_seed0_pairhead/scores/embedding.parquet
+    - outputs/sl/embedding/fusion_cell_mean_adapter_seed1_pairhead/scores/embedding.parquet
+    - outputs/sl/embedding/fusion_cell_mean_adapter_seed2_pairhead/scores/embedding.parquet
+  Tx1 alone, head in two parts, fixed reference:
+    - outputs/sl/embedding/head_decoupled_tx1_seed0_reference/scores/embedding.parquet
+    - outputs/sl/embedding/head_decoupled_tx1_seed1_reference/scores/embedding.parquet
+    - outputs/sl/embedding/head_decoupled_tx1_seed2_reference/scores/embedding.parquet
+  Tx1 alone, centred head:
+    - outputs/sl/embedding/head_centered_tx1_seed0_centered/scores/embedding.parquet
+    - outputs/sl/embedding/head_centered_tx1_seed1_centered/scores/embedding.parquet
+    - outputs/sl/embedding/head_centered_tx1_seed2_centered/scores/embedding.parquet
+  Tx1 alone, centred head, the line part trains its own weights alone:
+    - outputs/sl/embedding/head_centered_detached_tx1_seed0_centered/scores/embedding.parquet
+    - outputs/sl/embedding/head_centered_detached_tx1_seed1_centered/scores/embedding.parquet
+    - outputs/sl/embedding/head_centered_detached_tx1_seed2_centered/scores/embedding.parquet

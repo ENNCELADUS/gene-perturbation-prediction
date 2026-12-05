@@ -976,3 +976,12 @@ for s in 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1 --seed $s --tag refere
   configs/sl/head_decoupled_tx1.yaml configs/sl/head_decoupled_tx1_pair_features.yaml; done
 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_reference.yaml --run-id late_fusion_reference_seeds012
 ```
+
+The centred pair head on Tx1 alone (SL protocol §17): two configs at three seeds with `--tag centered` (run ids
+`<config>_seed{0,1,2}_centered`), then the three-seed report against Tx1 alone with the linear head (CPU):
+
+```bash
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1 --seed $s --tag centered \
+  configs/sl/head_centered_tx1.yaml configs/sl/head_centered_detached_tx1.yaml; done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_centered.yaml --run-id late_fusion_centered_seeds012
+```
