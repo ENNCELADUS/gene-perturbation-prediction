@@ -985,3 +985,37 @@ for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1 --seed $s --tag cent
   configs/sl/head_centered_tx1.yaml configs/sl/head_centered_detached_tx1.yaml; done
 .venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_centered.yaml --run-id late_fusion_centered_seeds012
 ```
+
+Replacement transcriptome encoders (SL protocol §18): STATE SE-600M, Stack-Large and EMBER, each a cache of the cells
+of the 455 lines of the Tx1 cache (`<out>/real/<ModelID>/embeddings.npy`, 658,475 cells) and of the 32 pseudo-cells of
+the 818 bulk-only and check lines (`<out>/bulk/`, the draws of `gene_in_line.bulk_pseudo_lines`: the same for every
+encoder). The weights are in `data/models/{se600m,stack,ember}/` with a `SOURCE.json` (file, bytes, SHA-256, URL). A
+script skips a finished line; build the real cells first (the record `<out>/bulk/report.json` reads them and is written
+by the last `--bulk` shard that finds every line; if no shard wrote it, run one `--bulk` shard again).
+
+```bash
+# weights, once, through the mirror (no install into .venv-tx1; arc-state 0.10.5 is there)
+HF_ENDPOINT=https://hf-mirror.com .venv-tx1/bin/python -c "from huggingface_hub import hf_hub_download as d
+for f in ['config.yaml', 'README.md', 'protein_embeddings.pt', 'model.safetensors']:
+    d('arcinstitute/SE-600M', f, revision='5a9a80f44f7ce32ce57059933ef0d735d7c10ce5', local_dir='data/models/se600m')"
+.venv-tx1/bin/python -m pip install --target data/models/stack/site --no-deps arc-stack   # 0.1.3
+for f in bc_large.ckpt basecount_1000per_15000max.pkl; do
+  wget -O data/models/stack/$f https://hf-mirror.com/arcinstitute/Stack-Large/resolve/main/$f; done
+/usr/local/bin/git clone https://github.com/ma-compbio-lab/EMBER.git data/models/ember/EMBER   # commit 5b5b001
+# EMBER's checkpoint: checkpoints/ember_base/{ember_base.pt,config.yaml,gene_vocab.tsv} of the dataset
+# NickDST/EMBER-data, into data/models/ember/ (the mirror refuses Python's default User-Agent for the small files)
+
+# the caches, one process for each GPU: `--shard i/4`, then the same with `--bulk`
+#   SE-600M (about 40 cells/s on one H20: 75 minutes on 4 GPUs)   -> data/se600m_basal_embeddings/v1 (2,048 wide)
+PYTHONPATH=. .venv-tx1/bin/python hpc/state_se/embed_lines.py --shard 0/4 [--bulk]
+#   Stack-Large (about 4,000 cells/s: 5 minutes)                  -> data/stack_basal_embeddings/v1 (1,600 wide)
+PYTHONPATH=data/models/stack/site:. .venv-tx1/bin/python hpc/stack/embed_lines.py --shard 0/4 [--bulk]
+#   EMBER (about 800 cell reads/s: 15 minutes)                    -> data/ember_basal_embeddings/v1 (128 wide) and
+#   the gene-in-line cache data/sl_gene_in_line/v2/ember_gene (axis genes x 129, the `tx1_gene` layout)
+PYTHONPATH=data/models/ember/EMBER:. .venv-tx1/bin/python hpc/ember/embed_lines.py --shard 0/4 [--bulk]
+
+# the four arms at three seeds (run ids `<config>_seed{0,1,2}_encoders`), then the three-seed report (CPU)
+for s in 0 1 2; do hpc/run.sh sl-embedding-queue --gpus 0,1,2,3 --seed $s --tag encoders configs/sl/encoder_se600m.yaml \
+  configs/sl/encoder_stack.yaml configs/sl/encoder_ember_cells.yaml configs/sl/encoder_ember_gene.yaml; done
+.venv-pie/bin/python -m src.experiments.sl.late_fusion configs/sl/late_fusion_encoders.yaml --run-id late_fusion_encoders_seeds012
+```

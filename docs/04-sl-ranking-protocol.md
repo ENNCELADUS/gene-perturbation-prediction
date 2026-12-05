@@ -1161,3 +1161,59 @@ reference, a line without cells, is an input that no line has.
   only. The pair head and the stage-two objective are not the limit of the line-specific part: $V$ of Tx1 alone
   does not hold a part of the line that transfers for SL. The base stays the default (the user's decision), and
   "score minus $s_\text{pair}$" is the reading of a new encoder (Gate 6, §18).
+
+## 18. Replacement transcriptome encoders (Gate 6, 2026-12-05)
+
+The question: is the frozen encoder of the basal cells the limit? §13 to §17 give the same record for Tx1-3B: a ridge
+reads 0.12 to 0.17 of the line part of GeneEffect from its mean cell embedding, the trained model holds 0.01 to 0.03,
+and no reader, head or objective moves a line-specific part of the SL score into held-out lines. Three other frozen
+encoders take the place of Tx1-3B on the layout of Tx1 alone (`configs/sl/fusion_cell_mean_adapter.yaml`: the mean
+cell embedding through the wider cell map, the conditional adapter, pseudo-cells for the bulk-only lines, the linear
+head, the 80 training lines). The plan and the facts of the four papers are in the
+[spec](specs/2026-12-02-sl-architecture-review-design.md), Gate 6 (approved by the user on 2026-12-05; RegFormer is
+not run).
+
+- **Encoders.**
+
+  | Encoder | Reads | Output used here | Pretraining |
+  | --- | --- | --- | --- |
+  | Tx1-3B (the base) | one cell: a random 2,047 of its expressed genes, raw UMI | cell embedding, 2,560 | (the base of §15) |
+  | STATE SE-600M | one cell: its 2,047 highest genes, each an ESM-2 protein embedding; `log1p` of raw counts | `[CLS]`, 2,048 (unit norm) | 167M cells (scBaseCount, CELLxGENE, Tahoe-100M) |
+  | Stack-Large | a set of 256 cells on a 15,012-gene panel; `log1p` of raw counts | 100 tokens of each cell, 1,600 | 149M scBaseCount cells |
+  | EMBER (base) | one cell: 1,024 random non-zero genes and 256 zero genes; CP10K and `log1p` | a 128-wide vector of each gene token | 250,283 CELLxGENE cells and 8,000 control cells of K562, Jurkat, HepG2, RPE1; a contrastive loss on STRING edges |
+
+  EMBER has no cell embedding, so it runs in two forms: the mean of a cell's gene vectors as a cell embedding
+  ("EMBER alone"), and its vector of each gene in the line as a gene-level context input of Tx1 alone
+  (`model.gene_context_inputs`, merge `add`: the encoded vector is added to the basal state the gene reads). EMBER's
+  pretraining read control cells of three training lines here (K562, HepG2, RPE1) and of one test line (Jurkat,
+  ACH-000995); it read no DepMap value and no SL label.
+- **Caches** (`hpc/{state_se,stack,ember}/embed_lines.py`, one script for each encoder; written by Opus subagents from
+  fixed briefs, tested by them on the H20 with the real weights and read here). Each writes the cells of the 455
+  lines of the Tx1 cache in the same order (658,475 cells) and the 32 pseudo-cells of the 818 bulk-only and check
+  lines (`gene_in_line.bulk_pseudo_lines`: the same draws for every encoder), from raw counts. Choices that change
+  the embedding:
+  - *SE-600M.* The package (`arc-state` 0.10.5) takes `log1p` of a cell only when it guesses that the cell holds raw
+    counts (largest value above 35); it misreads shallow cells (27 of 14,651 in one line; cosine 0.81 to 0.84
+    between the two readings), so every cell takes the raw-count path. Weights: `model.safetensors`, the last epoch
+    (16). A cell with fewer than 2,047 expressed genes gets random padding genes (12,882 of 14,651 cells in one line), so two
+    seeds of one cell agree at a cosine of 0.96 only; the generator is seeded for each line, and the line mean is
+    stable. The 10-wide dataset part is stored beside the cache (`dataset_part.npy`) and the model does not read it.
+  - *Stack-Large.* A set holds cells of one line: consecutive chunks of 256 in the stored order. The rest of a line
+    is read in the line's last 256 cells, so each set of a line of 256 cells or more holds 256 different cells
+    (Stack's own loader fills the rest with copies; its paper shows a gain of the set only above 32 different
+    cells). 216 of the 455 lines have fewer than 256 cells (124 have 128 or fewer, 9 have 32 or fewer): their one
+    set is filled with copies, and the 32 pseudo-cells of a line are one filled set. Copies of a cell get the same
+    row (no position between cells). Another chunking of a line changes a cell's embedding (cosine 0.91 to 0.99) and
+    not the line mean (0.9966 to 0.9999).
+  - *EMBER.* Each cell is read `max(2, ceil(512 / cells))` times with a seed of the line, so a line has at least
+    512 cell reads (0.74 to 0.91 of a line's expressed genes get 10 reads or more). The cell vector is the mean
+    output of its non-zero gene tokens over its passes. The gene vector is the mean output over the reads of the
+    line in which the gene has a non-zero count, with the share of the line's cells that hold the gene, in the
+    layout of the `tx1_gene` cache (a gene without a read is a NaN row: absent for the model). A bulk-only line gets
+    its gene vectors from its pseudo-cells.
+- **Two facts of the raw files** (found in the review; they hold for every encoder, Tx1-3B included). Five of the
+  455 files have no `gene_symbol` column (`src.data.basal.symbol_column` gives the column that a file has). The gene
+  tables differ: 8,248 to 60,623 genes, 19,181 in 152 lines, 36,401 in 229. Of each encoder's genes a line holds
+  (minimum / median / maximum): SE-600M 7,849 / 17,755 / 19,648 of 19,790; Stack-Large 5,760 / 12,998 / 15,009 of
+  15,012; EMBER 7,890 / 17,770 / 22,123 of 22,172. A missing gene is a zero count for Stack and is not a token for
+  the two others, so a part of the difference between two lines' embeddings is the source of the data.
