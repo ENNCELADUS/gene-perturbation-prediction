@@ -1022,8 +1022,9 @@ weight 0.5; `git show a2bdeca:docs/04-sl-ranking-protocol.md` §19–§21) added
   1. *The reference input of Tx1 alone was not an input without the line.* No line reads the basal mean token
      there, and the reference kept the token map's output on a zero input. The map trained through the reference
      alone (norm of that output 0.32 to 1.14 in the nine runs with the head in two parts, 0 with the linear head),
-     so `mean_input` was not `no_cells` (largest difference 0.76 to 0.98 logits; 2.6 to 5.5 with pair features) and
-     $\Delta s$ held a second pair term. Fixed in the code (above); with the seed-0 weights of `head_decoupled_tx1`
+     so `mean_input` was not `no_cells` (largest difference 0.76 to 0.98 logits) and $\Delta s$ held a second pair
+     term. (With pair features the two controls differ by design: the features read the line's expression table,
+     and `no_cells` keeps it.) Fixed in the code (above); with the seed-0 weights of `head_decoupled_tx1`
      the largest difference is now 0.0 on 109,045 rows. The test gain of that arm over the linear head is in its
      score without cells (0.533 against 0.528), not in a use of Tx1.
   2. *$\Delta s$ holds a pair term.* Inside a line, over the own input and four other lines' inputs, 0.33 of the
@@ -1041,6 +1042,40 @@ weight 0.5; `git show a2bdeca:docs/04-sl-ranking-protocol.md` §19–§21) added
      reads the line.
   5. *The GeneEffect loss in stage two does not interfere* (0.166 to 0.169 in the whole-model phase, 0.166 at the
      end of stage one).
-- **Next.** Runs again at the fixed reference: `head_decoupled_tx1` and `head_decoupled_tx1_pair_features`, three
-  seeds, `--tag reference`. The design of a line part that is centred on the training lines is in the spec, Gate 5
-  (proposed 2026-12-05, not approved).
+- **Runs at the fixed reference** (2026-12-05): `head_decoupled_tx1` and `head_decoupled_tx1_pair_features`, three
+  seeds, `--tag reference` (seed 0 under the inspection scripts); report `configs/sl/late_fusion_reference.yaml`,
+  H20 `outputs/sl/late_fusion/late_fusion_reference_seeds012/results.md`. Tx1 alone, mean of three seeds, mean over
+  lines (higher is better; best in bold):
+
+  | Head | Validation (17) | Test (16) | Test without measured GeneEffect (5) |
+  | --- | ---: | ---: | ---: |
+  | linear (`fusion_cell_mean_adapter`) | 0.532 | 0.529 | 0.489 |
+  | two parts, before the fix | **0.540** | 0.534 | 0.497 |
+  | two parts, fixed reference | 0.539 | 0.533 | 0.497 |
+  | two parts, pair features, before the fix | **0.540** | **0.536** | **0.500** |
+  | two parts, pair features, fixed reference | 0.539 | 0.534 | 0.498 |
+
+  | Head | nAUPRC | AUROC | Recall | NDCG | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | linear | 0.318 | 0.795 | 0.522 | 0.480 | 0.287 | 0.787 | 0.457 | 0.427 |
+  | two parts, before the fix | 0.325 | 0.797 | 0.527 | 0.487 | 0.297 | 0.789 | 0.466 | 0.437 |
+  | two parts, fixed reference | 0.325 | 0.797 | 0.525 | 0.487 | 0.297 | 0.788 | 0.465 | 0.437 |
+  | two parts, pair features, before the fix | **0.326** | **0.798** | **0.530** | **0.489** | 0.299 | **0.790** | **0.469** | **0.441** |
+  | two parts, pair features, fixed reference | 0.325 | **0.798** | 0.525 | 0.487 | **0.300** | **0.790** | 0.464 | 0.439 |
+
+  Differences in the mean of the four metrics, paired line bootstrap, validation / 16 test lines:
+  - *Fixed minus before the fix:* −0.001 [−0.002, −0.000] / −0.001 [−0.002, +0.000]; with pair features −0.000
+    [−0.003, +0.003] / −0.002 [−0.005, −0.000]. The reference input equals `no_cells` at the three seeds and the
+    token map has no gradient. The bug was worth about 0.001, and the results above stand.
+  - *Fixed minus the linear head:* +0.007 [+0.002, +0.012] / +0.004 [−0.002, +0.009]; with pair features +0.007
+    [+0.002, +0.012] / +0.005 [−0.003, +0.010]. Minus the default: +0.004 [−0.015, +0.017] / −0.000 [−0.016,
+    +0.014]. The pair features add nothing to the head in two parts (+0.000 [−0.004, +0.004] / +0.000 [−0.003,
+    +0.003]).
+  - *The record of the head holds at the fixed reference.* The score without cells minus that of the linear head
+    is +0.002 [−0.003, +0.006] / +0.004 [−0.003, +0.010]: the test gain over the linear head is the pair part. The
+    own score minus the mean score on four other lines' inputs is +0.002 [−0.002, +0.006] / +0.004 [−0.003,
+    +0.010]. 0.24 of the variance of $\Delta s$ inside a line is the same on five inputs (0.33 before), and on
+    validation the mean score on four other lines is above $s_\text{prior}$ (+0.004 [+0.001, +0.008]): the
+    reference, a line without cells, is still an input that no line has.
+- **Next.** The design of a line part that is centred on the training lines is in the spec, Gate 5 (proposed
+  2026-12-05, not approved).
