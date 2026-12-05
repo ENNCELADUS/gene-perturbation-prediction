@@ -1217,3 +1217,97 @@ not run).
   (minimum / median / maximum): SE-600M 7,849 / 17,755 / 19,648 of 19,790; Stack-Large 5,760 / 12,998 / 15,009 of
   15,012; EMBER 7,890 / 17,770 / 22,123 of 22,172. A missing gene is a zero count for Stack and is not a token for
   the two others, so a part of the difference between two lines' embeddings is the source of the data.
+- **Pseudo-cells against real cells** (`<out>/bulk/report.json`, `gene_in_line.bulk_tx1_check`; the 110 check
+  lines have the two inputs): the mean Pearson correlation of a line's mean pseudo-cell embedding with its mean
+  real-cell embedding, each centred on its mean over the check lines, and the share of lines whose own line is the
+  nearest. Tx1-3B 0.54 and 77%; SE-600M 0.50 and 84%; Stack-Large 0.42 and 36%; EMBER 0.15 and 6%. The 36 bulk-only training lines and the 708 bulk-only lines of
+  stage one give EMBER alone a weak input, and Stack a weaker one than Tx1's.
+- **Ridge reading of the input** (H20 `outputs/inspect/code/encoder_line_part.py`, record
+  `outputs/inspect/encoders/line_part.json`; the measure of §15). A kernel ridge from the mean cell embedding of
+  each line, as the model loads it, to GeneEffect, fitted on the 928 fit lines and read on the SL lines with
+  GeneEffect (12 validation, 11 test): the Spearman correlation over the genes in a line, the gene means of the side
+  removed, mean over lines. The ridge weight is chosen on validation. `Tx1-3B + X`: the sum of the two kernels.
+
+  | Input of the ridge | Validation | Test | Fit on the 366 fit lines with real cells: validation | Test |
+  | --- | ---: | ---: | ---: | ---: |
+  | Expression row of the line (reference) | **0.178** | **0.161** | **0.146** | 0.139 |
+  | Tx1-3B | 0.126 | 0.157 | 0.110 | 0.130 |
+  | SE-600M, `[CLS]` | 0.163 | 0.158 | 0.141 | 0.132 |
+  | SE-600M, the 10-wide dataset part | 0.108 | 0.096 | 0.101 | 0.090 |
+  | Stack-Large | 0.139 | 0.125 | 0.127 | 0.103 |
+  | EMBER, the mean of a cell's gene vectors | 0.122 | 0.092 | 0.102 | 0.091 |
+  | Tx1-3B + SE-600M | 0.151 | 0.158 | 0.128 | **0.140** |
+  | Tx1-3B + Stack-Large | 0.149 | 0.156 | 0.132 | 0.138 |
+  | Tx1-3B + EMBER | 0.145 | 0.158 | 0.126 | **0.140** |
+
+  No encoder holds more of the line part of GeneEffect than the expression row, and none adds to Tx1-3B on test.
+- **Ridge reading of EMBER's gene vectors** (H20 `outputs/inspect/code/ember_gene_line_part.py`): each gene's vector
+  less its mean over the fit lines, read to the same gene's GeneEffect, 17,782 genes (64% of the entries have a
+  vector). One weight vector for each gene: 0.069 validation / 0.077 test (the share of cells alone: 0.008 / 0.019).
+  One weight vector for every gene: 0.004 / 0.006. A gene's own vector holds less of the line part than a
+  line-level reader of the mean embedding.
+- **Runs.** `configs/sl/encoder_{se600m,stack,ember_cells,ember_gene}.yaml` at seeds 0 to 2
+  (`<config>_seed{0,1,2}_encoders`, 12 runs, no failure), against Tx1 alone with the linear head
+  (`fusion_cell_mean_adapter_seed{0,1,2}_pairhead`). Report: `configs/sl/late_fusion_encoders.yaml` (H20
+  `outputs/sl/late_fusion/late_fusion_encoders_seeds012/results.md`); the own-line readings: H20
+  `outputs/inspect/code/encoder_parts.py`.
+- **Results.** Mean of three seeds, the mean of the four metrics, mean over lines (higher is better; best in bold):
+
+  | Model | Validation (17) | Test (16) | Test without measured GeneEffect (5) |
+  | --- | ---: | ---: | ---: |
+  | default (`head_linear`) | **0.536** | **0.533** | **0.512** |
+  | Tx1-3B alone (the base of this study) | 0.532 | 0.529 | 0.489 |
+  | SE-600M alone | 0.526 | 0.525 | 0.484 |
+  | Stack-Large alone | 0.532 | 0.531 | 0.487 |
+  | EMBER alone | 0.531 | 0.529 | 0.486 |
+  | Tx1-3B alone with EMBER's gene vectors | 0.533 | 0.527 | 0.487 |
+
+  | Model | nAUPRC | AUROC | Recall | NDCG | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | default | 0.314 | **0.804** | **0.531** | **0.484** | **0.302** | **0.808** | **0.481** | **0.458** |
+  | Tx1-3B alone | 0.318 | 0.795 | 0.522 | 0.480 | 0.287 | 0.787 | 0.457 | 0.427 |
+  | SE-600M alone | 0.314 | 0.791 | 0.520 | 0.475 | 0.285 | 0.773 | 0.455 | 0.423 |
+  | Stack-Large alone | 0.318 | 0.793 | 0.530 | 0.482 | 0.285 | 0.774 | 0.460 | 0.431 |
+  | EMBER alone | **0.323** | 0.793 | 0.520 | 0.481 | 0.297 | 0.779 | 0.444 | 0.423 |
+  | Tx1-3B alone with EMBER's gene vectors | 0.321 | 0.794 | 0.515 | 0.480 | 0.289 | 0.781 | 0.453 | 0.427 |
+
+  Differences in the mean of the four metrics, paired line bootstrap, validation / 16 test lines:
+
+  | Arm | Minus Tx1-3B alone | Late fusion with Tx1-3B alone, minus the two-seed means of the two arms | Own score minus the mean score on four other lines' inputs |
+  | --- | ---: | ---: | ---: |
+  | Tx1-3B alone | | | +0.001 [−0.001, +0.003] / −0.001 [−0.003, +0.002] |
+  | SE-600M alone | −0.006 [−0.012, −0.001] / −0.004 [−0.010, +0.003] | −0.000 [−0.002, +0.001] / −0.000 [−0.001, +0.002] | −0.002 [−0.003, −0.000] / −0.002 [−0.003, +0.001] |
+  | Stack-Large alone | +0.000 [−0.006, +0.005] / +0.002 [−0.005, +0.010] | +0.000 [−0.001, +0.001] / −0.002 [−0.003, −0.001] | −0.001 [−0.004, +0.002] / −0.002 [−0.004, +0.000] |
+  | EMBER alone | −0.001 [−0.006, +0.004] / +0.000 [−0.006, +0.006] | −0.001 [−0.003, +0.000] / −0.002 [−0.004, −0.001] | −0.000 [−0.001, +0.001] / −0.002 [−0.003, −0.001] |
+  | Tx1-3B alone with EMBER's gene vectors | +0.001 [−0.005, +0.007] / −0.002 [−0.006, +0.002] | +0.000 [−0.001, +0.002] / −0.001 [−0.003, +0.001] | +0.002 [−0.001, +0.005] / −0.001 [−0.004, +0.003] |
+
+- **What the record shows.**
+  1. *No encoder is above Tx1-3B alone on SL.* Every arm is within 0.006 of it on validation and on the 16 test
+     lines; SE-600M alone is below it on validation. The default stays the highest row.
+  2. *Another encoder changes the ranking as much as another seed.* The rank correlation of the scores of a
+     Tx1-3B run and an SE-600M run in a line is 0.69 on validation and 0.75 on test; of two seeds of Tx1-3B alone,
+     0.67 and 0.74 (Stack-Large 0.69 and 0.76, EMBER alone 0.71 and 0.76). So the late fusion of two encoders
+     equals the mean of two seeds of one arm: the encoders make the same errors, as the two basal inputs of §10.
+  3. *No trained arm uses the line.* The own score is not above the mean score on four other lines' inputs in any
+     arm. The rank correlation of an arm's score with its score on another line's input (`line_dependence`) is
+     0.97 to 1.00 (EMBER alone: 0.997 to 1.000, its cells change nothing; its gain on the 80 training lines against
+     no line input is +0.001, against +0.008 to +0.009 for Tx1-3B alone, SE-600M and Stack-Large).
+  4. *The trained model holds none of the line part of GeneEffect, with every encoder.* Per-line Spearman with the
+     gene means removed, validation / test, range of three seeds: Tx1-3B alone 0.018 to 0.050 / 0.001 to 0.034;
+     SE-600M −0.004 to 0.010 / −0.012 to −0.001; Stack-Large 0.000 to 0.015 / −0.033 to 0.008; EMBER alone −0.009
+     to 0.003 / 0.039 to 0.054; with EMBER's gene vectors −0.005 to 0.019 / −0.015 to 0.034. The ridge on the same
+     input reads 0.09 to 0.16.
+  5. *EMBER's gene vectors act as gene knowledge.* The arm's score minus its score with no line input is +0.0065
+     [+0.0023, +0.0113] on validation and +0.0025 [−0.0025, +0.0067] on test; another line's vectors give the same
+     (item 3), and about 93% of the variance of a gene's vector is the gene (smoke test, four lines).
+- **Reading.** The expectation of the plan held for SL (within 0.006 of Tx1-3B alone; the plan said 0.005). For
+  the ridge the plan said within 0.03 of Tx1-3B's: SE-600M is +0.037 on validation and +0.001 on test, Stack-Large
+  +0.013 and −0.032, EMBER −0.004 and −0.065, and none is above the expression row. The frozen encoder of the
+  basal cells is not the limit. Tx1-3B and the three encoders give one result on this layout: the mean cell
+  embedding of a line holds a part of the line that a ridge reads (not more than the expression row holds), the
+  trained model does not keep it, and the SL score does not use it. The open lever is the reader and its training, and what the labels of
+  80 training lines can teach about a line. The base stays the default (the user's decision).
+- **Limits.** One layout (the mean cell embedding, the conditional adapter, the linear head); the encoders are
+  frozen; the lines differ in their gene tables, and 216 lines are smaller than a Stack set; EMBER alone reads
+  pseudo-cells that are far from its real cells on the bulk-only lines; the 5 test lines without measured
+  GeneEffect decide nothing (§3).
