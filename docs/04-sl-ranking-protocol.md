@@ -1243,8 +1243,9 @@ not run).
   No encoder holds more of the line part of GeneEffect than the expression row, and none adds to Tx1-3B on test.
 - **Ridge reading of EMBER's gene vectors** (H20 `outputs/inspect/code/ember_gene_line_part.py`): each gene's vector
   less its mean over the fit lines, read to the same gene's GeneEffect, 17,782 genes (64% of the entries have a
-  vector). One weight vector for each gene: 0.069 validation / 0.077 test (the share of cells alone: 0.008 / 0.019).
-  One weight vector for every gene: 0.004 / 0.006. A gene's own vector holds less of the line part than a
+  vector). One weight vector for each gene, on the vector with the share of cells (what the model reads): 0.069
+  validation / 0.077 test (the vector alone 0.067 / 0.075; the share of cells alone 0.008 / 0.019). One weight
+  vector for every gene: 0.001 to 0.004 / 0.006 to 0.008. A gene's own vector holds less of the line part than a
   line-level reader of the mean embedding.
 - **Runs.** `configs/sl/encoder_{se600m,stack,ember_cells,ember_gene}.yaml` at seeds 0 to 2
   (`<config>_seed{0,1,2}_encoders`, 12 runs, no failure), against Tx1 alone with the linear head
@@ -1290,7 +1291,7 @@ not run).
      equals the mean of two seeds of one arm: the encoders make the same errors, as the two basal inputs of §10.
   3. *No trained arm uses the line.* The own score is not above the mean score on four other lines' inputs in any
      arm. The rank correlation of an arm's score with its score on another line's input (`line_dependence`) is
-     0.97 to 1.00 (EMBER alone: 0.997 to 1.000, its cells change nothing; its gain on the 80 training lines against
+     0.97 to 1.00 (EMBER alone: 0.997 to 0.999, its cells change nothing; its gain on the 80 training lines against
      no line input is +0.001, against +0.008 to +0.009 for Tx1-3B alone, SE-600M and Stack-Large).
   4. *The trained model holds none of the line part of GeneEffect, with every encoder.* Per-line Spearman with the
      gene means removed, validation / test, range of three seeds: Tx1-3B alone 0.018 to 0.050 / 0.001 to 0.034;
