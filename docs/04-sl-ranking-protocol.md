@@ -1113,4 +1113,51 @@ reference, a line without cells, is an input that no line has.
 - **Runs** (Tx1 alone, `fusion_cell_mean_adapter` backbone; seeds 0 to 2, `--tag centered`, run ids
   `<config>_seed{0,1,2}_centered`): `head_centered_tx1`, `head_centered_detached_tx1`. Base: Tx1 alone with the
   linear head (`fusion_cell_mean_adapter_seed{0,1,2}_pairhead`). Report: `configs/sl/late_fusion_centered.yaml`.
+- **Results** (2026-12-05; H20 `outputs/sl/late_fusion/late_fusion_centered_seeds012/results.md`). Mean of three
+  seeds, the mean of the four metrics, mean over lines (higher is better; best in bold):
 
+  | Model | Validation (17) | Test (16) | Test without measured GeneEffect (5) |
+  | --- | ---: | ---: | ---: |
+  | default (`head_linear`) | 0.536 | **0.533** | **0.512** |
+  | Tx1 alone, linear head | 0.532 | 0.529 | 0.489 |
+  | Tx1 alone, head in two parts, fixed reference (§16) | **0.539** | **0.533** | 0.497 |
+  | Tx1 alone, centred head | 0.536 | 0.528 | 0.491 |
+  | Tx1 alone, centred head, the line part trains its own weights alone | 0.534 | 0.527 | 0.488 |
+
+  | Model | nAUPRC | AUROC | Recall | NDCG | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | default | 0.314 | **0.804** | **0.531** | 0.484 | **0.302** | **0.808** | **0.481** | **0.458** |
+  | Tx1 alone, linear head | 0.318 | 0.795 | 0.522 | 0.480 | 0.287 | 0.787 | 0.457 | 0.427 |
+  | Tx1 alone, two parts, fixed reference | **0.325** | 0.797 | 0.525 | **0.487** | 0.297 | 0.788 | 0.465 | 0.437 |
+  | Tx1 alone, centred | 0.317 | 0.796 | 0.520 | 0.479 | 0.289 | 0.788 | 0.457 | 0.430 |
+  | Tx1 alone, centred, own weights alone | 0.317 | 0.794 | 0.519 | 0.478 | 0.290 | 0.785 | 0.450 | 0.425 |
+
+  Differences in the mean of the four metrics, paired line bootstrap, validation / 16 test lines:
+  - *Centred minus the linear head of Tx1 alone:* +0.004 [+0.001, +0.007] / −0.001 [−0.005, +0.003]; with the line
+    part on its own weights alone +0.002 [−0.001, +0.005] / −0.002 [−0.005, +0.001]. Minus the default: +0.001
+    [−0.020, +0.016] / −0.005 [−0.020, +0.008]. Minus the head in two parts: −0.003 [−0.007, +0.001] / −0.005 [−0.009,
+    −0.001]. No gain on the 16 test lines.
+- **What the record shows.**
+  1. *The own line is worth nothing in held-out lines, and the line part is a memory of the training lines.* Score
+     minus $s_\text{pair}$: +0.001 [−0.001, +0.004] / −0.002 [−0.005, +0.002]; on the 80 training lines +0.016 (seeds
+     0.019, 0.017, 0.012; from the runs' metrics, no interval). With the line part on its own weights alone: +0.000
+     [−0.002, +0.003] / −0.001 [−0.002, +0.001], and +0.009 on the training lines (the linear head: +0.008 for the
+     score minus the score without cells). Own score minus the mean score on four other lines' inputs: +0.002
+     [−0.001, +0.006] / +0.001 [−0.003, +0.005].
+  2. *The centre removes the term that the lines share.* The share of the variance of $\Delta s$ inside a line that
+     is the same on five inputs is 0.13 on validation and 0.07 on test (0.24 with the head in two parts), and the mean
+     score on four other lines is not above $s_\text{pair}$ (−0.001 [−0.004, +0.002] / −0.003 [−0.005, −0.001];
+     +0.004 [+0.001, +0.008] on validation with the head in two parts).
+  3. *The head keeps its start.* The cosine of $w + r$ with $w$ is 0.85 to 0.96 (the two vectors of the head in two
+     parts: −0.03 to 0.23); $\lVert w + r \rVert / \lVert w \rVert$ is 1.32 to 1.47 and
+     $\lVert r \rVert / \lVert w \rVert$ 0.45 to 0.80. Stage one and the frozen phase of the two arms are equal
+     at seed 0.
+  4. *The line part grows with training and does not transfer* (seed 0, whole-model phase, epoch 2 to 14): its share
+     of the spread of the score in a line goes 0.03 to 0.21; the score on another line's input falls from 0.002 to
+     0.017 below the own score; the validation score minus $s_\text{pair}$ goes +0.000 to −0.006, and
+     $s_\text{pair}$ stays at 0.531 to 0.536. The training pair loss goes 0.463 to 0.196.
+- **Reading.** The expectation of the design held: a null. A line part with no shared term, an exact centre and a
+  kept start gives the same SL as the linear head, and what it learns of a line is true of the training lines
+  only. The pair head and the stage-two objective are not the limit of the line-specific part: $V$ of Tx1 alone
+  does not hold a part of the line that transfers for SL. The base stays the default (the user's decision), and
+  "score minus $s_\text{pair}$" is the reading of a new encoder (Gate 6, §18).
