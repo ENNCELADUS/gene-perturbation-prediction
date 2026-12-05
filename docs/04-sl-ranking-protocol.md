@@ -918,7 +918,10 @@ weight 0.5; `git show a2bdeca:docs/04-sl-ranking-protocol.md` §19–§21) added
   130 weights (the linear head has 66; $w_d$ adds 64). $w_d$ starts as a copy of $w_p$, so the untrained head is the
   linear head and stage one is the default's. $\Delta s$ is zero on the reference input at every state of the
   weights, so the `mean_input` control of a run is $s_\text{prior}$. The difference of the scores of one pair in two
-  lines is the difference of $\Delta s$. No MLP and no vector of the line outside $V$.
+  lines is the difference of $\Delta s$. No MLP and no vector of the line outside $V$. In a model in which no line
+  reads the basal mean token (`cells.mean_token_dropout: 1` and cells for every line: Tx1 alone), the reference
+  input has no token either (code `b6e449f`, 2026-12-05): it is the `no_cells` control of every line. The
+  `_pairhead` runs were trained before this change (Results).
 - **Cross-line loss on the model's score** (`stage_two.cross_line: {weight: 0.1, examples_per_step: 256}`): for a
   pair that one study calls SL in training line $c^+$ and not SL in training line $c^-$,
   $L = \text{BCE}(s) + 0.1 \cdot \text{mean softplus}\big(-[s(c^+) - s(c^-)]\big)$. $s_\text{prior}$ cancels, so the
@@ -959,4 +962,85 @@ weight 0.5; `git show a2bdeca:docs/04-sl-ranking-protocol.md` §19–§21) added
   $s$ with $s_\text{prior}$, the four metrics of $s_\text{prior}$ alone). `inspect_nnsight_head.py` then reads the
   finished model with nnsight: the score with the cell token, the state the fusion reads, the fused term or
   $\Delta s$ replaced by the same site of another line, and the gradient of the line's SL loss at these sites.
-- **Results.** Launched 2026-12-04; not finished.
+- **Results** (2026-12-05). Three backbones, four heads, three seeds: 36 runs `<config>_seed{0,1,2}_pairhead`
+  (seeds 1 and 2 were run for every arm, not only for an arm that passed the checks). Record on the H20:
+  `outputs/sl/late_fusion/late_fusion_pair_head_3x4_seeds012/results.md`; the cross-line ordering at seed 0 in
+  `outputs/sl/benchmark_baselines/benchmark_pair_head_tx1_seed0/results.md` (its Table 6). No arm is different from
+  the default: Gate 4 is closed with the default as the base.
+
+  Mean of the four metrics, mean of three seeds, mean over lines (higher is better; best in bold):
+
+  | Backbone | Head | Validation (17) | Test (16) | Test without measured GeneEffect (5) |
+  | --- | --- | ---: | ---: | ---: |
+  | Default | linear (`head_linear`) | 0.536 | 0.533 | **0.512** |
+  | Default | two parts | 0.535 | 0.533 | 0.502 |
+  | Default | two parts, cross-line loss | 0.529 | 0.526 | 0.511 |
+  | Default | two parts, pair features | 0.532 | **0.536** | 0.509 |
+  | Tx1 alone | linear (`fusion_cell_mean_adapter`) | 0.532 | 0.529 | 0.489 |
+  | Tx1 alone | two parts | **0.540** | 0.534 | 0.497 |
+  | Tx1 alone | two parts, cross-line loss | 0.539 | 0.533 | 0.496 |
+  | Tx1 alone | two parts, pair features | **0.540** | **0.536** | 0.500 |
+  | Tx1 alone, Cellosaurus text | linear | 0.533 | 0.528 | 0.483 |
+  | Tx1 alone, Cellosaurus text | two parts | 0.533 | 0.526 | 0.484 |
+  | Tx1 alone, Cellosaurus text | two parts, cross-line loss | 0.533 | 0.530 | 0.497 |
+  | Tx1 alone, Cellosaurus text | two parts, pair features | 0.533 | 0.524 | 0.480 |
+
+  The four metrics on the 16 test lines, then on the 5 test lines without measured GeneEffect (normalized AUPRC,
+  AUROC, recall and NDCG in the top 10%), mean of three seeds:
+
+  | Backbone | Head | nAUPRC | AUROC | Recall | NDCG | nAUPRC (5) | AUROC (5) | Recall (5) | NDCG (5) |
+  | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Default | linear | 0.314 | **0.804** | 0.531 | 0.484 | 0.302 | **0.808** | 0.481 | **0.458** |
+  | Default | two parts | 0.317 | 0.801 | 0.529 | 0.484 | 0.297 | 0.804 | 0.464 | 0.444 |
+  | Default | two parts, cross-line loss | 0.308 | 0.799 | 0.523 | 0.474 | 0.298 | 0.802 | **0.491** | 0.455 |
+  | Default | two parts, pair features | 0.319 | 0.802 | **0.536** | 0.487 | **0.306** | 0.805 | 0.475 | 0.451 |
+  | Tx1 alone | linear | 0.318 | 0.795 | 0.522 | 0.480 | 0.287 | 0.787 | 0.457 | 0.427 |
+  | Tx1 alone | two parts | 0.325 | 0.797 | 0.527 | 0.487 | 0.297 | 0.789 | 0.466 | 0.437 |
+  | Tx1 alone | two parts, cross-line loss | 0.321 | 0.798 | 0.530 | 0.484 | 0.294 | 0.790 | 0.464 | 0.438 |
+  | Tx1 alone | two parts, pair features | **0.326** | 0.798 | 0.530 | **0.489** | 0.299 | 0.790 | 0.469 | 0.441 |
+  | Tx1 alone, Cellosaurus text | linear | 0.319 | 0.795 | 0.519 | 0.479 | 0.281 | 0.784 | 0.451 | 0.418 |
+  | Tx1 alone, Cellosaurus text | two parts | 0.318 | 0.794 | 0.516 | 0.476 | 0.293 | 0.780 | 0.438 | 0.423 |
+  | Tx1 alone, Cellosaurus text | two parts, cross-line loss | 0.317 | 0.795 | 0.528 | 0.480 | 0.296 | 0.791 | 0.465 | 0.438 |
+  | Tx1 alone, Cellosaurus text | two parts, pair features | 0.318 | 0.794 | 0.510 | 0.474 | 0.291 | 0.778 | 0.433 | 0.416 |
+
+  Differences in the mean of the four metrics, paired line bootstrap, validation / 16 test lines:
+  - *Arm minus the default:* every interval holds zero, but for the cross-line loss on the default on test (−0.007
+    [−0.013, −0.001]). The largest: the head in two parts on Tx1 alone, +0.005 [−0.013, +0.018] / +0.001 [−0.015,
+    +0.014]; with pair features +0.004 [−0.015, +0.017] / +0.003 [−0.012, +0.016].
+  - *Head in two parts minus the linear head of its backbone:* −0.001 [−0.006, +0.004] / −0.000 [−0.007, +0.005] on
+    the default; +0.008 [+0.003, +0.013] / +0.005 [−0.001, +0.010] on Tx1 alone, and with pair features +0.008
+    [+0.001, +0.014] / +0.007 [+0.001, +0.012].
+  - *Cellosaurus text on Tx1 alone, with the head in two parts:* −0.008 [−0.014, −0.002] / −0.008 [−0.015, −0.002];
+    with pair features −0.007 [−0.014, −0.001] / −0.012 [−0.019, −0.006]. The route is closed.
+  - *Cross-line loss:* the ordering of two lines for one pair (seed 0) is 0.83 to 0.84 on the training lines with
+    the loss (0.63 to 0.73 without it) and 0.55 on validation and 0.50 to 0.51 on test (0.53 to 0.58 and 0.43 to
+    0.52 without it): it fits the training lines. Closed.
+  - *Head in two parts on the default with the state norm* (`head_decoupled_state_norm`, seed 0 only): 0.529 /
+    0.516, against 0.531 / 0.531 for the default at seed 0. Not continued.
+- **What the record shows about the head in two parts** (2026-12-05; weights, step telemetry and the saved control
+  scores of the 36 runs; the numbers and the design that follows are in the spec, Gate 5).
+  1. *The reference input of Tx1 alone was not an input without the line.* No line reads the basal mean token
+     there, and the reference kept the token map's output on a zero input. The map trained through the reference
+     alone (norm of that output 0.32 to 1.14 in the nine runs with the head in two parts, 0 with the linear head),
+     so `mean_input` was not `no_cells` (largest difference 0.76 to 0.98 logits; 2.6 to 5.5 with pair features) and
+     $\Delta s$ held a second pair term. Fixed in the code (above); with the seed-0 weights of `head_decoupled_tx1`
+     the largest difference is now 0.0 on 109,045 rows. The test gain of that arm over the linear head is in its
+     score without cells (0.533 against 0.528), not in a use of Tx1.
+  2. *$\Delta s$ holds a pair term.* Inside a line, over the own input and four other lines' inputs, 0.33 of the
+     variance of $s - s_\text{prior}$ is the same on the five inputs on Tx1 alone and 0.76 on the default (where
+     $s_\text{prior}$ holds 4% of the score's SD inside a line). Check 2 above ($s$ minus $s_\text{prior}$) does not
+     measure the gain of the line: it grows with the epochs while the score does not (Tx1 alone, seed 0, epoch 3
+     to 12: +0.005 to +0.011, validation score 0.541 to 0.535).
+  3. *The own line is worth +0.002 to +0.006.* Own score minus the mean score on four other lines' inputs: +0.004
+     [−0.004, +0.013] / +0.004 [−0.002, +0.008] for the default, +0.004 [−0.003, +0.012] / +0.006 [+0.001, +0.011]
+     with the head in two parts, +0.002 [−0.003, +0.007] / +0.004 [−0.002, +0.010] on Tx1 alone with the head in two
+     parts, +0.007 [−0.001, +0.016] / +0.005 [−0.001, +0.011] with pair features. The score on one other line's
+     input (check 1) overstates it (+0.009 to +0.029): one wrong line adds its own noise.
+  4. *The weight of the line part is not the limit.* A weight of 0.5 on the line-specific part of the finished
+     scores gives at most +0.005 [+0.000, +0.010] / +0.003 [+0.000, +0.005]; a weight of 1.5 lowers every arm that
+     reads the line.
+  5. *The GeneEffect loss in stage two does not interfere* (0.166 to 0.169 in the whole-model phase, 0.166 at the
+     end of stage one).
+- **Next.** Runs again at the fixed reference: `head_decoupled_tx1` and `head_decoupled_tx1_pair_features`, three
+  seeds, `--tag reference`. The design of a line part that is centred on the training lines is in the spec, Gate 5
+  (proposed 2026-12-05, not approved).
